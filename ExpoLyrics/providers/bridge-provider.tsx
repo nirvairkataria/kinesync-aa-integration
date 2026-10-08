@@ -13,6 +13,7 @@ import {
 } from '@/store/playback-store';
 import { Onboarding } from '@/components/onboarding/onboarding-screen';
 import { startLiveActivitySync } from '@/lib/live-activity';
+import { startAndroidAutoSync } from '@/lib/android-auto';
 import { LaunchTransition } from '@/components/ui/launch-transition';
 import { usePlayerTourStore } from '@/store/player-tour-store';
 import { router, usePathname } from 'expo-router';
@@ -93,6 +94,7 @@ function inferDefaultBridgeUrl() {
 export function BridgeProvider({ children }: PropsWithChildren) {
   const pathname = usePathname();
   useEffect(startLiveActivitySync, []);
+  useEffect(startAndroidAutoSync, []);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [initialized, setInitialized] = useState(false);

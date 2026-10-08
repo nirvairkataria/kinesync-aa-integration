@@ -79,6 +79,7 @@ import { PromotionalBackdrop } from "@/components/ui/promotional-backdrop";
 import { useSpotifySessionStore } from "@/store/spotify-session-store";
 import { ListeningEmptyState } from "@/components/lyrics/listening-empty-state";
 import { MarqueeText } from "@/components/ui/marquee-text";
+import { setAndroidAutoTransportHandler } from "@/lib/android-auto";
 import { bridgeClient } from "@/lib/bridge-client";
 import {
   refreshLyricsForCurrentTrack,
@@ -896,6 +897,15 @@ export default function HomeScreen() {
     },
     [autoFollowEnabled, currentTrack?.durationMs, isPlaying, sendSeekToPlaybackSource],
   );
+
+  // Android Auto controls (car buttons, tapping a lyric line) use the same
+  // routes as this screen's own controls: Desktop Bridge or Spotify browser.
+  useEffect(() => setAndroidAutoTransportHandler({
+    togglePlayPause: handlePlaybackPlayPause,
+    skipNext: handlePlaybackNext,
+    skipPrevious: handlePlaybackPrevious,
+    seekTo: handleSeek,
+  }), [handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious, handleSeek]);
 
   const handleActiveLineChange = useCallback((nextActiveLine: number) => {
     setActiveLineIndex(nextActiveLine);

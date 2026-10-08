@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!--
+      Android Auto lists media apps that expose a MediaBrowserService. This is
+      the same API Android Auto uses for sideloaded apps with "Unknown sources"
+      enabled; the service renders KineSync's lyrics, it does not play audio.
+    -->
+    <service
+      android:name="dev.kineticron.kinesync.androidauto.KineSyncLyricsBrowserService"
+      android:exported="true"
+      android:label="KineSync">
+      <intent-filter>
+        <action android:name="android.media.browse.MediaBrowserService" />
+      </intent-filter>
+    </service>
+
+    <meta-data
+      android:name="com.google.android.gms.car.application"
+      android:resource="@xml/kinesync_automotive_app_desc" />
+  </application>
+</manifest>

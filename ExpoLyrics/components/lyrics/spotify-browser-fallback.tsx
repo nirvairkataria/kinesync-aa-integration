@@ -37,6 +37,7 @@ import {
   type BrowserCommand,
   type BrowserEvent,
 } from "@/lib/spotify-browser";
+import { isAndroidAutoConnected, useAndroidAutoStore } from "@/lib/android-auto";
 import { refreshLyricsForCurrentTrack } from "@/lib/lyrics-sync";
 import { resolveSpotifyCatalogMatch } from "@/lib/mobile-lyrics-client";
 import { saveMobileLyricsSettings } from "@/lib/mobile-lyrics-settings";
@@ -53,6 +54,9 @@ const BROWSER_HEARTBEAT_MS = 5_000;
 const BROWSER_STALE_MS = 18_000;
 const BROWSER_RELOAD_COOLDOWN_MS = 30_000;
 const NATIVE_HANDOFF_REFRESH_SUPPRESSION_MS = 4_000;
+// Background snapshot cadence while Android Auto shows lyrics. The hidden
+// WebView's own timers may be throttled, so React Native drives the reads.
+const ANDROID_AUTO_BACKGROUND_POLL_MS = 1_000;
 
 const BROWSER_URL = "https://open.spotify.com/";
 const BROWSER_BOOTSTRAP_SCRIPT = `window.__spotifyBrowserLabEnableConnectObserver = ${Platform.OS === "android"};\n${installBrowserControlPreludeScript}\n${spotifyAuthProbeScript}\n${installBrowserControlScript}`;
@@ -230,7 +234,8 @@ export const SpotifyBrowserFallback = forwardRef<SpotifyBrowserFallbackHandle>(
           type: "setMonitoring",
           enabled:
             trackingAllowed() &&
-            appStateRef.current === "active" &&
+            // Android Auto needs playback tracking while KineSync is in the background.
+            (appStateRef.current === "active" || isAndroidAutoConnected()) &&
             playbackModeRef.current === "mobile" &&
             connectionStatusRef.current !== "connected",
         }),
@@ -276,6 +281,26 @@ export const SpotifyBrowserFallback = forwardRef<SpotifyBrowserFallbackHandle>(
       };
     }, [openBrowser, refreshBrowser, getActiveWebView]);
 
+    // Android Auto: keep following Spotify while the phone UI is backgrounded.
+    const androidAutoConnected = useAndroidAutoStore((state) => state.carConnected);
+    useEffect(() => {
+      syncBrowserMonitoring();
+      if (!androidAutoConnected) return;
+      const poll = setInterval(() => {
+        if (
+          appStateRef.current === "active" ||
+          !trackingAllowed() ||
+          !browserReadyRef.current ||
+          playbackModeRef.current !== "mobile" ||
+          connectionStatusRef.current === "connected"
+        ) return;
+        getActiveWebView()?.injectJavaScript(
+          makeBrowserCommandScript({ type: "readMetadata" }),
+        );
+      }, ANDROID_AUTO_BACKGROUND_POLL_MS);
+      return () => clearInterval(poll);
+    }, [androidAutoConnected, getActiveWebView, syncBrowserMonitoring, trackingAllowed]);
+
     // A locally advancing WebView clock does not prove that Spotify Connect is
     // still authoritative after suspension. Recreate the player after a genuine
     // background transition and let its ready/playback events repopulate the store.
@@ -311,6 +336,8 @@ export const SpotifyBrowserFallback = forwardRef<SpotifyBrowserFallbackHandle>(
           const shouldRefreshAfterResume =
             previousState !== "active" &&
             resumedFromBackground &&
+            // With Android Auto connected, monitoring never suspended.
+            !isAndroidAutoConnected() &&
             playbackModeRef.current === "mobile" &&
             connectionStatusRef.current !== "connected";
 

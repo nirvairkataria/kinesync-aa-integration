@@ -1,0 +1,104 @@
+# Builds an installable test APK for branches and pull requests, including the
+# Android Auto integration checks. Production releases still come from
+# android-apk.yml on main; this workflow signs with a throwaway key, so its APK
+# cannot update an installed release build (uninstall that first).
+
+name: Android test APK
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-android-test-apk:
+    name: Build Android test APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ExpoLyrics/package-lock.json
+
+      - name: Install JS dependencies
+        working-directory: ExpoLyrics
+        run: npm ci
+
+      - name: Type check and Android Auto checks
+        working-directory: ExpoLyrics
+        run: |
+          npx tsc --noEmit
+          npm run test:android-auto
+
+      - name: Setup Java
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Expo prebuild (Android)
+        working-directory: ExpoLyrics
+        run: npx expo prebuild --clean --platform android
+
+      - name: Unit tests and release build
+        working-directory: ExpoLyrics/android
+        # arm64-v8a covers current Android phones and keeps CI time reasonable.
+        run: |
+          ./gradlew --no-daemon --stacktrace --max-workers=2 \
+            '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g' \
+            -PreactNativeArchitectures=arm64-v8a \
+            :kinesync-android-auto:testReleaseUnitTest assembleRelease
+
+      - name: Sign and verify APK
+        working-directory: ExpoLyrics
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          build_tools="$(find "${sdk_root}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          unsigned="$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)"
+          test -s "${unsigned}"
+
+          keytool -genkeypair -noprompt -keystore test.keystore -storepass android -keypass android \
+            -alias kinesync-test -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname "CN=KineSync test build"
+          "${build_tools}/apksigner" sign --ks test.keystore --ks-pass pass:android \
+            --ks-key-alias kinesync-test --out KineSync-Android-test.apk "${unsigned}"
+          "${build_tools}/apksigner" verify --verbose KineSync-Android-test.apk
+
+          # The merged manifest must expose the Android Auto media service.
+          manifest="$("${build_tools}/aapt2" dump xmltree --file AndroidManifest.xml KineSync-Android-test.apk)"
+          grep -q 'dev.kineticron.kinesync.androidauto.KineSyncLyricsBrowserService' <<< "${manifest}"
+          grep -q 'android.media.browse.MediaBrowserService' <<< "${manifest}"
+          grep -q 'com.google.android.gms.car.application' <<< "${manifest}"
+          sha256sum KineSync-Android-test.apk > KineSync-Android-test.apk.sha256
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: KineSync-Android-test-apk
+          path: |
+            ExpoLyrics/KineSync-Android-test.apk
+            ExpoLyrics/KineSync-Android-test.apk.sha256
+          if-no-files-found: error
