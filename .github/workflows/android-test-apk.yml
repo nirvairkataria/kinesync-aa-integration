@@ -62,13 +62,25 @@ jobs:
         working-directory: ExpoLyrics
         run: npx expo prebuild --clean --platform android
 
+      # Private-repository runners have about 7 GB of RAM; a release build of
+      # the app exhausts it and the runner is killed without a Gradle error.
+      - name: Add swap space
+        run: |
+          sudo fallocate -l 8G /swap-build
+          sudo chmod 600 /swap-build
+          sudo mkswap /swap-build
+          sudo swapon /swap-build
+          free -h
+
       - name: Unit tests and release build
         working-directory: ExpoLyrics/android
         # arm64-v8a covers current Android phones and keeps CI time reasonable.
         # AGP 9 creates library unit-test tasks for the debug build type only.
+        # Kotlin compiles inside the Gradle JVM so no separate daemon competes for memory.
         run: |
           ./gradlew --no-daemon --stacktrace --max-workers=2 \
-            '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g' \
+            '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m' \
+            -Pkotlin.compiler.execution.strategy=in-process \
             -PreactNativeArchitectures=arm64-v8a \
             :kinesync-android-auto:testDebugUnitTest assembleRelease
 
