@@ -65,11 +65,12 @@ jobs:
       - name: Unit tests and release build
         working-directory: ExpoLyrics/android
         # arm64-v8a covers current Android phones and keeps CI time reasonable.
+        # AGP 9 creates library unit-test tasks for the debug build type only.
         run: |
           ./gradlew --no-daemon --stacktrace --max-workers=2 \
             '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g' \
             -PreactNativeArchitectures=arm64-v8a \
-            :kinesync-android-auto:testReleaseUnitTest assembleRelease
+            :kinesync-android-auto:testDebugUnitTest assembleRelease
 
       - name: Sign and verify APK
         working-directory: ExpoLyrics
