@@ -1094,10 +1094,16 @@ export const installBrowserControlScript = String.raw`
     };
     var seek = function (targetMs) {
       var data = progressData();
-      if (!data || !isEnabled(data.slider)) throw new Error('Seek is unavailable in the persistent Spotify player.');
-      if (!data.durationMs) throw new Error('Spotify has not exposed a duration yet; wait for the track to begin.');
-      var fraction = Math.max(0, Math.min(1, Number(targetMs) / data.durationMs));
-      var slider = data.slider;
+      var slider = progressSlider() || (data && data.slider);
+      if (!isEnabled(slider)) throw new Error('Seek is unavailable in the persistent Spotify player.');
+      // Measure the target against the progress control's own scale. While the
+      // player follows Spotify Connect, its local media clock can describe a
+      // different (often seconds-long) item, which pinned every seek to the end.
+      var durationMs = sliderDurationMs() ||
+        (connectSampleIsFresh() ? connectSample.durationMs : 0) ||
+        (data ? data.durationMs : 0);
+      if (!durationMs) throw new Error('Spotify has not exposed a duration yet; wait for the track to begin.');
+      var fraction = Math.max(0, Math.min(1, Number(targetMs) / durationMs));
       uiClock = null;
       if (slider instanceof HTMLInputElement && slider.type === 'range') {
         var minimum = Number(slider.min || 0);
