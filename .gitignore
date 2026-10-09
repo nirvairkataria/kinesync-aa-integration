@@ -66,8 +66,6 @@ ios/
 !ExpoLyrics/modules/kinesync-live-activity/ios/types/*.swift
 !ExpoLyrics/modules/kinesync-live-activity/ios/types/*.podspec
 android/
-!ExpoLyrics/modules/kinesync-android-auto/android/
-ExpoLyrics/modules/kinesync-android-auto/android/build/
 app-example/
 
 # Electron / bundler output

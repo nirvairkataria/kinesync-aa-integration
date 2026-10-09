@@ -25,7 +25,6 @@ const React = require('react');
     '@/store/player-tour-store': { usePlayerTourStore: Object.assign(selector => selector ? selector(tour) : tour, { getState: () => tour }) },
     '@/store/spotify-session-store': { useSpotifySessionStore: { getState: () => ({ signedIn: true, loggedOut: false }) } },
     '@/store/playback-store': { usePlaybackStore: { getState: () => playback, subscribe: () => () => {} }, startPlaybackClock() {} },
-    '@/lib/android-auto': { isAndroidAutoConnected: () => false, useAndroidAutoStore: selector => selector({ carConnected: false }) },
     '@/lib/lyrics-sync': { refreshLyricsForCurrentTrack() {} }, '@/lib/mobile-lyrics-settings': { saveMobileLyricsSettings() {} },
     '@/lib/mobile-lyrics-client': { resolveSpotifyCatalogMatch: () => { catalogCalls++; return new Promise(resolve => { resolveCatalog = resolve; }); } },
     '@/lib/spotify-browser': { parseBrowserEvent: JSON.parse, isTrustedSpotifyWebViewMessageUrl: () => true, makeBrowserCommandScript: JSON.stringify,

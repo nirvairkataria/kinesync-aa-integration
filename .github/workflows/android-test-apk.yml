@@ -1,5 +1,5 @@
-# Builds an installable test APK for branches and pull requests, including the
-# Android Auto integration checks. Production releases still come from
+# Builds an installable test APK for branches and pull requests. Production
+# releases still come from
 # android-apk.yml on main; this workflow signs with a throwaway key, so its APK
 # cannot update an installed release build (uninstall that first).
 
@@ -46,11 +46,9 @@ jobs:
         working-directory: ExpoLyrics
         run: npm ci
 
-      - name: Type check and Android Auto checks
+      - name: Type check
         working-directory: ExpoLyrics
-        run: |
-          npx tsc --noEmit
-          npm run test:android-auto
+        run: npx tsc --noEmit
 
       - name: Setup Java
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
@@ -62,10 +60,10 @@ jobs:
         working-directory: ExpoLyrics
         run: npx expo prebuild --clean --platform android
 
-      # Private-repository runners have about 7 GB of RAM and a small disk.
-      # Run 2 ran out of memory; run 3's 8 GB swap file filled the disk and
-      # the runner died without uploading logs. Free the preinstalled
-      # toolchains this build never uses, then add a smaller swap file.
+      # Private-repository runners have about 7 GB of RAM and a small disk; a
+      # release build of the app exhausts memory without swap, and too large a
+      # swap file fills the disk. Free preinstalled toolchains this build never
+      # uses, then add a modest swap file.
       - name: Free disk space and add swap
         run: |
           df -h /
@@ -84,7 +82,6 @@ jobs:
       - name: Unit tests and release build
         working-directory: ExpoLyrics/android
         # arm64-v8a covers current Android phones and keeps CI time reasonable.
-        # AGP 9 creates library unit-test tasks for the debug build type only.
         # Kotlin compiles inside the Gradle JVM so no separate daemon competes for memory.
         run: |
           # Leave a resource trail in the log in case the runner dies again.
@@ -93,7 +90,7 @@ jobs:
             '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m' \
             -Pkotlin.compiler.execution.strategy=in-process \
             -PreactNativeArchitectures=arm64-v8a \
-            :kinesync-android-auto:testDebugUnitTest assembleRelease
+            assembleRelease
 
       - name: Sign and verify APK
         working-directory: ExpoLyrics
@@ -110,12 +107,6 @@ jobs:
           "${build_tools}/apksigner" sign --ks test.keystore --ks-pass pass:android \
             --ks-key-alias kinesync-test --out KineSync-Android-test.apk "${unsigned}"
           "${build_tools}/apksigner" verify --verbose KineSync-Android-test.apk
-
-          # The merged manifest must expose the Android Auto media service.
-          manifest="$("${build_tools}/aapt2" dump xmltree --file AndroidManifest.xml KineSync-Android-test.apk)"
-          grep -q 'dev.kineticron.kinesync.androidauto.KineSyncLyricsBrowserService' <<< "${manifest}"
-          grep -q 'android.media.browse.MediaBrowserService' <<< "${manifest}"
-          grep -q 'com.google.android.gms.car.application' <<< "${manifest}"
           sha256sum KineSync-Android-test.apk > KineSync-Android-test.apk.sha256
 
       - name: Upload APK artifact

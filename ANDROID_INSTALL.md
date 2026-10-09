@@ -29,15 +29,6 @@ For an integrity check, download the adjacent
 `KineSync-Android.apk.sha256` file and compare its SHA-256 value with the APK.
 The same release also contains the latest iOS, Windows, and Docker assets.
 
-## Android Auto
-
-KineSync shows synced lyrics in Android Auto as a media app. Because the APK is
-installed outside Google Play, enable it once in the Android Auto app on the
-phone: Settings → tap **Version** ten times → ⋮ → **Developer settings** →
-**Unknown sources**. Open KineSync on the phone, play music, then open
-**KineSync** from the Android Auto launcher. See
-[ExpoLyrics/docs/android-auto.md](ExpoLyrics/docs/android-auto.md).
-
 ## CI signing (maintainers)
 
 The Android workflow signs every build with one persistent release keystore so

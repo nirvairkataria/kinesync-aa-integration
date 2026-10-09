@@ -14,7 +14,6 @@
     "test:security": "node ./scripts/security-check.js",
     "test:spotify-browser": "node ./scripts/check-spotify-login.mjs && node ./scripts/verify-spotify-browser-metadata.js && node ./scripts/check-spotify-connect.cjs && node ./scripts/check-tour-tracker.cjs",
     "test:live-activity": "node ./scripts/check-live-activity.mjs",
-    "test:android-auto": "node ./scripts/check-android-auto.mjs",
     "test:lyrics": "node ./scripts/check-lyrics-renderers.cjs && node ./scripts/check-playback-performance.cjs && node ./scripts/check-amll-clusters.mjs && node ./scripts/check-amll-scroll.mjs",
     "build:spicy-webview": "node ./scripts/build-spicy-webview-bundle.mjs",
     "build:amll-webview": "node ./scripts/build-amll-webview-bundle.mjs",
