@@ -16,6 +16,7 @@ import { useNativeLyricsClock } from './use-native-lyrics-clock';
 import { NativeLyricsFontContext, useNativeLyricsFonts } from './native-lyrics-fonts';
 import { initialScrollCommand, ReferenceScrollContext, ReferenceScrollView } from './reference-scroll';
 import { AmllLayoutCell } from './amll-layout-cell';
+import { createScrollTapGuard } from './scroll-tap-guard';
 
 export type NativeLyricsViewProps = {
   demoLyrics?: LyricLine[]; demoLayout?: 'preview' | 'player'; demoIsPlaying?: boolean;
@@ -186,12 +187,19 @@ export const NativeLyricsView = memo(function NativeLyricsView({
     onAutoFollowChange?.(false);
     onUserInteraction?.();
   }, [onAutoFollowChange, onUserInteraction, scrollCommand]);
+  const tapGuard = useRef(createScrollTapGuard()).current;
+  const scrollHandlers = useMemo(() => ({
+    onScrollBeginDrag: () => { tapGuard.dragBegin(); takeOwnership(); },
+    onScrollEndDrag: tapGuard.dragEnd, onMomentumScrollBegin: tapGuard.momentumBegin, onMomentumScrollEnd: tapGuard.momentumEnd,
+  }), [tapGuard, takeOwnership]);
   const press = useCallback((row: NativeLyricRow) => {
+    // Only a deliberate tap seeks; lifting a finger after scrolling does not.
+    if (!tapGuard.allowsTap()) return;
     following.current = true;
     onAutoFollowChange?.(true);
     onUserInteraction?.();
     onLinePress?.(row.line);
-  }, [onAutoFollowChange, onLinePress, onUserInteraction]);
+  }, [onAutoFollowChange, onLinePress, onUserInteraction, tapGuard]);
   const longPress = useCallback((row: NativeLyricRow) => { onUserInteraction?.(); onLineLongPress?.(row.line); }, [onLineLongPress, onUserInteraction]);
   // Preview the pinch by scaling the list, then re-lay out the rows once at the new size.
   const pinchScale = useSharedValue(1);
@@ -273,12 +281,12 @@ export const NativeLyricsView = memo(function NativeLyricsView({
           drawDistance={420} renderScrollComponent={ReferenceScrollView} maintainVisibleContentPosition={maintainVisibleContentPosition} contentContainerStyle={contentStyle}
           onLoad={onContentSizeChange}
           onCommitLayoutEffect={onContentSizeChange}
-          ListFooterComponent={footer} showsVerticalScrollIndicator={false} onScrollBeginDrag={takeOwnership}
+          ListFooterComponent={footer} showsVerticalScrollIndicator={false} {...scrollHandlers}
           onTouchStart={takeOwnership} onContentSizeChange={onContentSizeChange} />
       : <FlatList ref={flatRef} data={rows} renderItem={renderItem} keyExtractor={keyExtractor} contentContainerStyle={contentStyle}
           CellRendererComponent={style === 'amll' && !staticLyrics ? AmllLayoutCell : undefined}
           extraData={renderItem}
-          ListFooterComponent={footer} showsVerticalScrollIndicator={false} onScrollBeginDrag={takeOwnership}
+          ListFooterComponent={footer} showsVerticalScrollIndicator={false} {...scrollHandlers}
           onTouchStart={takeOwnership} onScrollToIndexFailed={retryFlatScroll} onContentSizeChange={onContentSizeChange}
           initialNumToRender={8} maxToRenderPerBatch={6} windowSize={5} removeClippedSubviews={false} />}</ReferenceScrollContext.Provider></NativeLyricsFontContext.Provider>
     </Animated.View></GestureDetector>
