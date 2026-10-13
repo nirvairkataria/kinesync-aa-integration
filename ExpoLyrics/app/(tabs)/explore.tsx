@@ -26,6 +26,7 @@ import {
   saveMobileLyricsSettings,
 } from '@/lib/mobile-lyrics-settings';
 import { getMobileMusixmatchTokenStatus } from '@/lib/mobile-musixmatch-token';
+import { clearMobileLyricsCache } from '@/lib/mobile-lyrics-client';
 import { usePlaybackStore } from '@/store/playback-store';
 import type { ConnectionStatus } from '@/types/bridge';
 import { requestShowOnboarding } from '@/providers/bridge-provider';
@@ -40,7 +41,6 @@ import {
 } from '@/lib/spotify-browser';
 import { requestOpenSpotifyBrowser, requestLogoutSpotifyBrowser, requestReloadSpotifyBrowser } from '@/components/lyrics/spotify-browser-fallback';
 import { restartLiveActivity, useLiveActivityStatus } from '@/lib/live-activity';
-import { openNotificationAccessSettings, refreshNotificationAccess, spotifyAppSupported, usePhonePlaybackSource } from '@/lib/spotify-app';
 import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { TranslationLanguagePicker } from '@/components/lyrics/translation-language-picker';
@@ -190,6 +190,7 @@ export default function BridgeSettingsScreen() {
     'Automatic token',
   );
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [mobileLyricsError, setMobileLyricsError] = useState('');
   const [mobileLyricsSaved, setMobileLyricsSaved] = useState(false);
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>(
     serverUrl ? 'desktop' : 'mobile',
@@ -199,10 +200,6 @@ export default function BridgeSettingsScreen() {
   const [bridgeSaveError, setBridgeSaveError] = useState('');
   const [loginOpen, setLoginOpen] = useState(false);
   const spotifySignedIn = useSpotifySessionStore((s) => s.signedIn);
-  const phoneSource = usePhonePlaybackSource((s) => s.source);
-  const setPhoneSource = usePhonePlaybackSource((s) => s.setSource);
-  const notificationAccess = usePhonePlaybackSource((s) => s.notificationAccess);
-  const followSpotifyApp = spotifyAppSupported && phoneSource === 'spotify-app';
   const setSpotifySignedIn = useSpotifySessionStore((s) => s.setSignedIn);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const scanHandledRef = useRef(false);
@@ -308,6 +305,7 @@ export default function BridgeSettingsScreen() {
   }, []);
 
   const saveMobileLyricsApiSettings = useCallback(() => {
+    setMobileLyricsError('');
     void saveMobileLyricsSettings({
       spotifyWebToken: spotifyTokenInput,
       spotifyWebTokenExpiresAt: 0,
@@ -326,8 +324,9 @@ export default function BridgeSettingsScreen() {
       );
       setGeminiKeyInput(settings.geminiApiKey);
       setMobileLyricsSaved(true);
+      clearMobileLyricsCache();
       setTimeout(() => setMobileLyricsSaved(false), 1800);
-    });
+    }).catch((error) => setMobileLyricsError(error instanceof Error ? error.message : 'Could not save API settings.'));
   }, [geminiKeyInput, musixmatchTokenInput, spotifyTokenInput]);
 
   const handleBarcodeScanned = useCallback(
@@ -570,57 +569,6 @@ export default function BridgeSettingsScreen() {
               {playbackMode === 'desktop' ? <View style={styles.divider} /> : null}
 
               {playbackMode === 'mobile' ? <SettingSection title="Mobile-Only">
-                {spotifyAppSupported ? (
-                  <View style={styles.modeChoices} accessibilityRole="radiogroup" accessibilityLabel="Follow Spotify playback from">
-                    {([
-                      ['spotify-app', 'musical-notes-outline', 'Spotify app', 'Follows the Spotify app. Uses less memory.'],
-                      ['browser', 'globe-outline', 'Built-in player', 'Play Spotify inside KineSync.'],
-                    ] as const).map(([source, icon, title, hint]) => (
-                      <Pressable
-                        key={source}
-                        accessibilityRole="radio"
-                        aria-checked={phoneSource === source}
-                        accessibilityState={{ checked: phoneSource === source }}
-                        style={({ pressed }) => [
-                          styles.modeChoice,
-                          phoneSource === source && styles.modeChoiceActive,
-                          pressed && styles.buttonPressed,
-                        ]}
-                        onPress={() => {
-                          setPhoneSource(source);
-                          refreshNotificationAccess();
-                          usePlaybackStore.getState().clearLyrics();
-                          usePlaybackStore.setState({ currentTrack: null, isPlaying: false });
-                        }}>
-                        <Ionicons name={icon} size={20} color="#FFFFFF" />
-                        <View style={styles.modeChoiceCopy}>
-                          <Text style={styles.modeChoiceTitle}>{title}</Text>
-                          <Text style={styles.modeChoiceHint}>{hint}</Text>
-                        </View>
-                        <Ionicons name={phoneSource === source ? 'checkmark-circle' : 'ellipse-outline'} size={21} color={phoneSource === source ? Design.accent : Design.muted} />
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : null}
-                {followSpotifyApp && !notificationAccess ? (
-                  <>
-                    <Pressable
-                      accessibilityRole="button"
-                      style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]}
-                      onPress={openNotificationAccessSettings}>
-                      <Ionicons name="notifications-outline" size={18} color="#FFFFFF" />
-                      <Text style={styles.primaryButtonText}>Allow notification access</Text>
-                    </Pressable>
-                    <Text style={styles.fieldLabel}>
-                      Android only shares what Spotify is playing with apps that have notification access. KineSync uses it to read Spotify&apos;s playback controls, not your notifications.
-                    </Text>
-                  </>
-                ) : null}
-                {followSpotifyApp ? (
-                  <Text style={styles.fieldLabel}>
-                    Play music in the Spotify app. Signing in below is optional; it enables Spicy Lyrics.
-                  </Text>
-                ) : null}
                 <View style={spotifySignedIn ? styles.spotifySessionRow : undefined}>
                 {spotifySignedIn ? (
                   <View style={styles.spotifySignedInStatus} accessible accessibilityLabel="Spotify is logged in">
@@ -661,7 +609,7 @@ export default function BridgeSettingsScreen() {
               <SettingSection title="Translations">
                 <View style={styles.sectionToggle}>
                   <Text style={styles.fieldLabel}>Show translations</Text>
-                  <Switch accessibilityLabel="Show translations" value={showTranslatedText} onValueChange={setShowTranslatedText} trackColor={{ false: '#47534F', true: Design.accent }} thumbColor="#FFFFFF" />
+                  <Switch accessibilityLabel="Show translations" value={showTranslatedText} onValueChange={setShowTranslatedText} trackColor={_stableTrackColor1} thumbColor="#FFFFFF" />
                 </View>
                 <Pressable style={({ pressed, hovered }) => [styles.languageButton, (pressed || hovered) && styles.languageButtonHover]}
                   accessibilityRole="button" accessibilityLabel={`Translation language: ${translationLanguage}`}
@@ -677,7 +625,7 @@ export default function BridgeSettingsScreen() {
               <View style={styles.divider} />
 
               {playbackMode === 'mobile' ? <SettingSection title="Advanced lyrics settings" collapsible>
-                {spotifySignedIn && !followSpotifyApp && <Pressable style={styles.secondaryButton} onPress={requestOpenSpotifyBrowser}>
+                {spotifySignedIn && <Pressable style={styles.secondaryButton} onPress={requestOpenSpotifyBrowser}>
                   <Ionicons name="musical-notes-outline" size={18} color="#FFFFFF" />
                   <Text style={styles.secondaryButtonText}>Spotify player</Text>
                 </Pressable>}
@@ -696,6 +644,7 @@ export default function BridgeSettingsScreen() {
                   secureTextEntry
                 />
                 <Text style={styles.onboardingHint}>{musixmatchTokenStatus}</Text>
+                {!!mobileLyricsError && <Text style={styles.onboardingHint}>{mobileLyricsError}</Text>}
                 <FieldRow
                   label="Gemini API Key"
                   value={geminiKeyInput}
@@ -1236,3 +1185,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 });
+
+// Static native props retain their identity across renders.
+const _stableTrackColor1 = { false: '#47534F', true: Design.accent } as const;

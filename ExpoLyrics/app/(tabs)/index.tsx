@@ -75,13 +75,12 @@ import {
   type SpotifyBrowserFallbackHandle,
 } from "@/components/lyrics/spotify-browser-fallback";
 import { TopBar } from "@/components/lyrics/top-bar";
+import { SpotifyNativeDetector } from "@/components/lyrics/spotify-native-detector";
 import { PromotionalBackdrop } from "@/components/ui/promotional-backdrop";
 import { useSpotifySessionStore } from "@/store/spotify-session-store";
 import { ListeningEmptyState } from "@/components/lyrics/listening-empty-state";
 import { MarqueeText } from "@/components/ui/marquee-text";
 import { bridgeClient } from "@/lib/bridge-client";
-import { SpotifyAppTracker } from "@/components/lyrics/spotify-app-tracker";
-import { isFollowingSpotifyApp, spotifyAppControls, usePhonePlaybackSource } from "@/lib/spotify-app";
 import {
   refreshLyricsForCurrentTrack,
   requestImmediateTranslationForCurrentSource,
@@ -369,10 +368,7 @@ export default function HomeScreen() {
   const connectionStatus = usePlaybackStore((s) => s.connectionStatus);
   const playbackMode = usePlaybackStore((s) => s.playbackMode);
   const spotifySignedIn = useSpotifySessionStore((s) => s.signedIn);
-  // Following the Spotify app needs no web-player sign-in to show playback.
-  const followSpotifyApp = usePhonePlaybackSource((s) => s.source === 'spotify-app');
-  const mobileReady = spotifySignedIn || followSpotifyApp;
-  const showEmptyState = !tour.active && (!currentTrack || (playbackMode === 'mobile' && !mobileReady) || (playbackMode === 'desktop' && connectionStatus !== 'connected'));
+  const showEmptyState = !tour.active && (!currentTrack || (playbackMode === 'mobile' && !spotifySignedIn) || (playbackMode === 'desktop' && connectionStatus !== 'connected'));
   const driftOffset = usePlaybackStore((s) => s.driftOffset);
   const errorMessage = usePlaybackStore((s) => s.errorMessage);
   const liveIsPlaying = usePlaybackStore((s) => s.isPlaying);
@@ -800,10 +796,6 @@ export default function HomeScreen() {
       bridgeClient.seekTo(positionMs);
       return;
     }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.seekTo(positionMs);
-      return;
-    }
     spotifyBrowserRef.current?.seekTo(positionMs);
   }, []);
 
@@ -811,10 +803,6 @@ export default function HomeScreen() {
     if (usePlayerTourStore.getState().active) { usePlayerTourStore.getState().togglePlayback(); return; }
     if (usePlaybackStore.getState().connectionStatus === "connected") {
       bridgeClient.togglePlayPause();
-      return;
-    }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.togglePlayPause();
       return;
     }
     spotifyBrowserRef.current?.togglePlayPause();
@@ -826,32 +814,13 @@ export default function HomeScreen() {
       bridgeClient.resyncPlayback();
       return;
     }
-    // The Spotify app reports exact positions; nothing to resync.
-    if (isFollowingSpotifyApp()) return;
     spotifyBrowserRef.current?.resyncPlayback();
-  }, []);
-
-  const handlePlaybackPrevious = useCallback(() => {
-    if (usePlayerTourStore.getState().active) { usePlayerTourStore.getState().seek(0); return; }
-    if (usePlaybackStore.getState().connectionStatus === "connected") {
-      bridgeClient.skipPrevious();
-      return;
-    }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.skipPrevious();
-      return;
-    }
-    spotifyBrowserRef.current?.skipPrevious();
   }, []);
 
   const handlePlaybackNext = useCallback(() => {
     if (usePlayerTourStore.getState().active) { usePlayerTourStore.getState().seek(0); return; }
     if (usePlaybackStore.getState().connectionStatus === "connected") {
       bridgeClient.skipNext();
-      return;
-    }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.skipNext();
       return;
     }
     spotifyBrowserRef.current?.skipNext();
@@ -919,6 +888,19 @@ export default function HomeScreen() {
     },
     [autoFollowEnabled, currentTrack?.durationMs, isPlaying, sendSeekToPlaybackSource],
   );
+
+  const handlePlaybackPrevious = useCallback(() => {
+    if (usePlayerTourStore.getState().active) { usePlayerTourStore.getState().seek(0); return; }
+    if (usePlaybackStore.getState().playbackPosition > 3000) {
+      handleSeek(0);
+      return;
+    }
+    if (usePlaybackStore.getState().connectionStatus === "connected") {
+      bridgeClient.skipPrevious();
+      return;
+    }
+    spotifyBrowserRef.current?.skipPrevious();
+  }, [handleSeek]);
 
   const handleActiveLineChange = useCallback((nextActiveLine: number) => {
     setActiveLineIndex(nextActiveLine);
@@ -1328,11 +1310,8 @@ export default function HomeScreen() {
         <View style={styles.landscapeRoot}>
           <View style={styles.landscapeLeftPane}>
             <SafeAreaView
-              edges={["top", "left", "bottom"]}
-              style={[
-                styles.landscapeLeftSafe,
-                { paddingHorizontal: LANDSCAPE_LEFT_PANE_PADDING },
-              ]}
+              edges={_stableEdges1}
+              style={_stableStyle2}
             >
               <HorizontalPlayerPanel
                 title={currentTrack?.title || "KineSync"}
@@ -1396,14 +1375,11 @@ export default function HomeScreen() {
 
           {lyricsMounted ? (
             <SafeAreaView
-              edges={["top", "right", "bottom"]}
-              style={[
-                styles.landscapeRightPane,
-                { paddingLeft: LANDSCAPE_LYRICS_PADDING },
-              ]}
+              edges={_stableEdges3}
+              style={_stableStyle4}
             >
               {showEmptyState ? (
-                <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
+                <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={spotifySignedIn} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
               ) : lyricsStyle === "amll" ? (
                 <AmllLyricsView
                   active={isScreenFocused && (!tour.active || tour.foreground)}
@@ -1478,7 +1454,7 @@ export default function HomeScreen() {
             exiting={FadeOut.duration(220).easing(PLAYER_MODE_EASE)}
           >
             <SafeAreaView
-              edges={["top", "left", "right"]}
+              edges={_stableEdges5}
               style={styles.fullscreenTopSafeArea}
             />
           </Reanimated.View>
@@ -1489,7 +1465,7 @@ export default function HomeScreen() {
             exiting={FadeOutUp.duration(260).easing(PLAYER_MODE_EASE)}
           >
             <SafeAreaView
-              edges={["top", "left", "right"]}
+              edges={_stableEdges6}
               style={styles.topSafeArea}
             >
               <Reanimated.View style={lyricsChromeOpacityStyle}>
@@ -1630,7 +1606,7 @@ export default function HomeScreen() {
               style={[styles.lyricsContentInner, lyricsChromeOpacityStyle]}
             >
               {showEmptyState ? (
-                <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
+                <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={spotifySignedIn} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
               ) : lyricsStyle === "amll" ? (
                 <AmllLyricsView
                   active={isScreenFocused && (!tour.active || tour.foreground)}
@@ -1683,7 +1659,7 @@ export default function HomeScreen() {
           >
             <LinearGradient
               pointerEvents="none"
-              colors={["transparent", "rgba(0,0,0,0.85)"]}
+              colors={_stableColors7}
               style={styles.lyricsBottomBlur}
             />
           </Reanimated.View>
@@ -1699,7 +1675,7 @@ export default function HomeScreen() {
       )}
 
       <SafeAreaView
-        edges={["bottom", "left", "right"]}
+        edges={_stableEdges8}
         style={styles.bottomArea}
         pointerEvents={
           controlsVisible || fullscreenAlbumMode ? "box-none" : "none"
@@ -1767,10 +1743,9 @@ export default function HomeScreen() {
       </>
       ) : null}
 
-      {/* Phone-only playback follows either the Spotify app or the built-in web player. */}
-      {!tour.active && !tour.pending && playbackMode === 'mobile' && followSpotifyApp
-        ? <SpotifyAppTracker />
-        : !tour.active && !tour.pending && <SpotifyBrowserFallback ref={spotifyBrowserRef} />}
+      {!tour.active && !tour.pending && (Platform.OS === 'ios' || Platform.OS === 'android'
+        ? <SpotifyNativeDetector ref={spotifyBrowserRef} />
+        : <SpotifyBrowserFallback ref={spotifyBrowserRef} />)}
 
       <SettingsMenu
         open={menuOpen}
@@ -1991,3 +1966,19 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
 });
+
+// Static native props retain their identity across renders.
+const _stableEdges1 = ["top", "left", "bottom"] as const;
+const _stableStyle2 = [
+                styles.landscapeLeftSafe,
+                { paddingHorizontal: LANDSCAPE_LEFT_PANE_PADDING },
+              ];
+const _stableEdges3 = ["top", "right", "bottom"] as const;
+const _stableStyle4 = [
+                styles.landscapeRightPane,
+                { paddingLeft: LANDSCAPE_LYRICS_PADDING },
+              ];
+const _stableEdges5 = ["top", "left", "right"] as const;
+const _stableEdges6 = ["top", "left", "right"] as const;
+const _stableColors7 = ["transparent", "rgba(0,0,0,0.85)"] as const;
+const _stableEdges8 = ["bottom", "left", "right"] as const;

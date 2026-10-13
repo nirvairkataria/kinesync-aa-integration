@@ -1,86 +1,72 @@
 /* global __dirname */
-// Tap-to-seek in the Spotify browser: the target must be measured against the
-// progress control's own scale, not an unrelated local media clock.
+// Execute the actual injected controller against normalized Android slider
+// shapes. Millisecond lyric timestamps must never be divided by slider units.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-
 const source = fs.readFileSync(path.join(__dirname, '../lib/spotify-browser.ts'), 'utf8');
 const marker = 'export const installBrowserControlScript = String.raw`';
 const start = source.indexOf(marker) + marker.length;
 const script = source.slice(start, source.indexOf('`;', start));
 
-class FakeInput {
-  constructor(attributes) {
-    this.type = 'range';
-    this.disabled = false;
-    this.attributes = attributes;
-    this.min = attributes.min ?? '';
-    this.max = attributes.max ?? '';
-    this.step = attributes.step ?? '';
-    this._value = '0';
-    this.events = [];
+async function run({ maximum = 1, minimum = 0, durationMs = 180000, connect = true, clocks = true, input = true, targetMs = 45000 } = {}) {
+  const posted = [], events = [];
+  let value = minimum;
+  class Input {
+    get value() { return String(value); }
+    set value(next) { value = Math.max(minimum, Math.min(maximum, Number(next))); }
+    type = 'range'; min = String(minimum); max = String(maximum); step = '0.001';
+    getAttribute(name) { return { 'aria-valuemax': String(maximum), 'aria-valuenow': this.value }[name] ?? null; }
+    dispatchEvent(event) { events.push(event); }
+    getBoundingClientRect() { return { left: 20, top: 100, width: 400, height: 20 }; }
   }
-  getAttribute(name) { return this.attributes[name] ?? null; }
-  dispatchEvent(event) { this.events.push(event.type); return true; }
-  getBoundingClientRect() { return { left: 0, top: 0, width: 300, height: 4 }; }
-}
-Object.defineProperty(FakeInput.prototype, 'value', {
-  get() { return this._value; },
-  set(value) { this._value = String(value); },
-  configurable: true,
-});
-
-function run({ slider, media }) {
-  const posted = [];
-  const empty = { querySelector: () => null, querySelectorAll: () => [] };
-  const progressRoot = { textContent: '0:30 3:23', parentElement: null, querySelector: () => slider, querySelectorAll: () => [] };
-  const progressBase = { parentElement: progressRoot, textContent: '', querySelector: () => null, querySelectorAll: () => [] };
-  const document = {
-    ...empty,
-    body: {},
-    visibilityState: 'visible',
-    addEventListener() {},
-    querySelector: (selector) => (selector.includes('playback-progressbar') || selector.includes('Change progress') ? progressBase : null),
-  };
-  const win = {
-    ReactNativeWebView: { postMessage: (raw) => posted.push(JSON.parse(raw)) },
-    setTimeout: () => 0,
-    clearTimeout() {},
-    __spotifyBrowserLabKnownMedia: media,
-  };
-  class MutationObserver { observe() {} }
-  const previous = { HTMLInputElement: globalThis.HTMLInputElement };
-  globalThis.HTMLInputElement = FakeInput;
-  try {
-    new Function('window', 'document', 'navigator', 'performance', 'MutationObserver', 'Date', script)(
-      win, document, { mediaSession: null }, { now: () => 1000 }, MutationObserver, Date,
-    );
-    win.__spotifyBrowserControl({ type: 'seek', positionMs: 60_000 });
-  } finally {
-    globalThis.HTMLInputElement = previous.HTMLInputElement;
-  }
-  return posted;
+  const slider = new Input();
+  const clock = { tagName: 'SPAN', textContent: `${Math.floor(durationMs / 60000)}:${String(Math.floor(durationMs / 1000) % 60).padStart(2, '0')}`,
+    getAttribute: () => null, getBoundingClientRect: () => ({ left: 430, top: 100, width: 30, height: 20 }) };
+  const position = { getAttribute: () => '10000' };
+  const controller = { register: async () => {}, getCurrentState: async () => ({ position: 10000, duration: durationMs, paused: true,
+    track_window: { current_track: { name: 'Song', uri: `spotify:track:${'1'.repeat(22)}`, artists: [{ name: 'Artist' }] } } }) };
+  const elapsed = { ...clock, textContent: '0:10', getBoundingClientRect: () => ({ left: 0, top: 100, width: 30, height: 20 }) };
+  const root = { textContent: `0:10 ${clock.textContent}`, querySelector: () => slider, querySelectorAll: () => clocks ? [elapsed, clock] : [],
+    __reactFiberTest: { memoizedProps: { value: { _map: new Map([[Symbol('PlayerSDK'), { instance: { harmony: { _controller: controller } } }]]) } } } };
+  slider.parentElement = root;
+  const document = { body: {}, visibilityState: 'hidden', addEventListener() {}, querySelectorAll: () => [],
+    querySelector: selector => selector.includes('playback-duration') ? position :
+      selector.includes('playback-progressbar') || selector.includes('Change progress') ? slider :
+      selector.includes('now-playing-bar') ? root : null };
+  const navigator = { mediaSession: { playbackState: 'paused', metadata: null } };
+  class Event { constructor(type, options) { this.type = type; Object.assign(this, options); } }
+  const win = { navigator, __spotifyBrowserLabEnableConnectObserver: connect,
+    ReactNativeWebView: { postMessage: raw => posted.push(JSON.parse(raw)) }, setTimeout: () => 1, clearTimeout() {},
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
+  new Function('window', 'document', 'navigator', 'performance', 'MutationObserver', 'HTMLInputElement', 'Event', 'MouseEvent', script)(
+    win, document, navigator, { now: () => 1000 }, class { observe() {} }, input ? Input : class {}, Event, Event);
+  await new Promise(resolve => setImmediate(resolve));
+  win.__spotifyBrowserControl({ type: 'seek', positionMs: targetMs });
+  return { value, events, posted };
 }
 
-// The phone-only player follows the Spotify app through Spotify Connect. The
-// web player's own media element can describe something else entirely (here a
-// stale 5-second clip). Seeking to 1:00 must not land at the end of the song.
-const staleClip = { currentTime: 3, duration: 5, paused: false, ended: false, playbackRate: 1, readyState: 4 };
-const msSlider = new FakeInput({ min: '0', max: '203520', step: '5', 'aria-valuemax': '203520' });
-run({ slider: msSlider, media: [staleClip] });
-assert.equal(Number(msSlider.value), 60_000, `seek to 1:00 on a millisecond-scale slider (got ${msSlider.value})`);
-assert.deepEqual(msSlider.events.slice(0, 2), ['input', 'change']);
-
-// A seconds-scale slider (max = 203) maps 60 s to value 60.
-const secondsSlider = new FakeInput({ min: '0', max: '203', step: '1', 'aria-valuemax': '203' });
-run({ slider: secondsSlider, media: [staleClip] });
-assert.equal(Number(secondsSlider.value), 60, `seek to 1:00 on a seconds-scale slider (got ${secondsSlider.value})`);
-
-// Past the end clamps to the end instead of failing.
-const endSlider = new FakeInput({ min: '0', max: '203520', step: '5', 'aria-valuemax': '203520' });
-const before = endSlider.value;
-run({ slider: endSlider, media: [] });
-assert.notEqual(endSlider.value, before);
-
-console.log('Spotify browser seek checks passed.');
+(async () => {
+  const normalized = await run({ clocks: false });
+  assert.equal(normalized.value, 0.25, '45-second lyric tap in a 180-second song must seek to 25%, not the end');
+  const percent = await run({ maximum: 100, targetMs: 90000 });
+  assert.equal(percent.value, 50, 'percentage slider is not a 100-second song');
+  const visible = await run({ connect: false });
+  assert.equal(visible.value, 0.25, 'visible duration clocks work without Connect');
+  const offset = await run({ minimum: 10, maximum: 110 });
+  assert.equal(offset.value, 35, 'nonzero range minimum is preserved');
+  const milliseconds = await run({ maximum: 180000, connect: false });
+  assert.equal(milliseconds.value, 45000, 'millisecond sliders retain their existing units');
+  const seconds = await run({ maximum: 180, connect: false });
+  assert.equal(seconds.value, 45, 'second sliders retain their existing units');
+  assert.equal((await run({ targetMs: -1000 })).value, 0, 'negative targets clamp to the start');
+  assert.equal((await run({ targetMs: 999999 })).value, 1, 'intentional end seeks still clamp correctly');
+  const role = await run({ input: false });
+  assert.equal(role.events.find(e => e.type === 'click').clientX, 120, 'role slider uses the same track fraction');
+  const unknown = await run({ connect: false, clocks: false });
+  assert.equal(unknown.events.length, 0, 'unknown normalized duration must not cause an end-of-song seek');
+  assert(unknown.posted.some(e => e.type === 'error' && /duration/i.test(e.message)));
+  const invalid = await run({ targetMs: NaN });
+  assert.equal(invalid.events.length, 0, 'non-finite lyric timestamps cannot move the player');
+  console.log('Spotify seek checks passed: normalized/percent/offset ranges, Connect and visible duration, role sliders, missing duration and invalid timestamps.');
+})().catch(error => { console.error(error); process.exitCode = 1; });

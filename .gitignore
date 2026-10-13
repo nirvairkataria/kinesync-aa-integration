@@ -25,6 +25,8 @@ pids/
 !.env.docker.example
 *.pem
 *.jks
+*.keystore
+*.pfx
 *.p8
 *.p12
 *.key
@@ -66,8 +68,6 @@ ios/
 !ExpoLyrics/modules/kinesync-live-activity/ios/types/*.swift
 !ExpoLyrics/modules/kinesync-live-activity/ios/types/*.podspec
 android/
-!ExpoLyrics/modules/kinesync-spotify-app/android/
-ExpoLyrics/modules/kinesync-spotify-app/android/build/
 app-example/
 
 # Electron / bundler output
@@ -119,3 +119,8 @@ test_am.js
 
 # Experimental Projects
 SpotifyBrowserLab/
+SpotifyConnectProbe/
+
+# Static project website
+website/.next/
+website/*.tsbuildinfo

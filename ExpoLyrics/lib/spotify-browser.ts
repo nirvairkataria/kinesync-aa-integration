@@ -630,6 +630,9 @@ export const installBrowserControlScript = String.raw`
       if (!slider) return 0;
       var rawMaximum = Number(slider.getAttribute('aria-valuemax') || slider.max || 0);
       if (!finite(rawMaximum) || rawMaximum <= 0) return 0;
+      // Chromium's Spotify range can be a ratio (0..1) or percentage
+      // (0..100). Those units are not seconds and cannot supply duration.
+      if (rawMaximum <= 100) return 0;
       return rawMaximum > 10000 ? Math.round(rawMaximum) : Math.round(rawMaximum * 1000);
     };
     var playbackDurationPosition = function () {
@@ -1093,17 +1096,13 @@ export const installBrowserControlScript = String.raw`
       input.dispatchEvent(new Event('change', { bubbles: true }));
     };
     var seek = function (targetMs) {
-      var data = progressData();
-      var slider = progressSlider() || (data && data.slider);
-      if (!isEnabled(slider)) throw new Error('Seek is unavailable in the persistent Spotify player.');
-      // Measure the target against the progress control's own scale. While the
-      // player follows Spotify Connect, its local media clock can describe a
-      // different (often seconds-long) item, which pinned every seek to the end.
-      var durationMs = sliderDurationMs() ||
-        (connectSampleIsFresh() ? connectSample.durationMs : 0) ||
-        (data ? data.durationMs : 0);
-      if (!durationMs) throw new Error('Spotify has not exposed a duration yet; wait for the track to begin.');
-      var fraction = Math.max(0, Math.min(1, Number(targetMs) / durationMs));
+      targetMs = Number(targetMs);
+      if (!finite(targetMs)) throw new Error('Invalid Spotify seek position.');
+      var slider = progressSlider();
+      var data = connectSampleIsFresh() ? estimateSample(connectSample, 'spotify-connect', 0) : progressData();
+      if (!data || !isEnabled(slider)) throw new Error('Seek is unavailable in the persistent Spotify player.');
+      if (!data.durationMs) throw new Error('Spotify has not exposed a duration yet; wait for the track to begin.');
+      var fraction = Math.max(0, Math.min(1, targetMs / data.durationMs));
       uiClock = null;
       if (slider instanceof HTMLInputElement && slider.type === 'range') {
         var minimum = Number(slider.min || 0);
