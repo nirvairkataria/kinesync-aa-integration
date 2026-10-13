@@ -83,6 +83,7 @@ import { MarqueeText } from "@/components/ui/marquee-text";
 import { bridgeClient } from "@/lib/bridge-client";
 import {
   refreshLyricsForCurrentTrack,
+  selectLyricsSourceForCurrentTrack,
   requestImmediateTranslationForCurrentSource,
 } from "@/lib/lyrics-sync";
 import { detectLyricsTimingMode } from "@/lib/lyrics-timing";
@@ -1761,7 +1762,7 @@ export default function HomeScreen() {
         }}
         onRefetchLyricsFromSource={(source) => {
           setMenuOpen(false);
-          void refreshLyricsForCurrentTrack(source);
+          void selectLyricsSourceForCurrentTrack(source);
         }}
         onOpenBridgeSettings={() => {
           setMenuOpen(false);

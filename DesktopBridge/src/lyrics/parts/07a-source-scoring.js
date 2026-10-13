@@ -876,6 +876,9 @@ function shouldUpgradeLyricsCandidate(track, currentBest, candidate) {
   return nextScore >= currentScore + 14;
 }
 
+// Auto mode waits this long for Spicy Lyrics before using another source.
+const SPICY_FIRST_WAIT_MS = 8_000;
+
 async function fetchBestSyncedLyrics(
   track,
   {
@@ -1107,6 +1110,66 @@ async function fetchBestSyncedLyrics(
         return bestFinal;
       }
 
+      // Continue probing in background; cache every successful source and
+      // publish an upgrade when shouldUpgradeLyricsCandidate prefers it.
+      const upgradeInBackground = (initialResult) => {
+        let bestResult = initialResult;
+        if (apiAttemptOrder.length <= 1) {
+          return bestResult;
+        }
+        for (const taskPromise of sourceTasks) {
+          void taskPromise
+            .then(async (outcome) => {
+              if (!outcome.ok || !outcome.result?.lyrics?.length) {
+                return;
+              }
+              const finalizedCandidate = outcome.fromCache
+                ? outcome.result
+                : await finalizeFetchedLyricsResult(outcome.result);
+              cacheSourceResult(outcome.source, finalizedCandidate);
+              if (typeof onProgress !== "function") {
+                return;
+              }
+              if (
+                shouldUpgradeLyricsCandidate(
+                  track,
+                  bestResult,
+                  finalizedCandidate,
+                )
+              ) {
+                bestResult = finalizedCandidate;
+                onProgress(finalizedCandidate);
+              }
+            })
+            .catch(() => {
+              // Individual background source failures are expected and ignored.
+            });
+        }
+        return bestResult;
+      };
+
+      // Spicy first: wait (bounded) for Spicy before publishing anything, so a
+      // faster source never flashes in and then gets replaced. Word-by-word
+      // Spicy is final; line-by-line Spicy is replaced only by a word-by-word
+      // source (shouldUpgradeLyricsCandidate); missing Spicy falls through.
+      const spicyIndex = apiAttemptOrder.indexOf("spicy-lyrics");
+      if (spicyIndex >= 0) {
+        let spicyWaitTimer = null;
+        const spicyOutcome = await Promise.race([
+          sourceTasks[spicyIndex],
+          new Promise((resolve) => {
+            spicyWaitTimer = setTimeout(() => resolve(null), SPICY_FIRST_WAIT_MS);
+          }),
+        ]);
+        clearTimeout(spicyWaitTimer);
+        if (spicyOutcome?.ok && spicyOutcome.result?.lyrics?.length) {
+          if (isSpicyKaraokeSource(spicyOutcome.result.source)) {
+            return spicyOutcome.result;
+          }
+          return upgradeInBackground(spicyOutcome.result);
+        }
+      }
+
       const raceTasks = sourceTasks.map(async (taskPromise) => {
         const outcome = await taskPromise;
         if (!outcome.ok || !outcome.result?.lyrics?.length) {
@@ -1157,41 +1220,8 @@ async function fetchBestSyncedLyrics(
         }
         return bestFinal;
       }
-      let bestResult = quickestOutcome.result;
-
-      // Continue probing in background; cache every successful source and upgrade when better.
-      if (apiAttemptOrder.length > 1) {
-        for (const taskPromise of sourceTasks) {
-          void taskPromise
-            .then(async (outcome) => {
-              if (!outcome.ok || !outcome.result?.lyrics?.length) {
-                return;
-              }
-              const finalizedCandidate = outcome.fromCache
-                ? outcome.result
-                : await finalizeFetchedLyricsResult(outcome.result);
-              cacheSourceResult(outcome.source, finalizedCandidate);
-              if (typeof onProgress !== "function") {
-                return;
-              }
-              if (
-                shouldUpgradeLyricsCandidate(
-                  track,
-                  bestResult,
-                  finalizedCandidate,
-                )
-              ) {
-                bestResult = finalizedCandidate;
-                onProgress(finalizedCandidate);
-              }
-            })
-            .catch(() => {
-              // Individual background source failures are expected and ignored.
-            });
-        }
-      }
-
-      return bestResult || { lyrics: [], source: "lyrics-unavailable" };
+      return upgradeInBackground(quickestOutcome.result) ||
+        { lyrics: [], source: "lyrics-unavailable" };
     } catch {
       const failures = apiAttemptOrder.map(
         (source) => failureBySource.get(source) || `${source}:no-match`,

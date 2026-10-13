@@ -28,12 +28,22 @@ function getTrackMetadataSignature(track: Track | null | undefined) {
   ].join("\u0000");
 }
 
-function isCurrentTrackRequest(requestId: number, signature: string) {
+// Match a finished request to the song by its id, not its full metadata.
+// Detectors fill in artist/album/Spotify ID (and refine duration) while the
+// first request is in flight; comparing every field dropped that request's
+// lyrics and left the player on "Loading" until a manual refetch.
+function isCurrentTrackRequest(requestId: number, trackId: string) {
   return (
     requestId === latestLyricsRequestId &&
-    getTrackMetadataSignature(usePlaybackStore.getState().currentTrack) === signature
+    (usePlaybackStore.getState().currentTrack?.id ?? "") === trackId
   );
 }
+
+// A source the user picked from the lyrics menu sticks for that song:
+// automatic refreshes (enrichment, detector re-emits) reuse it.
+let manualSource: { trackId: string; source: LyricsSourcePreference } | null = null;
+// Spotify IDs often arrive after the first lookup; Spicy needs one.
+let spotifyIdRetryFor = "";
 export type LyricsSourcePreference =
   | "auto"
   | "local-vault"
@@ -92,6 +102,34 @@ function inferCurrentSourcePreference(
   return "auto";
 }
 
+/** The user picked a source (or Auto) from the lyrics menu for this song. */
+export function selectLyricsSourceForCurrentTrack(source: LyricsSourcePreference) {
+  const trackId = usePlaybackStore.getState().currentTrack?.id ?? "";
+  manualSource = source === "auto" || !trackId ? null : { trackId, source };
+  return refreshLyricsForCurrentTrack(source);
+}
+
+function retryWhenSpotifyIdArrived(
+  requestedTrack: Track,
+  preferredSource: LyricsSourcePreference,
+  resultSource: string,
+) {
+  const current = usePlaybackStore.getState().currentTrack;
+  if (
+    preferredSource !== "auto" ||
+    !current ||
+    current.id !== requestedTrack.id ||
+    requestedTrack.spotifyTrackId ||
+    !current.spotifyTrackId ||
+    spotifyIdRetryFor === current.id ||
+    String(resultSource || "").toLowerCase().includes("spicy")
+  ) {
+    return;
+  }
+  spotifyIdRetryFor = current.id;
+  void refreshLyricsForCurrentTrack("auto");
+}
+
 export async function refreshLyricsForCurrentTrack(
   preferredSource: LyricsSourcePreference = "auto",
 ) {
@@ -100,6 +138,9 @@ export async function refreshLyricsForCurrentTrack(
   if (!currentTrack) {
     clearLyrics();
     return;
+  }
+  if (preferredSource === "auto" && manualSource?.trackId === currentTrack.id) {
+    preferredSource = manualSource.source;
   }
 
   const sourceLabel =
@@ -139,16 +180,17 @@ export async function refreshLyricsForCurrentTrack(
     const packet = await fetchMobileLyricsForTrack(currentTrack, {
       preferredSource,
       onSyncedLyrics: (progressPacket) => {
-        if (isCurrentTrackRequest(requestId, activeSignature)) {
+        if (isCurrentTrackRequest(requestId, currentTrack.id)) {
           applyMobileLyricsPacket(progressPacket);
         }
       },
     });
-    if (isCurrentTrackRequest(requestId, activeSignature)) {
+    if (isCurrentTrackRequest(requestId, currentTrack.id)) {
       applyMobileLyricsPacket(packet);
+      retryWhenSpotifyIdArrived(currentTrack, preferredSource, packet.source);
     }
   } catch (error) {
-    if (!isCurrentTrackRequest(requestId, activeSignature)) {
+    if (!isCurrentTrackRequest(requestId, currentTrack.id)) {
       return;
     }
     setLyricsStatusMessage(
@@ -192,25 +234,24 @@ export function requestImmediateTranslationForCurrentSource() {
 
   const requestId = latestLyricsRequestId + 1;
   latestLyricsRequestId = requestId;
-  const activeSignature = getTrackMetadataSignature(currentTrack);
   setLyricsStatusMessage("Translating on-screen lyrics on mobile...");
   beginTranslationRequest();
   void fetchMobileLyricsForTrack(currentTrack, {
     preferredSource: inferCurrentSourcePreference(lyricsSource),
     immediateTranslation: true,
     onSyncedLyrics: (packet) => {
-      if (isCurrentTrackRequest(requestId, activeSignature)) {
+      if (isCurrentTrackRequest(requestId, currentTrack.id)) {
         applyMobileLyricsPacket(packet);
       }
     },
   })
     .then((packet) => {
-      if (isCurrentTrackRequest(requestId, activeSignature)) {
+      if (isCurrentTrackRequest(requestId, currentTrack.id)) {
         applyMobileLyricsPacket(packet);
       }
     })
     .catch((error) => {
-      if (isCurrentTrackRequest(requestId, activeSignature)) {
+      if (isCurrentTrackRequest(requestId, currentTrack.id)) {
         usePlaybackStore
           .getState()
           .setLyricsStatusMessage(error instanceof Error ? error.message : String(error));
