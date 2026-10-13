@@ -2,9 +2,11 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { AppState, FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import { useAnimatedReaction, useDerivedValue, useSharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { usePlaybackStore } from '@/store/playback-store';
+import { clampLyricsZoom, setLyricsZoom, useLyricsZoom } from '@/lib/lyrics-zoom';
 import { detectLyricsTimingMode } from '@/lib/lyrics-timing';
 import { getAutoScrollTargetRange, getBackgroundActiveLines, getLyricTimingIndex, getPlaybackWindowState } from '@/lib/lyrics-layout';
 import type { LyricLine, LyricsMetadata } from '@/types/bridge';
@@ -35,9 +37,13 @@ export const NativeLyricsView = memo(function NativeLyricsView({
   style, list = 'flash', reveal = 'clip', demoLyrics, demoLayout = 'preview', demoIsPlaying,
   tapToSeekEnabled, showTranslatedText = true, previewPositionMs = null, autoFollowEnabled = true,
   resumeAutoFollowSignal = 0, selectedLineKeys, onLinePress, onLineLongPress, onActiveLineChange,
-  onAutoFollowChange, onCreditsTimestampPress, onUserInteraction, fontScale = 1, landscapeMode = false, active = true,
+  onAutoFollowChange, onCreditsTimestampPress, onUserInteraction, fontScale: baseFontScale = 1, landscapeMode = false, active = true,
 }: NativeLyricsViewProps & { style: NativeLyricsStyle; list?: 'flat' | 'flash'; reveal?: NativeReveal }) {
   const fonts = useNativeLyricsFonts();
+  // Pinching the lyrics scales the text; the demo/preview keeps its size.
+  const zoom = useLyricsZoom();
+  const pinchable = !demoLyrics;
+  const fontScale = baseFontScale * (pinchable ? zoom : 1);
   const lyrics = usePlaybackStore(state => demoLyrics ?? state.lyrics);
   const source = usePlaybackStore(state => demoLyrics ? 'demo-syllable' : state.lyricsSource);
   const metadata = usePlaybackStore(state => demoLyrics ? emptyMetadata : state.lyricsMetadata);
@@ -187,6 +193,24 @@ export const NativeLyricsView = memo(function NativeLyricsView({
     onLinePress?.(row.line);
   }, [onAutoFollowChange, onLinePress, onUserInteraction]);
   const longPress = useCallback((row: NativeLyricRow) => { onUserInteraction?.(); onLineLongPress?.(row.line); }, [onLineLongPress, onUserInteraction]);
+  // Preview the pinch by scaling the list, then re-lay out the rows once at the new size.
+  const pinchScale = useSharedValue(1);
+  useEffect(() => { pinchScale.value = 1; }, [fontScale, pinchScale]);
+  const commitPinch = useCallback((scale: number) => {
+    const next = clampLyricsZoom(zoom * scale);
+    if (next === zoom) pinchScale.value = 1;
+    else setLyricsZoom(next);
+    // Follow the current line again so it stays in view at the new size.
+    following.current = true;
+    lastScrollTarget.current = '';
+    onAutoFollowChange?.(true);
+    onUserInteraction?.();
+  }, [onAutoFollowChange, onUserInteraction, pinchScale, zoom]);
+  const pinch = useMemo(() => Gesture.Pinch().enabled(pinchable)
+    .onUpdate(event => { pinchScale.value = clampLyricsZoom(zoom * event.scale) / zoom; })
+    .onEnd(event => { scheduleOnRN(commitPinch, event.scale); })
+    .onFinalize((_event, success) => { if (!success) pinchScale.value = 1; }), [commitPinch, pinchScale, pinchable, zoom]);
+  const pinchStyle = useAnimatedStyle(() => ({ transform: [{ scale: pinchScale.value }] }));
   // Canvas presentation stays on the UI clock; background flow is permanent.
   const experimentalWindow = reveal === 'canvas' ? undefined : window;
   const renderItem = useCallback(({ item }: { item: NativeLyricRow }) => <NativeLyricRowView hasDuet={hasDuet} row={item} position={position} seekVersion={seekVersion}
@@ -241,6 +265,7 @@ export const NativeLyricsView = memo(function NativeLyricsView({
   }, [backgrounds, lyrics, scrollTo, timing]);
   if (!lyrics.length) return <View style={styles.empty}><Text style={styles.title}>{metadata.instrumental ? 'This song is an instrumental' : 'No synced lyrics yet'}</Text><Text style={styles.credits}>{status || `Source: ${source || 'unavailable'}`}</Text></View>;
   return <View style={styles.root} onLayout={event => { setViewportHeight(event.nativeEvent.layout.height); setViewportWidth(event.nativeEvent.layout.width); }} testID={`native-${style}-${list}-${reveal}`}>
+    <GestureDetector gesture={pinch}><Animated.View style={[styles.root, pinchStyle]}>
     <NativeLyricsFontContext.Provider value={fonts}><ReferenceScrollContext.Provider value={referenceScroll}>{list === 'flash'
       ? <FlashList ref={flashRef} data={rows} renderItem={renderItem} keyExtractor={keyExtractor} getItemType={getItemType}
           CellRendererComponent={style === 'amll' && !staticLyrics ? AmllLayoutCell : undefined}
@@ -256,6 +281,7 @@ export const NativeLyricsView = memo(function NativeLyricsView({
           ListFooterComponent={footer} showsVerticalScrollIndicator={false} onScrollBeginDrag={takeOwnership}
           onTouchStart={takeOwnership} onScrollToIndexFailed={retryFlatScroll} onContentSizeChange={onContentSizeChange}
           initialNumToRender={8} maxToRenderPerBatch={6} windowSize={5} removeClippedSubviews={false} />}</ReferenceScrollContext.Provider></NativeLyricsFontContext.Provider>
+    </Animated.View></GestureDetector>
   </View>;
 });
 
