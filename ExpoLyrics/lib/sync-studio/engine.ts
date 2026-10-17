@@ -5,10 +5,13 @@
  * Model: lead lines and ad-lib (background) lines are separate rows. An ad-lib
  * row belongs to the nearest lead row above it and is exported as that lead
  * line's background vocal span, so it may overlap the lead line freely.
+ * An instrumental row has no words; it ends the line before it, leaving the
+ * gap KineSync shows as "…" (3 s or longer).
  */
 import type { LyricLine, LyricSyllable } from '@/types/bridge';
 
-export type StudioWord = { text: string; start: number | null; end: number | null };
+/** `joinNext`: this unit continues the same word (a syllable, a CJK character): no space after it. */
+export type StudioWord = { text: string; start: number | null; end: number | null; joinNext?: boolean };
 export type StudioLine = {
   id: string;
   words: StudioWord[];
@@ -16,6 +19,8 @@ export type StudioLine = {
   end: number | null;
   /** Ad-lib / background vocal, shown small and exported as x-bg spans. */
   background: boolean;
+  /** Instrumental break: no words, only a start (and the next line ends it). */
+  instrumental?: boolean;
   oppositeAligned?: boolean;
   translatedText?: string;
 };
@@ -34,6 +39,11 @@ export type StudioMeta = Pick<StudioProject, 'title' | 'artist' | 'album' | 'spo
 
 /** Shortest word or line the engine writes, so exported spans never collapse. */
 export const MIN_WORD_MS = 60;
+/** KineSync shows the "…" interlude for gaps at least this long. */
+export const INSTRUMENTAL_GAP_MS = 3000;
+/** Pasted markers for an instrumental break: #INSTRUMENTAL, [Instrumental], (instrumental), ♪ or "...". */
+const INSTRUMENTAL_RE = /^\s*(?:#\s*instrumental|\[\s*instrumental\s*\]|\(\s*instrumental\s*\)|♪+|…|\.{3})\s*$/i;
+export const isInstrumentalText = (text: string) => INSTRUMENTAL_RE.test(String(text || ''));
 const CJK_RE = /[぀-ヿ㐀-鿿가-힯豈-﫿]/u;
 let idCounter = 0;
 const newId = () => `l${Date.now().toString(36)}${(idCounter++).toString(36)}`;
@@ -44,7 +54,9 @@ export function splitWords(text: string): StudioWord[] {
   if (!clean) return [];
   const parts = /\s/.test(clean) ? clean.match(/\S+\s*/g) ?? [clean]
     : CJK_RE.test(clean) ? Array.from(clean) : [clean];
-  return parts.map((part, index) => ({ text: index === parts.length - 1 ? part.trimEnd() : part, start: null, end: null }));
+  const joined = !/\s/.test(clean) && parts.length > 1;
+  return parts.map((part, index) => ({ text: index === parts.length - 1 ? part.trimEnd() : part, start: null, end: null,
+    ...(joined && index < parts.length - 1 ? { joinNext: true } : {}) }));
 }
 
 export const lineText = (line: Pick<StudioLine, 'words'>) => line.words.map((word) => word.text).join('').trim();
@@ -52,6 +64,7 @@ export const lineText = (line: Pick<StudioLine, 'words'>) => line.words.map((wor
 function line(words: StudioWord[], extra: Partial<StudioLine> = {}): StudioLine {
   return { id: newId(), words, start: null, end: null, background: false, ...extra };
 }
+const instrumentalRow = (extra: Partial<StudioLine> = {}) => line([], { ...extra, instrumental: true, background: false });
 
 /** A line written fully in parentheses is an ad-lib: "(yeah, yeah)". */
 function parseAdLib(text: string) {
@@ -60,9 +73,13 @@ function parseAdLib(text: string) {
 }
 
 export function projectFromPlainText(text: string, meta: StudioMeta): StudioProject {
-  const lines = String(text || '').split(/\r?\n/).map(parseAdLib)
-    .map(({ text: lineTextValue, background }) => line(splitWords(lineTextValue), { background }))
-    .filter((entry) => entry.words.length);
+  const lines = String(text || '').split(/\r?\n/)
+    .map((raw) => {
+      if (isInstrumentalText(raw)) return instrumentalRow();
+      const { text: lineTextValue, background } = parseAdLib(raw);
+      return line(splitWords(lineTextValue), { background });
+    })
+    .filter((entry) => entry.words.length || entry.instrumental);
   return { version: 1, ...meta, lines, updatedAt: Date.now() };
 }
 
@@ -72,11 +89,17 @@ function wordsFromSyllables(syllables: LyricSyllable[], start: number | null, en
   const usable = syllables.filter((syllable) => String(syllable?.text || '').trim());
   if (usable.length > 1) {
     // Already word-timed: keep the timings so they can be fixed, not redone.
-    return usable.map((syllable, index) => ({
-      text: index === usable.length - 1 ? String(syllable.text).trimEnd() : String(syllable.text),
-      start: finite(syllable.startTime) ? syllable.startTime : null,
-      end: finite(syllable.endTime) ? syllable.endTime : null,
-    }));
+    // Sources that flag word boundaries (Spicy's isPartOfWord) carry no spaces
+    // in the text; the boundary becomes a real space here.
+    const flagged = usable.some((syllable) => typeof syllable.isPartOfWord === 'boolean');
+    return usable.map((syllable, index) => {
+      const last = index === usable.length - 1;
+      let text = String(syllable.text);
+      if (flagged && syllable.isPartOfWord === false && !last && !/\s$/.test(text)) text += ' ';
+      if (last) text = text.trimEnd();
+      return { text, start: finite(syllable.startTime) ? syllable.startTime : null,
+        end: finite(syllable.endTime) ? syllable.endTime : null, ...(!last && !/\s$/.test(text) ? { joinNext: true } : {}) };
+    });
   }
   const words = splitWords(usable.map((syllable) => syllable.text).join(''));
   if (words.length === 1 && finite(start) && finite(end)) return [{ ...words[0], start, end }];
@@ -86,10 +109,20 @@ function wordsFromSyllables(syllables: LyricSyllable[], start: number | null, en
 /** Start from lyrics KineSync already has; line timing from line-synced sources is kept. */
 export function projectFromLyrics(lyrics: LyricLine[], meta: StudioMeta): StudioProject {
   const lines: StudioLine[] = [];
+  let coveredEnd: number | null = null;
   for (const source of lyrics) {
     const start = finite(source.lineStartTime) ? source.lineStartTime : null;
     const end = finite(source.lineEndTime) && source.lineEndTime > (start ?? -1) ? source.lineEndTime : null;
     const words = wordsFromSyllables(source.syllables || [], start, end);
+    // An empty or "♪" line is an instrumental break; so is a long gap between lines.
+    if (!words.length || isInstrumentalText(words.map((word) => word.text).join(''))) {
+      if (start != null) { lines.push(instrumentalRow({ start })); coveredEnd = start; }
+      continue;
+    }
+    if (start != null && coveredEnd != null && start - coveredEnd >= INSTRUMENTAL_GAP_MS && !lines.at(-1)?.instrumental) {
+      lines.push(instrumentalRow({ start: coveredEnd }));
+    }
+    if (start != null) coveredEnd = Math.max(coveredEnd ?? 0, end ?? start);
     if (words.length) {
       lines.push(line(words, { start, end, oppositeAligned: source.oppositeAligned || undefined,
         translatedText: source.translatedText || undefined }));
@@ -103,6 +136,7 @@ export function projectFromLyrics(lyrics: LyricLine[], meta: StudioMeta): Studio
           .replace(index === 0 ? /^\(/ : /$^/, '').replace(index === all.length - 1 ? /\)(\s*)$/ : /$^/, '$1') }))
         .filter((word) => word.text.trim());
       if (bgWords.length) lines.push(line(bgWords, { background: true, start: bgStart, end: bgEnd }));
+      if (bgEnd != null) coveredEnd = Math.max(coveredEnd ?? 0, bgEnd);
     }
   }
   return { version: 1, ...meta, lines, updatedAt: Date.now() };
@@ -153,6 +187,7 @@ export function nextUntimedWord(lineValue: StudioLine) {
 
 /** A line is done when every word has a start and the line has an end. */
 export function isLineWordSynced(lineValue: StudioLine) {
+  if (lineValue.instrumental) return lineValue.start != null;
   return lineValue.words.length > 0 && lineValue.words.every((word) => word.start != null && word.end != null);
 }
 
@@ -238,10 +273,11 @@ export function shiftAll(project: StudioProject, deltaMs: number) {
 export function setLineText(project: StudioProject, index: number, text: string) {
   const target = at(project, index);
   if (!target) return project;
+  if (isInstrumentalText(text)) return replaceLine(project, index, { ...target, words: [], instrumental: true, background: false });
   const parsed = parseAdLib(text);
   const words = splitWords(parsed.text);
   if (!words.length) return project;
-  return replaceLine(project, index, { ...target, words, background: target.background || parsed.background });
+  return replaceLine(project, index, { ...target, words, instrumental: false, background: target.background || parsed.background });
 }
 
 export function setBackground(project: StudioProject, index: number, background: boolean) {
@@ -254,10 +290,18 @@ export function deleteLine(project: StudioProject, index: number) {
 }
 
 export function insertLineAfter(project: StudioProject, index: number, text: string, background = false) {
+  if (isInstrumentalText(text)) return insertInstrumentalAfter(project, index);
   const words = splitWords(parseAdLib(text).text);
   if (!words.length) return project;
   const lines = project.lines.slice();
   lines.splice(index + 1, 0, line(words, { background: background || parseAdLib(text).background }));
+  return touch(project, lines);
+}
+
+/** Add a missing instrumental break; tap its start in the Lines stage. */
+export function insertInstrumentalAfter(project: StudioProject, index: number) {
+  const lines = project.lines.slice();
+  lines.splice(index + 1, 0, instrumentalRow());
   return touch(project, lines);
 }
 
@@ -271,7 +315,7 @@ export function nextIndexToSync(project: StudioProject, from: number, stage: Stu
   for (let step = 1; step <= n; step++) {
     const i = (from + step) % n;
     const candidate = project.lines[i];
-    if (stage === 'lines' ? !candidate.background && candidate.start == null : !isLineWordSynced(candidate)) return i;
+    if (stage === 'lines' ? !candidate.background && candidate.start == null : !candidate.instrumental && !isLineWordSynced(candidate)) return i;
   }
   return -1;
 }
@@ -299,14 +343,15 @@ export function lineAtTime(project: StudioProject, time: number) {
   return found;
 }
 
-export type StudioProgress = { lines: number; lineTimed: number; wordTimed: number; adLibs: number };
+export type StudioProgress = { lines: number; lineTimed: number; wordTimed: number; adLibs: number; instrumentals: number };
 export function progress(project: StudioProject): StudioProgress {
-  const leads = project.lines.filter((entry) => !entry.background);
+  const sung = project.lines.filter((entry) => !entry.instrumental);
   return {
-    lines: project.lines.length,
-    lineTimed: leads.filter((entry) => entry.start != null).length + project.lines.filter((entry) => entry.background && entry.start != null).length,
-    wordTimed: project.lines.filter(isLineWordSynced).length,
-    adLibs: project.lines.length - leads.length,
+    lines: sung.length,
+    lineTimed: sung.filter((entry) => rowStart(entry) != null).length,
+    wordTimed: sung.filter(isLineWordSynced).length,
+    adLibs: sung.filter((entry) => entry.background).length,
+    instrumentals: project.lines.length - sung.length,
   };
 }
 
@@ -335,7 +380,8 @@ function fillWordTimes(lineValue: StudioLine, fallbackEnd: number): LyricSyllabl
     const start = starts[i];
     const nextStart = i + 1 < words.length ? starts[i + 1] : lineEnd;
     const end = word.end != null && word.end > start ? word.end : Math.max(start + MIN_WORD_MS, nextStart);
-    return { text: i === words.length - 1 ? word.text.trimEnd() : word.text, startTime: start, endTime: end };
+    return { text: i === words.length - 1 ? word.text.trimEnd() : word.text, startTime: start, endTime: end,
+      isPartOfWord: Boolean(word.joinNext) && i < words.length - 1 };
   });
 }
 
@@ -353,19 +399,33 @@ export function lyricsFromProject(project: StudioProject): LyricLine[] {
     for (let i = index + 1; i < leadStarts.length; i++) if (leadStarts[i] != null) return leadStarts[i]!;
     return null;
   };
+  /** An instrumental row right after a line ends that line at the break. */
+  const instrumentalAfter = (index: number) => {
+    for (let i = index + 1; i < project.lines.length; i++) {
+      if (project.lines[i].background) continue;
+      return project.lines[i].instrumental ? project.lines[i].start : null;
+    }
+    return null;
+  };
   const output: LyricLine[] = [];
   const outputIndexForRow: number[] = [];
   project.lines.forEach((entry, index) => {
-    if (entry.background) return;
+    if (entry.background || entry.instrumental) return;
     const start = leadStarts[index];
     if (start == null) return;
     const fallbackEnd = nextLeadStart(index) ?? start + Math.max(1500, entry.words.length * 450);
     const text = lineText(entry);
-    const syllables = wordTimed(entry) ? fillWordTimes(entry, fallbackEnd)!
+    const cap = instrumentalAfter(index);
+    let syllables = wordTimed(entry) ? fillWordTimes(entry, fallbackEnd)!
       : [{ text, startTime: start, endTime: Math.max(start + MIN_WORD_MS, entry.end ?? fallbackEnd) }];
+    if (cap != null && cap > start) {
+      syllables = syllables.map((syllable) => ({ ...syllable, startTime: Math.min(syllable.startTime, cap - MIN_WORD_MS),
+        endTime: Math.min(syllable.endTime, cap) }));
+    }
     output.push({
       lineStartTime: Math.min(start, syllables[0].startTime),
-      lineEndTime: Math.max(entry.end ?? 0, syllables.at(-1)!.endTime),
+      lineEndTime: cap != null && cap > start ? Math.min(Math.max(entry.end ?? 0, syllables.at(-1)!.endTime), cap)
+        : Math.max(entry.end ?? 0, syllables.at(-1)!.endTime),
       syllables,
       ...(entry.oppositeAligned ? { oppositeAligned: true } : {}),
       ...(entry.translatedText ? { translatedText: entry.translatedText } : {}),

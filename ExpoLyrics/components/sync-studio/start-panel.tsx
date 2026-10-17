@@ -108,7 +108,7 @@ export function StartPanel({ draft, onOpen, onDiscardDraft }: {
         <TextInput style={styles.input} value={title} onChangeText={setTitle} placeholder="Song title" placeholderTextColor={Design.muted} />
         <TextInput style={styles.input} value={artist} onChangeText={setArtist} placeholder="Artist" placeholderTextColor={Design.muted} />
         <TextInput style={[styles.input, styles.multiline]} value={pasted} onChangeText={setPasted} multiline textAlignVertical="top"
-          placeholder={'One lyric line per row.\nPut ad-libs in brackets on their own row:\n(yeah, yeah)'} placeholderTextColor={Design.muted} />
+          placeholder={'One lyric line per row.\nAd-libs in brackets on their own row:\n(yeah, yeah)\nInstrumental breaks on their own row:\n#INSTRUMENTAL'} placeholderTextColor={Design.muted} />
         <Button disabled={!pasted.trim()} style={[styles.primary, !pasted.trim() && styles.disabled]} onPress={() => {
           const sameSong = track && title.trim().toLowerCase() === track.title.toLowerCase();
           const project = projectFromPlainText(pasted, { ...(sameSong ? songMeta : {}), title: title.trim(), artist: artist.trim() });

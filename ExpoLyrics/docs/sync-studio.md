@@ -8,7 +8,10 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
 
 1. **Start**: the lyrics KineSync shows for the playing song (their line timing
    is kept), a vault entry, a TTML file, or pasted lyrics. In pasted lyrics a
-   row written in brackets, `(yeah, yeah)`, is an ad-lib.
+   row written in brackets, `(yeah, yeah)`, is an ad-lib, and a row with
+   `#INSTRUMENTAL` (or `[Instrumental]`, `♪`, `...`) is an instrumental break.
+   Gaps of 3 s or more and empty/`♪` lines in existing lyrics show as
+   instrumental rows too.
 2. **Lines**: tap the pad as each line starts. "Singing stops" marks a pause.
    Ad-lib rows are skipped here.
 3. **Words**: *Tap*, where each tap starts the next word and ends the one
@@ -18,13 +21,15 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    last letter lights. The whole bar always spans the whole line, measured
    from where your finger lands, so long lines and wrapped lines take one
    slide. Letting go before the last word replays the line from 0.5 s
-   before it. After a line, playback rewinds to the next one only if it has
-   already passed.
+   before it. Once the last word is synced it moves to the next line at
+   once. The "Rewind 0.5 s / Keep playing" toggle chooses whether moving on
+   jumps to 0.5 s before the next line or lets the song continue.
 4. **Preview** in KineSync's own renderer, nudge everything earlier/later,
    then **Save** (KineSync plays your sync for that song from then on) or
    **Export** a TTML.
 
-Hold a row to edit its text, make it an ad-lib, add a line or ad-lib below,
+Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
+instrumental break below,
 nudge it, redo its words or delete it. Undo/redo cover every edit; the draft
 is kept on the device.
 
@@ -38,6 +43,8 @@ played with `expo-video`, which KineSync already ships.
 
 ## Output
 
+An instrumental row is not a lyric line: it ends the line before it at its
+start, which leaves the gap the player shows as "…" (3 s or longer).
 Ad-lib rows become the background vocals (`ttm:role="x-bg"`) of the main
 line above them, so they may overlap it. The TTML has word spans
 (`itunes:timing="Word"`), title, artist, and `<amll:meta key="spotifyId">`

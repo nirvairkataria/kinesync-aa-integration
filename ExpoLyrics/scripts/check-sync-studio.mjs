@@ -148,4 +148,53 @@ slide = S.swipeFinish(slide, 0, last, 3100);
 assert.equal(slide.finished, true);
 assert.deepEqual(words(slide.project.lines[0]), [['Dreams', 1000, 1600], ['are', 1600, 1900], ["nothin'", 1900, 2500], ['more', 2500, 3100]]);
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, vault lyrics and Spicy-ready TTML.');
+// Word spacing: Spicy-style syllables flag word boundaries instead of carrying spaces.
+const flaggedLine = S.projectFromLyrics([{ lineStartTime: 0, lineEndTime: 3000, syllables: [
+  { text: 'Dre', startTime: 0, endTime: 300, isPartOfWord: true }, { text: 'ams', startTime: 300, endTime: 800, isPartOfWord: false },
+  { text: 'are', startTime: 800, endTime: 1200, isPartOfWord: false }, { text: 'gold', startTime: 1200, endTime: 3000, isPartOfWord: false }] }], meta);
+assert.equal(S.lineText(flaggedLine.lines[0]), 'Dreams are gold', 'flagged word boundaries become spaces');
+const flaggedOut = S.lyricsFromProject(flaggedLine)[0].syllables;
+assert.deepEqual(flaggedOut.map((x) => [x.text, x.isPartOfWord]), [['Dre', true], ['ams ', false], ['are ', false], ['gold', false]]);
+const flaggedTtml = parseTtmlToLyrics(lyricsToTtml({ lyrics: S.lyricsFromProject(flaggedLine), title: 't', artist: 'a', preserveOriginal: false }));
+assert.equal(flaggedTtml.lyrics[0].syllables.map((x) => x.text).join(''), 'Dreams are gold', 'export keeps "Dre"+"ams" together and words apart');
+assert.equal(S.lineText(S.projectFromLyrics([{ lineStartTime: 0, lineEndTime: 900, syllables: [
+  { text: 'Hey ', startTime: 0, endTime: 400 }, { text: 'you', startTime: 400, endTime: 900 }] }], meta).lines[0]), 'Hey you', 'spaces already in the text are kept');
+const cjkOut = S.lyricsFromProject(S.tapWord(S.projectFromPlainText('夜空', meta), 0, 100).project)[0].syllables;
+assert.deepEqual(cjkOut.map((x) => x.isPartOfWord), [true, false], 'CJK characters export without spaces between them');
+
+// Instrumental breaks: pasted markers, gaps and "♪" lines in existing lyrics, and their "…" gap on export.
+const pastedBreak = S.projectFromPlainText('First line\n#INSTRUMENTAL\nSecond line\n[Instrumental]\n♪\n(instrumental)', meta);
+assert.deepEqual(pastedBreak.lines.map((l) => l.instrumental ? 'I' : S.lineText(l)), ['First line', 'I', 'Second line', 'I', 'I', 'I']);
+const gapped = S.projectFromLyrics([
+  { lineStartTime: 1000, lineEndTime: 3000, syllables: [{ text: 'Before the solo', startTime: 1000, endTime: 3000 }] },
+  { lineStartTime: 12000, lineEndTime: 14000, syllables: [{ text: 'After the solo', startTime: 12000, endTime: 14000 }] },
+  { lineStartTime: 15000, lineEndTime: 16000, syllables: [{ text: '♪', startTime: 15000, endTime: 16000 }] },
+  { lineStartTime: 20000, lineEndTime: 22000, syllables: [{ text: 'Last line', startTime: 20000, endTime: 22000 }] },
+], meta);
+assert.deepEqual(gapped.lines.map((l) => l.instrumental ? `I@${l.start}` : S.lineText(l)), ['Before the solo', 'I@3000', 'After the solo', 'I@15000', 'Last line'],
+  'a 3 s+ gap and a "♪" line both show as instrumental rows');
+assert.equal(S.progress(gapped).lines, 3);
+assert.equal(S.progress(gapped).instrumentals, 2);
+assert.equal(S.nextIndexToSync(gapped, 0, 'words'), 2, 'the words stage skips instrumental rows');
+
+// A break marked in the Lines stage ends the line before it, leaving the gap that shows "…".
+let withBreak = S.projectFromPlainText('Verse line\n#INSTRUMENTAL\nChorus line', meta);
+withBreak = S.markLineStart(withBreak, 0, 1000);
+withBreak = S.markLineStart(withBreak, 1, 4000);
+withBreak = S.markLineStart(withBreak, 2, 20000);
+assert.equal(withBreak.lines[0].end, 4000, 'the instrumental start ends the line before it');
+const breakOut = S.lyricsFromProject(withBreak);
+assert.equal(breakOut.length, 2, 'instrumental rows are not lyric lines');
+assert.equal(breakOut[0].lineEndTime, 4000);
+assert.ok(breakOut[1].lineStartTime - breakOut[0].lineEndTime >= S.INSTRUMENTAL_GAP_MS);
+// Word timings that run past the break are cut at it.
+let overrunProject = S.markLineEnd(S.markLineStart(S.projectFromPlainText('a b\nc', meta), 0, 0), 0, 8000);
+overrunProject = S.insertInstrumentalAfter(overrunProject, 0);
+overrunProject = S.markLineStart(S.markLineStart(overrunProject, 1, 5000), 2, 9000);
+const overrun = S.lyricsFromProject(overrunProject);
+assert.equal(overrun[0].lineEndTime, 5000);
+assert.ok(overrun[0].syllables.every((x) => x.endTime <= 5000));
+assert.equal(S.setLineText(withBreak, 0, '#instrumental').lines[0].instrumental, true);
+assert.equal(S.setLineText(withBreak, 1, 'Now a lyric').lines[1].instrumental, false);
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, word spacing, instrumental breaks, vault lyrics and Spicy-ready TTML.');
