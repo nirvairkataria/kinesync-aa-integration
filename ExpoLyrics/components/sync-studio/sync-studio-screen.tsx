@@ -31,6 +31,8 @@ const formatTime = (ms: number | null | undefined) => {
   const minutes = Math.floor(total / 60);
   return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, '0')}`;
 };
+/** A slide that stops early replays the line from this far before it. */
+const RETRY_LEAD_IN_MS = 500;
 const tick = () => { void impactAsync(ImpactFeedbackStyle.Light).catch(() => {}); };
 
 function nextLeadAfter(project: StudioProject, index: number) {
@@ -150,17 +152,31 @@ export default function SyncStudioScreen() {
     if (finished) setTimeout(advanceWords, 220);
   }, [advanceWords, apply, capture, cursor, projectRef]);
 
-  const swipeBegin = useCallback(() => { checkpoint(); replace((p) => clearLineWords(p, cursor)); }, [checkpoint, cursor, replace]);
+  // Slide mode: one pass per line. Letting go before the last word is lit
+  // restarts the line from just before it, so the next try starts in time.
+  const passStart = useRef<StudioProject | null>(null);
+  const swipeBegin = useCallback(() => {
+    passStart.current = projectRef.current;
+    checkpoint();
+    replace((p) => clearLineWords(p, cursor));
+  }, [checkpoint, cursor, projectRef, replace]);
   const swipeEnter = useCallback((wordIndex: number, fromIndex: number) => {
     void selectionAsync().catch(() => {});
     replace((p) => swipeEnterWord(p, cursor, wordIndex, fromIndex, capture()));
   }, [capture, cursor, replace]);
-  const swipeEnd = useCallback((lastIndex: number) => {
-    if (lastIndex < 0) { revertToCheckpoint(); return; }
-    let finished = false;
-    replace((p) => { const result = swipeFinish(p, cursor, lastIndex, capture()); finished = result.finished; return result.project; });
-    if (finished) setTimeout(advanceWords, 220);
-  }, [advanceWords, capture, cursor, replace, revertToCheckpoint]);
+  const swipeComplete = useCallback((lastIndex: number) => {
+    tick();
+    replace((p) => swipeFinish(p, cursor, lastIndex, capture()).project);
+  }, [capture, cursor, replace]);
+  const swipeEnd = useCallback(({ completed, moved }: { completed: boolean; moved: boolean }) => {
+    if (completed) { setTimeout(advanceWords, 220); return; }
+    const before = passStart.current;
+    revertToCheckpoint();
+    if (moved && before) {
+      seekSong(leadInPosition(before, cursor, RETRY_LEAD_IN_MS));
+      playSong();
+    }
+  }, [advanceWords, cursor, revertToCheckpoint]);
 
   // ---- Output ----
   const lyrics = useMemo(() => (project ? lyricsFromProject(project) : []), [project]);
@@ -251,7 +267,7 @@ export default function SyncStudioScreen() {
           const target = next === 'lines' ? project.lines.findIndex((row) => !row.background && row.start == null) : nextIndexToSync(project, -1, 'words');
           if (target >= 0) setCursor(target);
         }} />
-        {stage === 'words' ? <Segmented value={settings.wordMethod} options={[['tap', 'Tap'], ['swipe', 'Swipe']]} onChange={(wordMethod) => studio.updateSettings({ wordMethod })} /> : null}
+        {stage === 'words' ? <Segmented value={settings.wordMethod} options={[['tap', 'Tap'], ['swipe', 'Slide']]} onChange={(wordMethod) => studio.updateSettings({ wordMethod })} /> : null}
         <Button style={styles.previewButton} onPress={() => { setLocalRate(1); setMode('preview'); }} accessibilityLabel="Preview">
           <Ionicons name="eye-outline" size={18} color={Design.accentInk} /><Text style={styles.previewText}>Preview</Text>
         </Button>
@@ -300,7 +316,7 @@ export default function SyncStudioScreen() {
             </Button>
           </View>
         </> : current ? <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
-          onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeEnd={swipeEnd} /> : null}
+          onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeEnd={swipeEnd} /> : null}
       </View>
     </View>}
 

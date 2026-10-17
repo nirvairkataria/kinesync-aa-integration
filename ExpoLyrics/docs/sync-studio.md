@@ -12,10 +12,14 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
 2. **Lines**: tap the pad as each line starts. "Singing stops" marks a pause.
    Ad-lib rows are skipped here.
 3. **Words**: *Tap*, where each tap starts the next word and ends the one
-   before it, and one more tap ends the line. Or *Swipe*, where you slide a
-   finger along the words; a word starts when the finger enters it, and
-   reaching the last word finishes the line. After a line, playback rewinds
-   to the next one only if it has already passed.
+   before it, and one more tap ends the line. Or *Slide* (like Musixmatch),
+   where you hold the bar under the line and slide right. A highlighter
+   lights the line letter by letter, and each word is synced the moment its
+   last letter lights. The whole bar always spans the whole line, measured
+   from where your finger lands, so long lines and wrapped lines take one
+   slide. Letting go before the last word replays the line from 0.5 s
+   before it. After a line, playback rewinds to the next one only if it has
+   already passed.
 4. **Preview** in KineSync's own renderer, nudge everything earlier/later,
    then **Save** (KineSync plays your sync for that song from then on) or
    **Export** a TTML.

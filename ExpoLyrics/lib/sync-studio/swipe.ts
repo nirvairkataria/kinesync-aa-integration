@@ -1,19 +1,57 @@
-type Rect = { x: number; y: number; width: number; height: number };
+/**
+ * Slide-to-sync (like Musixmatch): a bar under the line drives a highlighter
+ * across the line's characters. The whole bar always spans the whole line, so
+ * a short or a long line takes the same slide. A word is synced the moment
+ * the highlighter passes its last character: that ends it and starts the next.
+ */
 
-const SLOP = 6;
+// Indic viramas join a consonant to the next one (क्ष), so they stay one character.
+const JOINERS = /[्্੍્୍்్್്්္្‍]$/u;
 
-/** Which word a touch is over; words between the last one and it must be passed on the same row. */
-export function pickSwipeWord(rects: (Rect | undefined)[], x: number, y: number, last: number, previousY: number | null) {
-  const hit = rects.findIndex((rect) => rect && x >= rect.x - SLOP && x <= rect.x + rect.width + SLOP &&
-    y >= rect.y - SLOP && y <= rect.y + rect.height + SLOP);
-  if (hit <= last) return -1;
-  if (hit === last + 1) return hit;
-  // Skipping ahead: only along the row the finger is already moving on, so a
-  // diagonal move down to the next row does not catch words from its far end.
-  const row = rects[hit]!;
-  const sameRow = (rect: Rect | undefined) => rect && Math.abs(rect.y - row.y) < row.height / 2;
-  const onRow = previousY != null && previousY >= row.y - SLOP && previousY <= row.y + row.height + SLOP;
-  for (let i = last + 1; i < hit; i++) if (!sameRow(rects[i])) return -1;
-  return onRow ? hit : -1;
+/** User-perceived characters: base letters with their marks, conjuncts kept whole. */
+export function characters(text: string): string[] {
+  const clusters = String(text || '').trim().match(/\P{M}\p{M}*/gu) ?? [];
+  const merged: string[] = [];
+  for (const cluster of clusters) {
+    if (merged.length && JOINERS.test(merged[merged.length - 1])) merged[merged.length - 1] += cluster;
+    else merged.push(cluster);
+  }
+  return merged.filter((cluster) => cluster.trim());
 }
 
+export type ScrubPlan = { counts: number[]; starts: number[]; total: number };
+
+/** Character counts per word and where each word begins along the line. */
+export function scrubPlan(words: string[]): ScrubPlan {
+  const counts = words.map((word) => Math.max(1, characters(word).length));
+  const starts: number[] = [];
+  let total = 0;
+  for (const count of counts) { starts.push(total); total += count; }
+  return { counts, starts, total };
+}
+
+/** Characters highlighted for a bar position (0..1). */
+export const highlightedCharacters = (plan: ScrubPlan, progress: number) => Math.max(0, Math.min(1, progress)) * plan.total;
+
+/**
+ * The last word the highlighter has reached: the first word as soon as it
+ * moves, each later word once every character of the word before it is lit.
+ */
+export function reachedWord(plan: ScrubPlan, lit: number) {
+  if (lit <= 0) return -1;
+  let reached = 0;
+  for (let i = 1; i < plan.starts.length; i++) if (lit >= plan.starts[i]) reached = i;
+  return reached;
+}
+
+/** The highlighter has passed the last character of the last word. */
+export const lineComplete = (plan: ScrubPlan, lit: number) => plan.total > 0 && lit >= plan.total - 1e-6;
+
+/**
+ * Bar position from a finger. The slide is measured from where the finger
+ * landed to the right edge, so the full line fits whatever the landing point.
+ */
+export function barProgress(x: number, startX: number, width: number) {
+  const room = Math.max(24, width - Math.min(startX, width * 0.6));
+  return Math.max(0, Math.min(1, (x - startX) / room));
+}

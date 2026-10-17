@@ -14,7 +14,7 @@ const bundled = await build({ entryPoints: [path.join(root, 'lib/sync-studio/eng
 const S = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 const swipeBundle = await build({ entryPoints: [path.join(root, 'lib/sync-studio/swipe.ts')], bundle: true, format: 'esm',
   platform: 'node', write: false, logLevel: 'silent' });
-const { pickSwipeWord } = await import(`data:text/javascript;base64,${Buffer.from(swipeBundle.outputFiles[0].text).toString('base64')}`);
+const SW = await import(`data:text/javascript;base64,${Buffer.from(swipeBundle.outputFiles[0].text).toString('base64')}`);
 const { lyricsToTtml } = require('../lib/lyrics-ttml-export.js');
 const { parseTtmlToLyrics, extractTtmlMetadata } = require('../lib/lyrics-ttml-import.js');
 
@@ -116,14 +116,36 @@ assert.equal(S.insertLineAfter(p, 0, '(ooh)').lines[1].background, true);
 assert.equal(S.deleteLine(p, 1).lines.length, 2);
 assert.equal(S.lineAtTime(p, 5200), 2);
 
-// Swipe hit-testing over wrapped word chips: row 1 = words 0-2, row 2 = words 3-4.
-const rects = [{ x: 0, y: 0, width: 80, height: 40 }, { x: 90, y: 0, width: 60, height: 40 }, { x: 160, y: 0, width: 90, height: 40 },
-  { x: 0, y: 50, width: 70, height: 40 }, { x: 80, y: 50, width: 120, height: 40 }];
-assert.equal(pickSwipeWord(rects, 20, 20, -1, null), 0, 'touching the first word starts it');
-assert.equal(pickSwipeWord(rects, 120, 20, -1, null), -1, 'a swipe cannot start in the middle of the line');
-assert.equal(pickSwipeWord(rects, 200, 20, 0, 20), 2, 'a fast slide along the row may skip a short word');
-assert.equal(pickSwipeWord(rects, 150, 70, 2, 30), -1, 'moving down to the next row does not catch its far word');
-assert.equal(pickSwipeWord(rects, 30, 70, 2, 45), 3, 'the next row continues at its first word');
-assert.equal(pickSwipeWord(rects, 20, 20, 3, 70), -1, 'going back never retimes earlier words');
+// Slide bar: the whole bar spans the whole line; a word is synced when its last character lights.
+const plan = SW.scrubPlan(['Dreams ', 'are ', "nothin' ", 'more']);
+assert.deepEqual(plan.counts, [6, 3, 7, 4]);
+assert.equal(plan.total, 20);
+assert.equal(SW.reachedWord(plan, 0), -1, 'nothing before the bar moves');
+assert.equal(SW.reachedWord(plan, 0.5), 0, 'the first word starts as soon as the highlighter moves');
+assert.equal(SW.reachedWord(plan, 5.9), 0, '"Dreams" is not synced until its last letter lights');
+assert.equal(SW.reachedWord(plan, 6), 1, 'lighting the "s" ends "Dreams" and starts "are"');
+assert.equal(SW.reachedWord(plan, SW.highlightedCharacters(plan, 0.5)), 2, 'half the bar is half the characters, whatever the line length');
+assert.equal(SW.lineComplete(plan, 19.5), false);
+assert.equal(SW.lineComplete(plan, SW.highlightedCharacters(plan, 1)), true, 'the right end of the bar syncs the last word');
+const long = SW.scrubPlan(Array.from({ length: 14 }, (_, i) => `word${i} `));
+assert.equal(SW.reachedWord(long, SW.highlightedCharacters(long, 1)), 13, 'a long line also fits one full slide');
+assert.equal(SW.barProgress(30, 30, 330), 0);
+assert.equal(SW.barProgress(330, 30, 330), 1, 'from where the finger lands to the right edge is the whole line');
+assert.equal(SW.barProgress(10, 30, 330), 0, 'never below 0');
+assert.deepEqual(SW.characters('क्षमा'), ['क्ष', 'मा'], 'Hindi conjuncts and vowel signs stay whole');
+assert.deepEqual(SW.characters('नमस्ते'), ['न', 'म', 'स्ते']);
+assert.deepEqual(SW.characters("I'm"), ['I', "'", 'm']);
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, swipe hit-testing, vault lyrics and Spicy-ready TTML.');
+// A full slide through the engine: each word's start is when the one before it is fully lit.
+let slide = S.clearLineWords(S.projectFromPlainText("Dreams are nothin' more", meta), 0);
+const slideTimes = [[0.5, 1000], [6, 1600], [9, 1900], [16, 2500]];
+let last = -1;
+for (const [lit, time] of slideTimes) {
+  const reached = SW.reachedWord(plan, lit);
+  if (reached > last) { slide = S.swipeEnterWord(slide, 0, reached, last, time); last = reached; }
+}
+slide = S.swipeFinish(slide, 0, last, 3100);
+assert.equal(slide.finished, true);
+assert.deepEqual(words(slide.project.lines[0]), [['Dreams', 1000, 1600], ['are', 1600, 1900], ["nothin'", 1900, 2500], ['more', 2500, 3100]]);
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, vault lyrics and Spicy-ready TTML.');
