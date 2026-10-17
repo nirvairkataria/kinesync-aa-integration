@@ -8,7 +8,9 @@ export type ScrollCommand = { serial: number; offset: number; delta: number; ind
   interval: number; instant: boolean; interlude: boolean; snap: boolean; geometry?: boolean };
 export const initialScrollCommand: ScrollCommand = { serial: 0, offset: 0, delta: 0, index: 0, firstVisible: 0,
   interval: 800, instant: true, interlude: false, snap: false };
-export type ReferenceScroll = { command: SharedValue<ScrollCommand>; residual: SharedValue<number>; renderedResidual: SharedValue<number>; actualOffset: SharedValue<number>; spicy: boolean };
+export type ReferenceScroll = { command: SharedValue<ScrollCommand>; residual: SharedValue<number>; renderedResidual: SharedValue<number>; actualOffset: SharedValue<number>; spicy: boolean;
+  /** True while the user has scrolled away from the playing line. */
+  free: SharedValue<boolean> };
 export const ReferenceScrollContext = createContext<ReferenceScroll | null>(null);
 
 /** Scroll the real viewport continuously so recycled cells never teleport. */

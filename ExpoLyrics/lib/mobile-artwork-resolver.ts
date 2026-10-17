@@ -6,6 +6,8 @@ const USER_AGENT = 'KineSyncDesktopBridge/1.0 (+https://github.com/KineSync/Kine
 const TIMEOUT_MS = 8_000;
 const ITUNES_MIN_INTERVAL_MS = 3_200;
 const cache = new Map<string, string>();
+const pending = new Map<string, Promise<string>>();
+const SPOTIFY_OEMBED = 'https://open.spotify.com/oembed';
 const MAX_ARTWORK_CACHE_ENTRIES = 96;
 function cacheArtwork(key: string, url: string) {
   cache.set(key, url);
@@ -83,6 +85,17 @@ async function deezer(track: Track, signal: AbortSignal) {
   return best(track, candidates);
 }
 
+/** Spotify's public oEmbed returns the album cover for a track ID without sign-in.
+ * It covers songs Deezer/iTunes lack (many Hindi and regional releases). */
+async function spotifyCover(track: Track, signal: AbortSignal) {
+  const id = String(track.spotifyTrackId || '').trim();
+  if (!/^[A-Za-z0-9]{22}$/.test(id)) return '';
+  const payload = await fetchJson(`${SPOTIFY_OEMBED}?url=${encodeURIComponent(`https://open.spotify.com/track/${id}`)}`, signal);
+  const url = String(payload?.thumbnail_url || '').trim();
+  // Ask Spotify's CDN for the 640px cover instead of the 300px thumbnail.
+  return /^https:\/\//i.test(url) ? url.replace('ab67616d00001e02', 'ab67616d0000b273') : '';
+}
+
 async function itunes(track: Track, signal: AbortSignal) {
   const waitMs = ITUNES_MIN_INTERVAL_MS - (Date.now() - lastItunesRequestAt);
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
@@ -107,11 +120,18 @@ export async function resolveMobileArtworkUrl(track: Track) {
     cache.delete(key); cache.set(key, cached);
     return cached;
   }
-  const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    let url = ''; try { url = await deezer(track, controller.signal); } catch { /* iTunes fallback */ }
-    if (!url) try { url = await itunes(track, controller.signal); } catch { /* no artwork */ }
-    if (url) cacheArtwork(key, url);
-    return url;
-  } finally { clearTimeout(timer); }
+  const inFlight = pending.get(key);
+  if (inFlight) return inFlight;
+  const request = (async () => {
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      let url = ''; try { url = await spotifyCover(track, controller.signal); } catch { /* catalog search fallback */ }
+      if (!url) try { url = await deezer(track, controller.signal); } catch { /* iTunes fallback */ }
+      if (!url) try { url = await itunes(track, controller.signal); } catch { /* no artwork */ }
+      if (url) cacheArtwork(key, url);
+      return url;
+    } finally { clearTimeout(timer); pending.delete(key); }
+  })();
+  pending.set(key, request);
+  return request;
 }

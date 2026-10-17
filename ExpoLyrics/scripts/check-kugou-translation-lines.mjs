@@ -16,13 +16,13 @@ const bundled = await build({
     name: 'expose',
     setup(b) {
       b.onLoad({ filter: /mobile-lyrics-service\.js$/ }, () => ({
-        contents: `${fs.readFileSync(servicePath, 'utf8')}\nexport { parseKugouKrc as __parseKugouKrc };\n`,
+        contents: `${fs.readFileSync(servicePath, 'utf8')}\nexport { parseKugouKrc as __parseKugouKrc, finalizeFetchedLyricsResult as __finalize };\n`,
         loader: 'js', resolveDir: path.dirname(servicePath),
       }));
     },
   }],
 });
-const { __parseKugouKrc: parse } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
+const { __parseKugouKrc: parse, __finalize: finalize } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 
 const krc = (texts) => texts.map((text, index) => {
   const start = 1000 + index * 4000;
@@ -46,4 +46,19 @@ assert.deepEqual(textOf(parse(krc(japanese))), japanese, 'Japanese lyrics (kanji
 const chineseWithHooks = ['我们一起走', 'baby', '在雨中', '一起唱', 'oh yeah', '不要离开'];
 assert.deepEqual(textOf(parse(krc(chineseWithHooks))), chineseWithHooks, 'Chinese songs with English hooks are kept');
 
-console.log('Kugou translation-line checks passed: interleaved Chinese dropped; English, Chinese and Japanese songs intact.');
+// Hindi (Devanagari) lyrics with Chinese translations are cleaned too.
+const hindi = ['तुम ही हो', 'अब तुम ही हो', 'ज़िंदगी अब तुम ही हो', 'चैन भी मेरा दर्द भी'];
+const hindiChinese = ['你就是', '现在你就是', '我的生命就是你', '我的安宁我的痛'];
+assert.deepEqual(textOf(parse(krc(hindi.flatMap((line, i) => [line, hindiChinese[i]])))), hindi, 'Hindi songs drop interleaved Chinese lines');
+
+// Every online source is cleaned, not only Kugou; the user's own vault is not.
+const asLines = (texts) => texts.map((text, i) => ({ lineStartTime: i * 2000, lineEndTime: i * 2000 + 1500,
+  syllables: [{ text, startTime: i * 2000, endTime: i * 2000 + 1500 }] }));
+for (const source of ['lrclib-synced', 'netease-yrc', 'qq-qrc', 'musixmatch-richsync']) {
+  const result = await finalize({ source, lyrics: asLines(interleaved) });
+  assert.deepEqual(textOf(result.lyrics), english, `${source} drops interleaved Chinese lines`);
+}
+const vault = await finalize({ source: 'local-vault', lyrics: asLines(interleaved) });
+assert.equal(vault.lyrics.length, interleaved.length, 'vault lyrics are kept as saved');
+
+console.log('Kugou translation-line checks passed: interleaved Chinese dropped for every source; English, Hindi, Chinese and Japanese songs intact.');

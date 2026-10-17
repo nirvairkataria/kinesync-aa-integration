@@ -1245,6 +1245,9 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
 
   let lastError = null;
   let sawNoMatchPath = false;
+  // A captcha for one app ID must not stop the others from being tried; the
+  // cooldown starts only when no client succeeded.
+  let captchaError = null;
 
   for (const client of clientCandidates) {
     const requestOptions = {
@@ -1265,8 +1268,8 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
         rememberMusixmatchRejectedClient(rawToken, client.appId);
       }
       if (describeSourceError(trackCandidateError) === "rate-limited") {
-        activateMusixmatchCooldown("captcha");
-        throw trackCandidateError;
+        captchaError = trackCandidateError;
+        continue;
       }
       if (describeSourceError(trackCandidateError) !== "unauthorized") {
         sawNoMatchPath = true;
@@ -1333,8 +1336,8 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
           rememberMusixmatchRejectedClient(rawToken, client.appId);
         }
         if (describeSourceError(richsyncError) === "rate-limited") {
-          activateMusixmatchCooldown("captcha");
-          throw richsyncError;
+          captchaError = richsyncError;
+          break;
         }
         if (describeSourceError(richsyncError) !== "unauthorized") {
           sawNoMatchPath = true;
@@ -1367,8 +1370,8 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
           rememberMusixmatchRejectedClient(rawToken, client.appId);
         }
         if (describeSourceError(subtitleError) === "rate-limited") {
-          activateMusixmatchCooldown("captcha");
-          throw subtitleError;
+          captchaError = subtitleError;
+          break;
         }
         if (describeSourceError(subtitleError) !== "unauthorized") {
           sawNoMatchPath = true;
@@ -1398,6 +1401,10 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
     }
   }
 
+  if (captchaError) {
+    activateMusixmatchCooldown("captcha");
+    throw captchaError;
+  }
   if (lastError) {
     if (sawNoMatchPath && describeSourceError(lastError) === "unauthorized") {
       throw createSourceStageNoMatchError("musixmatch", "catalog");

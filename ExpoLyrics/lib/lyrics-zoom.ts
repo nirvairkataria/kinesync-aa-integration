@@ -26,12 +26,13 @@ function load() {
   return loaded;
 }
 
-export function setLyricsZoom(value: number) {
+/** Live pinch updates skip saving; the final size is saved when the pinch ends. */
+export function setLyricsZoom(value: number, { persist = true }: { persist?: boolean } = {}) {
   const next = clampLyricsZoom(value);
+  if (persist) void AsyncStorage.setItem(LYRICS_ZOOM_KEY, String(next)).catch(() => {});
   if (next === zoom) return;
   zoom = next;
   listeners.forEach((listener) => listener(zoom));
-  void AsyncStorage.setItem(LYRICS_ZOOM_KEY, String(zoom)).catch(() => {});
 }
 
 /** Lyrics text size chosen by pinching the lyrics; shared by both renderers and saved across launches. */

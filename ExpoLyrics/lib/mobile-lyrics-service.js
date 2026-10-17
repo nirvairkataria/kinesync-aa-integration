@@ -3267,7 +3267,8 @@ function preserveKugouKrcSpacing(syllables) {
 // mostly Latin-script lines and Chinese-only lines keep following them.
 // Japanese lines (kana) and songs that are mostly Chinese are left alone.
 const KRC_HAN_RE = /\p{Script=Han}/u;
-const KRC_LATIN_RE = /\p{Script=Latin}/u;
+// Letters of any script other than Han (Latin, Devanagari, Gurmukhi, Arabic...).
+const KRC_LATIN_RE = /(?!\p{Script=Han})\p{L}/u;
 const KRC_KANA_HANGUL_RE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 function classifyKrcLineScript(line) {
@@ -5689,10 +5690,12 @@ const MUSIXMATCH_IOS_APP_ID_CANDIDATES = [
   "iphone-player-v8.2.0",
   "iphone-player-v8.2",
 ];
+// A pasted token most often comes from the desktop token.get endpoint, so try
+// the desktop app first; a mismatched app ID can be answered with a captcha.
 const MUSIXMATCH_RAW_TOKEN_PROFILE_PRIORITY = [
+  "web-desktop-app-v1.0",
   "mac-ios-v2.0",
   "android-player-v1.0",
-  "web-desktop-app-v1.0",
 ];
 
 function cleanupExpiredMusixmatchResultCache(now = Date.now()) {
@@ -11278,6 +11281,9 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
 
   let lastError = null;
   let sawNoMatchPath = false;
+  // A captcha for one app ID must not stop the others from being tried; the
+  // cooldown starts only when no client succeeded.
+  let captchaError = null;
 
   for (const client of clientCandidates) {
     const requestOptions = {
@@ -11298,8 +11304,8 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
         rememberMusixmatchRejectedClient(rawToken, client.appId);
       }
       if (describeSourceError(trackCandidateError) === "rate-limited") {
-        activateMusixmatchCooldown("captcha");
-        throw trackCandidateError;
+        captchaError = trackCandidateError;
+        continue;
       }
       if (describeSourceError(trackCandidateError) !== "unauthorized") {
         sawNoMatchPath = true;
@@ -11366,8 +11372,8 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
           rememberMusixmatchRejectedClient(rawToken, client.appId);
         }
         if (describeSourceError(richsyncError) === "rate-limited") {
-          activateMusixmatchCooldown("captcha");
-          throw richsyncError;
+          captchaError = richsyncError;
+          break;
         }
         if (describeSourceError(richsyncError) !== "unauthorized") {
           sawNoMatchPath = true;
@@ -11400,8 +11406,8 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
           rememberMusixmatchRejectedClient(rawToken, client.appId);
         }
         if (describeSourceError(subtitleError) === "rate-limited") {
-          activateMusixmatchCooldown("captcha");
-          throw subtitleError;
+          captchaError = subtitleError;
+          break;
         }
         if (describeSourceError(subtitleError) !== "unauthorized") {
           sawNoMatchPath = true;
@@ -11431,6 +11437,10 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
     }
   }
 
+  if (captchaError) {
+    activateMusixmatchCooldown("captcha");
+    throw captchaError;
+  }
   if (lastError) {
     if (sawNoMatchPath && describeSourceError(lastError) === "unauthorized") {
       throw createSourceStageNoMatchError("musixmatch", "catalog");
@@ -12910,6 +12920,10 @@ async function finalizeFetchedLyricsResult(result) {
     }
     if (!isSpicyKaraokeSource(result.source) && !source.includes("local-vault")) {
       result.lyrics = extractParenthesisToBackground(result.lyrics);
+    }
+    // Several sources interleave a Chinese translation after each lyric line.
+    if (!source.includes("local-vault")) {
+      result.lyrics = dropInterleavedChineseTranslationLines(result.lyrics);
     }
   }
   return result;

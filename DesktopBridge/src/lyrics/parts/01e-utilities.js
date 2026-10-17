@@ -439,7 +439,8 @@ function preserveKugouKrcSpacing(syllables) {
 // mostly Latin-script lines and Chinese-only lines keep following them.
 // Japanese lines (kana) and songs that are mostly Chinese are left alone.
 const KRC_HAN_RE = /\p{Script=Han}/u;
-const KRC_LATIN_RE = /\p{Script=Latin}/u;
+// Letters of any script other than Han (Latin, Devanagari, Gurmukhi, Arabic...).
+const KRC_LATIN_RE = /(?!\p{Script=Han})\p{L}/u;
 const KRC_KANA_HANGUL_RE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 function classifyKrcLineScript(line) {

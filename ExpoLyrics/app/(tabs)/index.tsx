@@ -521,17 +521,20 @@ export default function HomeScreen() {
   }, [currentTrack, tour.active]);
 
   useEffect(() => {
+    // Read the track here: every playback update makes a new track object, and
+    // restarting on each one could cancel the lookup before it ever finished.
+    const track = usePlaybackStore.getState().currentTrack;
     if (
       tour.active || playbackMode !== "mobile" ||
       connectionStatus === "connected" ||
-      !currentTrack ||
-      Boolean(normalizeBridgeArtworkUri(currentTrack.artworkUrl))
+      !track ||
+      Boolean(normalizeBridgeArtworkUri(track.artworkUrl))
     ) {
       return;
     }
     let cancelled = false;
-    const trackId = currentTrack.id;
-    void resolveTrackArtworkUrl(currentTrack).then((artworkUrl) => {
+    const trackId = track.id;
+    void resolveTrackArtworkUrl(track).then((artworkUrl) => {
       if (cancelled || !artworkUrl) {
         return;
       }
@@ -547,11 +550,11 @@ export default function HomeScreen() {
       cancelled = true;
     };
   }, [
-    currentTrack,
     tour.active,
     connectionStatus,
     playbackMode,
     currentTrack?.id,
+    currentTrack?.spotifyTrackId,
     currentTrack?.title,
     currentTrack?.artist,
     currentTrack?.album,

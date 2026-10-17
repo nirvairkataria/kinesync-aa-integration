@@ -183,10 +183,12 @@ const MUSIXMATCH_IOS_APP_ID_CANDIDATES = [
   "iphone-player-v8.2.0",
   "iphone-player-v8.2",
 ];
+// A pasted token most often comes from the desktop token.get endpoint, so try
+// the desktop app first; a mismatched app ID can be answered with a captcha.
 const MUSIXMATCH_RAW_TOKEN_PROFILE_PRIORITY = [
+  "web-desktop-app-v1.0",
   "mac-ios-v2.0",
   "android-player-v1.0",
-  "web-desktop-app-v1.0",
 ];
 
 function cleanupExpiredMusixmatchResultCache(now = Date.now()) {

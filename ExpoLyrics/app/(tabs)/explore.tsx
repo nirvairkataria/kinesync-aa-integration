@@ -317,6 +317,8 @@ export default function BridgeSettingsScreen() {
       musixmatchUserToken: musixmatchTokenInput,
       geminiApiKey: geminiKeyInput,
     }).then((settings) => {
+      // A new token gets a fresh start: forget earlier rejections and cooldowns.
+      clearMobileLyricsCache();
       setSpotifyTokenInput(settings.spotifyWebToken);
       setMusixmatchTokenInput(settings.musixmatchUserToken);
       const status = getMobileMusixmatchTokenStatus();

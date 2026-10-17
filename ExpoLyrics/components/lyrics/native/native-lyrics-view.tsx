@@ -31,6 +31,12 @@ export type NativeLyricsViewProps = {
 const keyExtractor = (row: NativeLyricRow) => row.key;
 const getItemType = (row: NativeLyricRow) => row.backgrounds.length ? 'background' : 'lead';
 const maintainVisibleContentPosition = { disabled: true };
+// Scrolled-away lyrics follow the song again after this long without scrolling.
+export const FOLLOW_RESUME_IDLE_MS = 3_000;
+const FOLLOW_SETTLE_CHECK_MS = 160;
+// Live pinch re-layout: at most this often, and only for a visible size change.
+const LIVE_ZOOM_INTERVAL_MS = 120;
+const LIVE_ZOOM_STEP = 0.03;
 const emptyMetadata: LyricsMetadata = {};
 
 /** Experimental native host. Both list backends deliberately use identical rows and clocks for A/B profiling. */
@@ -67,8 +73,9 @@ export const NativeLyricsView = memo(function NativeLyricsView({
   const scrollResidual = useSharedValue(0);
   const renderedScrollResidual = useSharedValue(0);
   const actualScrollOffset = useSharedValue(0);
+  const freeScroll = useSharedValue(false);
   const referenceScroll = useMemo(() => ({ command: scrollCommand, residual: scrollResidual, renderedResidual: renderedScrollResidual,
-    actualOffset: actualScrollOffset, spicy: style === 'spicy' }), [actualScrollOffset, renderedScrollResidual, scrollCommand, scrollResidual, style]);
+    actualOffset: actualScrollOffset, spicy: style === 'spicy', free: freeScroll }), [actualScrollOffset, freeScroll, renderedScrollResidual, scrollCommand, scrollResidual, style]);
   const following = useRef(autoFollowEnabled);
   const currentPosition = useRef(0);
   const pendingScroll = useRef<{ index: number; animated: boolean } | null>(null);
@@ -100,13 +107,14 @@ export const NativeLyricsView = memo(function NativeLyricsView({
 
   const presentationWindow = useDerivedValue(() => cueWindows[presentationCue.value]);
 
+  const followAnchor = preview ? 12 : style === 'amll' ? viewportHeight * 0.08 + 8 : landscapeMode ? 32 : 0;
   const scrollTo = useCallback((index: number, animated: boolean) => {
     index = nativeFollowIndex(rows, index, currentPosition.current);
     if (!following.current || !active || staticLyrics || index < 0 || index >= rows.length) return;
     const measured = list === 'flash' ? flashRef.current?.getLayout(index) : undefined;
     const target = `${index}:${landscapeMode}:${fontScale}:${showTranslatedText}:${viewportHeight}:${measured?.y}:${flashRef.current?.getFirstItemOffset()}`;
     if (target === lastScrollTarget.current) return;
-    const anchor = preview ? 12 : style === 'amll' ? viewportHeight * 0.08 + 8 : landscapeMode ? 32 : 0;
+    const anchor = followAnchor;
     if (list === 'flash') {
       const host = flashRef.current;
       const layout = host?.getLayout(index);
@@ -124,7 +132,7 @@ export const NativeLyricsView = memo(function NativeLyricsView({
       scrollCommand.value = command;
     } else flatRef.current?.scrollToIndex({ index, animated, viewPosition: 0, viewOffset: -anchor });
     lastScrollTarget.current = target;
-  }, [active, fontScale, landscapeMode, list, preview, rows, scrollCommand, showTranslatedText, staticLyrics, style, viewportHeight]);
+  }, [active, followAnchor, fontScale, landscapeMode, list, rows, scrollCommand, showTranslatedText, staticLyrics, style, viewportHeight]);
   const updateWindow = useCallback((time: number, token: number, seek = false) => {
     if (!mounted.current || token !== generation.current || latestLyrics.current !== lyrics || !active || AppState.currentState !== 'active') return;
     currentPosition.current = time;
@@ -169,15 +177,59 @@ export const NativeLyricsView = memo(function NativeLyricsView({
   }, [onActiveLineChange, staticLyrics]);
   useEffect(() => {
     const previous = followControl.current;
-    if (previous.enabled !== autoFollowEnabled || previous.signal !== resumeAutoFollowSignal) following.current = autoFollowEnabled;
+    if (previous.enabled !== autoFollowEnabled || previous.signal !== resumeAutoFollowSignal) {
+      following.current = autoFollowEnabled;
+      freeScroll.value = !autoFollowEnabled;
+    }
     followControl.current = { enabled: autoFollowEnabled, signal: resumeAutoFollowSignal };
     lastScrollTarget.current = '';
     const current = getPlaybackWindowState(currentPosition.current, lyrics, backgrounds, timing);
     const range = getAutoScrollTargetRange(current, currentPosition.current, lyrics);
     if (following.current && range) scrollTo(range.startIndex, true);
-  }, [autoFollowEnabled, backgrounds, lyrics, resumeAutoFollowSignal, scrollTo, timing]);
+  }, [autoFollowEnabled, backgrounds, freeScroll, lyrics, resumeAutoFollowSignal, scrollTo, timing]);
+  // Scrolled away: follow the song again after a few idle seconds, or at once
+  // when the playing line is scrolled back near its usual place.
+  const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelResume = useCallback(() => {
+    if (resumeTimer.current) clearTimeout(resumeTimer.current);
+    resumeTimer.current = null;
+  }, []);
+  useEffect(() => cancelResume, [cancelResume]);
+  const resumeFollowing = useCallback(() => {
+    cancelResume();
+    if (following.current || !mounted.current) return;
+    following.current = true;
+    freeScroll.value = false;
+    lastScrollTarget.current = '';
+    onAutoFollowChange?.(true);
+    const current = getPlaybackWindowState(currentPosition.current, lyrics, backgrounds, timing);
+    const range = getAutoScrollTargetRange(current, currentPosition.current, lyrics);
+    if (range) scrollTo(range.startIndex, true);
+  }, [backgrounds, cancelResume, freeScroll, lyrics, onAutoFollowChange, scrollTo, timing]);
+  const nearPlayingLine = useCallback(() => {
+    const host = flashRef.current;
+    if (list !== 'flash' || !host || !viewportHeight) return false;
+    const current = getPlaybackWindowState(currentPosition.current, lyrics, backgrounds, timing);
+    const range = getAutoScrollTargetRange(current, currentPosition.current, lyrics);
+    const index = range ? nativeFollowIndex(rows, range.startIndex, currentPosition.current) : -1;
+    const layout = index >= 0 ? host.getLayout(index) : undefined;
+    if (!layout) return false;
+    const target = Math.max(0, layout.y + host.getFirstItemOffset() - followAnchor);
+    return Math.abs(host.getAbsoluteLastScrollOffset() - target) <= Math.max(72, viewportHeight * 0.12);
+  }, [backgrounds, followAnchor, list, lyrics, rows, timing, viewportHeight]);
+  const scheduleResume = useCallback((delay = FOLLOW_RESUME_IDLE_MS) => {
+    cancelResume();
+    if (following.current || staticLyrics) return;
+    resumeTimer.current = setTimeout(() => {
+      resumeTimer.current = null;
+      if (nearPlayingLine() || delay === FOLLOW_RESUME_IDLE_MS) resumeFollowing();
+      else scheduleResume();
+    }, delay);
+  }, [cancelResume, nearPlayingLine, resumeFollowing, staticLyrics]);
   const takeOwnership = useCallback(() => {
     following.current = false;
+    freeScroll.value = true;
+    scheduleResume();
     pendingScroll.current = null;
     lastScrollTarget.current = '';
     const command = { ...scrollState.current, offset: flashRef.current?.getAbsoluteLastScrollOffset() ?? 0,
@@ -186,38 +238,67 @@ export const NativeLyricsView = memo(function NativeLyricsView({
     scrollCommand.value = command;
     onAutoFollowChange?.(false);
     onUserInteraction?.();
-  }, [onAutoFollowChange, onUserInteraction, scrollCommand]);
+  }, [freeScroll, onAutoFollowChange, onUserInteraction, scheduleResume, scrollCommand]);
   const tapGuard = useRef(createScrollTapGuard()).current;
   const scrollHandlers = useMemo(() => ({
-    onScrollBeginDrag: () => { tapGuard.dragBegin(); takeOwnership(); },
-    onScrollEndDrag: tapGuard.dragEnd, onMomentumScrollBegin: tapGuard.momentumBegin, onMomentumScrollEnd: tapGuard.momentumEnd,
-  }), [tapGuard, takeOwnership]);
+    onScrollBeginDrag: () => { tapGuard.dragBegin(); takeOwnership(); cancelResume(); },
+    // A fling may follow the release; check where the list settles shortly after.
+    onScrollEndDrag: () => { tapGuard.dragEnd(); scheduleResume(FOLLOW_SETTLE_CHECK_MS); },
+    onMomentumScrollBegin: () => { tapGuard.momentumBegin(); cancelResume(); },
+    onMomentumScrollEnd: () => { tapGuard.momentumEnd(); scheduleResume(0); },
+  }), [cancelResume, scheduleResume, tapGuard, takeOwnership]);
   const press = useCallback((row: NativeLyricRow) => {
     // Only a deliberate tap seeks; lifting a finger after scrolling does not.
     if (!tapGuard.allowsTap()) return;
+    cancelResume();
     following.current = true;
+    freeScroll.value = false;
     onAutoFollowChange?.(true);
     onUserInteraction?.();
     onLinePress?.(row.line);
-  }, [onAutoFollowChange, onLinePress, onUserInteraction, tapGuard]);
+  }, [cancelResume, freeScroll, onAutoFollowChange, onLinePress, onUserInteraction, tapGuard]);
   const longPress = useCallback((row: NativeLyricRow) => { onUserInteraction?.(); onLineLongPress?.(row.line); }, [onLineLongPress, onUserInteraction]);
-  // Preview the pinch by scaling the list, then re-lay out the rows once at the new size.
+  // While pinching, the rows re-lay out at the new size a few times a second
+  // and a scale transform fills the frames in between, so text resizes live.
   const pinchScale = useSharedValue(1);
-  useEffect(() => { pinchScale.value = 1; }, [fontScale, pinchScale]);
-  const commitPinch = useCallback((scale: number) => {
-    const next = clampLyricsZoom(zoom * scale);
-    if (next === zoom) pinchScale.value = 1;
-    else setLyricsZoom(next);
+  const committedZoom = useSharedValue(zoom);
+  const pinchStartZoom = useSharedValue(zoom);
+  const pinchTarget = useSharedValue(zoom);
+  const pinching = useSharedValue(false);
+  const lastLiveZoomAt = useSharedValue(0);
+  useEffect(() => {
+    committedZoom.value = zoom;
+    pinchScale.value = pinching.value ? pinchTarget.value / zoom : 1;
+  }, [committedZoom, fontScale, pinchScale, pinchTarget, pinching, zoom]);
+  const liveZoom = useCallback((value: number) => { setLyricsZoom(value, { persist: false }); }, []);
+  const commitPinch = useCallback((value: number) => {
+    const next = clampLyricsZoom(value);
+    // Already laid out at this size by a live update: just drop the preview scale.
+    if (next === committedZoom.value) pinchScale.value = 1;
+    setLyricsZoom(next);
     // Follow the current line again so it stays in view at the new size.
+    cancelResume();
     following.current = true;
+    freeScroll.value = false;
     lastScrollTarget.current = '';
     onAutoFollowChange?.(true);
     onUserInteraction?.();
-  }, [onAutoFollowChange, onUserInteraction, pinchScale, zoom]);
+  }, [cancelResume, committedZoom, freeScroll, onAutoFollowChange, onUserInteraction, pinchScale]);
   const pinch = useMemo(() => Gesture.Pinch().enabled(pinchable)
-    .onUpdate(event => { pinchScale.value = clampLyricsZoom(zoom * event.scale) / zoom; })
-    .onEnd(event => { scheduleOnRN(commitPinch, event.scale); })
-    .onFinalize((_event, success) => { if (!success) pinchScale.value = 1; }), [commitPinch, pinchScale, pinchable, zoom]);
+    .onBegin(() => { pinchStartZoom.value = committedZoom.value; pinchTarget.value = committedZoom.value; pinching.value = true; })
+    .onUpdate(event => {
+      const target = clampLyricsZoom(pinchStartZoom.value * event.scale);
+      pinchTarget.value = target;
+      pinchScale.value = target / committedZoom.value;
+      const now = Date.now();
+      if (Math.abs(target - committedZoom.value) >= LIVE_ZOOM_STEP && now - lastLiveZoomAt.value >= LIVE_ZOOM_INTERVAL_MS) {
+        lastLiveZoomAt.value = now;
+        scheduleOnRN(liveZoom, target);
+      }
+    })
+    .onEnd(() => { scheduleOnRN(commitPinch, pinchTarget.value); })
+    .onFinalize(() => { pinching.value = false; if (pinchTarget.value === committedZoom.value) pinchScale.value = 1; }),
+  [commitPinch, committedZoom, lastLiveZoomAt, liveZoom, pinchScale, pinchStartZoom, pinchTarget, pinchable, pinching]);
   const pinchStyle = useAnimatedStyle(() => ({ transform: [{ scale: pinchScale.value }] }));
   // Canvas presentation stays on the UI clock; background flow is permanent.
   const experimentalWindow = reveal === 'canvas' ? undefined : window;

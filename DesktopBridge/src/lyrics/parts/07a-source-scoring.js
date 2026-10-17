@@ -472,6 +472,10 @@ async function finalizeFetchedLyricsResult(result) {
     if (!isSpicyKaraokeSource(result.source) && !source.includes("local-vault")) {
       result.lyrics = extractParenthesisToBackground(result.lyrics);
     }
+    // Several sources interleave a Chinese translation after each lyric line.
+    if (!source.includes("local-vault")) {
+      result.lyrics = dropInterleavedChineseTranslationLines(result.lyrics);
+    }
   }
   return result;
 }

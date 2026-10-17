@@ -298,7 +298,10 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
       album: packet.album,
       // Keep the last cover visible while the bridge resolves art for a new track.
       // Explicit empty artwork clears stale covers for mobile-only browser playback.
-      artworkUrl: resolvePacketArtworkUrl(previousArtwork, packet),
+      // Within one song an empty update never removes a cover KineSync found itself.
+      artworkUrl: prev.currentTrack?.id === packet.trackId
+        ? resolvePacketArtworkUrl(previousArtwork, packet) ?? previousArtwork
+        : resolvePacketArtworkUrl(previousArtwork, packet),
       durationMs: packet.durationMs,
       spotifyTrackId: packet.spotifyTrackId,
     };
