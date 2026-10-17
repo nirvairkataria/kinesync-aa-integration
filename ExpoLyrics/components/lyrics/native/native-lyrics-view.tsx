@@ -12,7 +12,7 @@ import { getAutoScrollTargetRange, getBackgroundActiveLines, getLyricTimingIndex
 import type { LyricLine, LyricsMetadata } from '@/types/bridge';
 import { buildNativeRows, nativeFollowIndex, type NativeLyricRow, type NativeLyricsStyle } from './native-lyrics-model';
 import { NativeLyricRowView, type NativeReveal } from './native-lyric-row';
-import { useNativeLyricsClock } from './use-native-lyrics-clock';
+import { useNativeLyricsClock, type NativeClockAnchor } from './use-native-lyrics-clock';
 import { NativeLyricsFontContext, useNativeLyricsFonts } from './native-lyrics-fonts';
 import { initialScrollCommand, ReferenceScrollContext, ReferenceScrollView } from './reference-scroll';
 import { AmllLayoutCell } from './amll-layout-cell';
@@ -26,6 +26,10 @@ export type NativeLyricsViewProps = {
   onActiveLineChange?: (index: number) => void; onAutoFollowChange?: (enabled: boolean) => void;
   onCreditsTimestampPress?: (position: number) => void; onUserInteraction?: () => void;
   fontScale?: number; landscapeMode?: boolean; active?: boolean;
+  /** Show these lyrics against the real song clock (Sync Studio preview). */
+  overrideLyrics?: LyricLine[];
+  /** Follow this clock instead of KineSync's playback. */
+  clockAnchor?: NativeClockAnchor | null;
 };
 
 const keyExtractor = (row: NativeLyricRow) => row.key;
@@ -45,23 +49,25 @@ export const NativeLyricsView = memo(function NativeLyricsView({
   tapToSeekEnabled, showTranslatedText = true, previewPositionMs = null, autoFollowEnabled = true,
   resumeAutoFollowSignal = 0, selectedLineKeys, onLinePress, onLineLongPress, onActiveLineChange,
   onAutoFollowChange, onCreditsTimestampPress, onUserInteraction, fontScale: baseFontScale = 1, landscapeMode = false, active = true,
+  overrideLyrics, clockAnchor,
 }: NativeLyricsViewProps & { style: NativeLyricsStyle; list?: 'flat' | 'flash'; reveal?: NativeReveal }) {
   const fonts = useNativeLyricsFonts();
   // Pinching the lyrics scales the text; the demo/preview keeps its size.
   const zoom = useLyricsZoom();
   const pinchable = !demoLyrics;
   const fontScale = baseFontScale * (pinchable ? zoom : 1);
-  const lyrics = usePlaybackStore(state => demoLyrics ?? state.lyrics);
-  const source = usePlaybackStore(state => demoLyrics ? 'demo-syllable' : state.lyricsSource);
-  const metadata = usePlaybackStore(state => demoLyrics ? emptyMetadata : state.lyricsMetadata);
-  const status = usePlaybackStore(state => demoLyrics ? '' : state.lyricsStatusMessage);
-  const trackDuration = usePlaybackStore(state => demoLyrics ? 0 : state.currentTrack?.durationMs ?? 0);
-  const playing = usePlaybackStore(state => demoLyrics ? demoIsPlaying ?? true : state.isPlaying);
+  const lyrics = usePlaybackStore(state => demoLyrics ?? overrideLyrics ?? state.lyrics);
+  const source = usePlaybackStore(state => demoLyrics ? 'demo-syllable' : overrideLyrics ? 'sync-studio' : state.lyricsSource);
+  const metadata = usePlaybackStore(state => demoLyrics || overrideLyrics ? emptyMetadata : state.lyricsMetadata);
+  const status = usePlaybackStore(state => demoLyrics || overrideLyrics ? '' : state.lyricsStatusMessage);
+  const trackDuration = usePlaybackStore(state => demoLyrics || clockAnchor ? 0 : state.currentTrack?.durationMs ?? 0);
+  const storePlaying = usePlaybackStore(state => demoLyrics ? demoIsPlaying ?? true : state.isPlaying);
+  const playing = clockAnchor ? clockAnchor.playing : storePlaying;
   const duration = useMemo(() => Math.max(trackDuration, Math.max(1, ...lyrics.map(line => Math.max(line.lineEndTime,
     ...(line.backgroundSyllables ?? []).map(part => part.endTime),
     ...(line.spicyBackgrounds ?? []).map(block => block.lineEndTime)))) + 1000), [lyrics, trackDuration]);
   const staticLyrics = useMemo(() => detectLyricsTimingMode(lyrics, source) === 'static', [lyrics, source]);
-  const { position, running, seekVersion } = useNativeLyricsClock({ active: active && !staticLyrics, duration, preview: previewPositionMs, demo: !!demoLyrics, playing: demoIsPlaying });
+  const { position, running, seekVersion } = useNativeLyricsClock({ active: active && !staticLyrics, duration, preview: previewPositionMs, demo: !!demoLyrics, playing: demoIsPlaying, anchor: clockAnchor });
   const hasDuet = useMemo(() => lyrics.some(line => landscapeMode ? !line.oppositeAligned : !!line.oppositeAligned), [landscapeMode, lyrics]);
   const rows = useMemo(() => buildNativeRows(lyrics, style, staticLyrics), [lyrics, staticLyrics, style]);
   const backgrounds = useMemo(() => getBackgroundActiveLines(lyrics), [lyrics]);
@@ -114,7 +120,7 @@ export const NativeLyricsView = memo(function NativeLyricsView({
     const measured = list === 'flash' ? flashRef.current?.getLayout(index) : undefined;
     const target = `${index}:${landscapeMode}:${fontScale}:${showTranslatedText}:${viewportHeight}:${measured?.y}:${flashRef.current?.getFirstItemOffset()}`;
     if (target === lastScrollTarget.current) return;
-    const anchor = followAnchor;
+    const anchor = preview ? 12 : style === 'amll' ? viewportHeight * 0.08 + 8 : landscapeMode ? 32 : 0;
     if (list === 'flash') {
       const host = flashRef.current;
       const layout = host?.getLayout(index);
@@ -132,7 +138,7 @@ export const NativeLyricsView = memo(function NativeLyricsView({
       scrollCommand.value = command;
     } else flatRef.current?.scrollToIndex({ index, animated, viewPosition: 0, viewOffset: -anchor });
     lastScrollTarget.current = target;
-  }, [active, followAnchor, fontScale, landscapeMode, list, rows, scrollCommand, showTranslatedText, staticLyrics, style, viewportHeight]);
+  }, [active, fontScale, landscapeMode, list, preview, rows, scrollCommand, showTranslatedText, staticLyrics, style, viewportHeight]);
   const updateWindow = useCallback((time: number, token: number, seek = false) => {
     if (!mounted.current || token !== generation.current || latestLyrics.current !== lyrics || !active || AppState.currentState !== 'active') return;
     currentPosition.current = time;

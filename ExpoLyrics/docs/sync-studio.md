@@ -1,0 +1,43 @@
+# Sync Studio
+
+Sync lyrics word by word on the phone by tapping or swiping along with the
+song, then save them to the vault or export a TTML for Spicy Lyrics.
+Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
+
+## Flow
+
+1. **Start**: the lyrics KineSync shows for the playing song (their line timing
+   is kept), a vault entry, a TTML file, or pasted lyrics. In pasted lyrics a
+   row written in brackets, `(yeah, yeah)`, is an ad-lib.
+2. **Lines**: tap the pad as each line starts. "Singing stops" marks a pause.
+   Ad-lib rows are skipped here.
+3. **Words**: *Tap*, where each tap starts the next word and ends the one
+   before it, and one more tap ends the line. Or *Swipe*, where you slide a
+   finger along the words; a word starts when the finger enters it, and
+   reaching the last word finishes the line. After a line, playback rewinds
+   to the next one only if it has already passed.
+4. **Preview** in KineSync's own renderer, nudge everything earlier/later,
+   then **Save** (KineSync plays your sync for that song from then on) or
+   **Export** a TTML.
+
+Hold a row to edit its text, make it an ad-lib, add a line or ad-lib below,
+nudge it, redo its words or delete it. Undo/redo cover every edit; the draft
+is kept on the device.
+
+## Timing
+
+Taps use the song position KineSync follows (Spotify via the detector or
+notification access, or the desktop bridge). Settings has a tap delay
+correction, the rewind length, and an option to play an audio file of the
+song instead, which gives exact positions and 0.5×/0.75× speed. The file is
+played with `expo-video`, which KineSync already ships.
+
+## Output
+
+Ad-lib rows become the background vocals (`ttm:role="x-bg"`) of the main
+line above them, so they may overlap it. The TTML has word spans
+(`itunes:timing="Word"`), title, artist, and `<amll:meta key="spotifyId">`
+when the Spotify track ID is known. Rows that were never synced are left out.
+
+Code: `lib/sync-studio/` (engine, swipe hit-testing, playback, storage) and
+`components/sync-studio/`. Checks: `node scripts/check-sync-studio.mjs`.

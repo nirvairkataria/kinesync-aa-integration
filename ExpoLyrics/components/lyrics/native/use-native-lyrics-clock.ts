@@ -5,8 +5,12 @@ import { cancelAnimation, Easing, useSharedValue, withTiming } from 'react-nativ
 import { usePlaybackStore } from '@/store/playback-store';
 
 /** No playback-position React subscription and no JS frame/tick loop. */
-export function useNativeLyricsClock({ active, duration, preview, demo, playing }: {
+export type NativeClockAnchor = { positionMs: number; monotonicMs: number; playing: boolean };
+
+export function useNativeLyricsClock({ active, duration, preview, demo, playing, anchor }: {
   active: boolean; duration: number; preview?: number | null; demo: boolean; playing?: boolean;
+  /** Follow this clock instead of KineSync's playback (Sync Studio's local audio). */
+  anchor?: NativeClockAnchor | null;
 }) {
   const position = useSharedValue(0);
   const running = useSharedValue(false);
@@ -17,7 +21,8 @@ export function useNativeLyricsClock({ active, duration, preview, demo, playing 
     const visible = active && AppState.currentState === 'active';
     running.value = visible;
     if (!visible) return;
-    const state = usePlaybackStore.getState();
+    const state = anchor ? { isPlaying: anchor.playing, anchorPositionMs: anchor.positionMs, anchorMonotonicMs: anchor.monotonicMs }
+      : usePlaybackStore.getState();
     const isPlaying = demo ? (playing ?? true) : state.isPlaying && preview == null;
     const current = Math.max(0, Math.min(duration, preview ?? (demo ? 0 : state.anchorPositionMs +
       (state.isPlaying ? Math.max(0, performance.now() - state.anchorMonotonicMs) : 0))));
@@ -29,7 +34,7 @@ export function useNativeLyricsClock({ active, duration, preview, demo, playing 
     seekVersion.value = serial;
     position.value = current;
     if (isPlaying && current < duration) position.value = withTiming(duration, { duration: duration - current, easing: Easing.linear });
-  }, [active, demo, duration, playing, position, preview, running, seekVersion]);
+  }, [active, anchor, demo, duration, playing, position, preview, running, seekVersion]);
   useFocusEffect(useCallback(() => {
     sync();
     const unsubscribe = demo ? () => {} : usePlaybackStore.subscribe((state, previous) => {

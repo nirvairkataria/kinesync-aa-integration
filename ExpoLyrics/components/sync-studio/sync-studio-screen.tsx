@@ -1,0 +1,545 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
+import { impactAsync, ImpactFeedbackStyle, selectionAsync } from 'expo-haptics';
+import { File, Paths } from 'expo-file-system';
+import { router } from 'expo-router';
+import { shareAsync } from 'expo-sharing';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { NativeAmllLyricsView } from '@/components/lyrics/native-amll-lyrics-view';
+import { NativeSpicyLyricsView } from '@/components/lyrics/native-spicy-lyrics-view';
+import { StartPanel } from '@/components/sync-studio/start-panel';
+import { useSongClock, useSyncStudio } from '@/components/sync-studio/use-sync-studio';
+import { WordPad } from '@/components/sync-studio/word-pad';
+import { MotionPressable as Button } from '@/components/ui/motion-pressable';
+import { Design } from '@/constants/design';
+import { selectLyricsSourceForCurrentTrack } from '@/lib/lyrics-sync';
+import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export';
+import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
+import {
+  clearLineWords, deleteLine, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
+  markLineEnd, markLineStart, nextIndexToSync, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  shiftLine, swipeEnterWord, swipeFinish, tapWord, type StudioProject, type StudioStage,
+} from '@/lib/sync-studio/engine';
+import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs,
+  toggleSong, useLocalAudio } from '@/lib/sync-studio/playback';
+import { usePlaybackStore } from '@/store/playback-store';
+
+const formatTime = (ms: number | null | undefined) => {
+  if (ms == null || !Number.isFinite(ms)) return '–';
+  const total = Math.max(0, ms) / 1000;
+  const minutes = Math.floor(total / 60);
+  return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, '0')}`;
+};
+const tick = () => { void impactAsync(ImpactFeedbackStyle.Light).catch(() => {}); };
+
+function nextLeadAfter(project: StudioProject, index: number) {
+  for (let i = index + 1; i < project.lines.length; i++) if (!project.lines[i].background) return i;
+  return -1;
+}
+
+/** Is Spotify playing the song this project is for? */
+function useSongMatch(project: StudioProject | null) {
+  const track = usePlaybackStore((state) => state.currentTrack);
+  if (!project) return { ok: true, playing: track?.title ?? '' };
+  if (!track) return { ok: false, playing: '' };
+  const ok = project.spotifyTrackId && track.spotifyTrackId ? project.spotifyTrackId === track.spotifyTrackId
+    : project.trackId && project.trackId === track.id ? true
+      : project.title.trim().toLowerCase() === track.title.trim().toLowerCase();
+  return { ok, playing: track.title };
+}
+
+export default function SyncStudioScreen() {
+  const studio = useSyncStudio();
+  const { project, projectRef, apply, replace, checkpoint, revertToCheckpoint, settings } = studio;
+  const [stage, setStage] = useState<StudioStage>('lines');
+  const [cursor, setCursor] = useState(0);
+  const [mode, setMode] = useState<'edit' | 'preview'>('edit');
+  const [lineMenu, setLineMenu] = useState<number | null>(null);
+  const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const { position, isPlaying } = useSongClock(songPositionMs, songIsPlaying);
+  const local = useLocalAudio((state) => state.local);
+  const spotifyMatch = useSongMatch(project);
+  const match = local ? { ok: true, playing: local.name } : spotifyMatch;
+  // A local file only plays while Sync Studio is open.
+  useEffect(() => closeLocalAudio, []);
+  const listRef = useRef<ScrollView>(null);
+  const rowY = useRef<number[]>([]);
+  const lyricsStyle = usePlaybackStore((state) => state.lyricsStyle);
+
+  const openProject = useCallback((next: StudioProject) => {
+    studio.open(next);
+    const needsLines = next.lines.some((row) => !row.background && row.start == null);
+    setStage(needsLines ? 'lines' : 'words');
+    setCursor(Math.max(0, needsLines ? next.lines.findIndex((row) => !row.background && row.start == null) : nextIndexToSync(next, -1, 'words')));
+    setMode('edit');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studio.open]);
+
+  // Keep the active row in view.
+  useEffect(() => {
+    const y = rowY.current[cursor];
+    if (y != null) listRef.current?.scrollTo({ y: Math.max(0, y - 140), animated: true });
+  }, [cursor, stage]);
+
+  // Keep the cursor on a real row after lines are deleted.
+  useEffect(() => {
+    if (project && cursor >= project.lines.length) setCursor(Math.max(0, project.lines.length - 1));
+  }, [cursor, project]);
+
+  useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
+
+  const capture = useCallback(() => songPositionMs() - settings.tapOffsetMs, [settings.tapOffsetMs]);
+
+  /** Go to a row; play from a little before it when it has already passed. */
+  const goTo = useCallback((index: number, forceSeek = false) => {
+    const current = projectRef.current;
+    if (!current || index < 0) return;
+    setCursor(index);
+    const target = leadInPosition(current, index, settings.leadInMs);
+    const start = rowStart(current.lines[index]);
+    const passed = (start ?? target + settings.leadInMs) < songPositionMs() - 250;
+    // An untimed main line is still ahead: keep playing. An untimed ad-lib sits
+    // inside the line before it, so that line is replayed.
+    const rewind = start != null || current.lines[index].background;
+    if (forceSeek || (settings.autoRewind && passed && rewind)) {
+      seekSong(target);
+      playSong();
+    }
+  }, [projectRef, settings.autoRewind, settings.leadInMs]);
+
+  const advanceWords = useCallback(() => {
+    const current = projectRef.current;
+    if (!current) return;
+    const next = nextIndexToSync(current, cursor, 'words');
+    if (next < 0) { setNotice('Every line is word-synced. Open the preview to check it.'); return; }
+    goTo(next);
+  }, [cursor, goTo, projectRef]);
+
+  // ---- Lines stage ----
+  const tapLineStart = useCallback(() => {
+    const current = projectRef.current;
+    if (!current || !current.lines[cursor] || current.lines[cursor].background) return;
+    tick();
+    const next = apply((p) => markLineStart(p, cursor, capture()));
+    const after = next ? nextLeadAfter(next, cursor) : -1;
+    if (after >= 0) setCursor(after);
+    else setNotice('All lines have a start. Next: sync the words.');
+  }, [apply, capture, cursor, projectRef]);
+
+  const tapPause = useCallback(() => {
+    const current = projectRef.current;
+    if (!current) return;
+    // The line being sung is the last one tapped before the cursor.
+    const index = current.lines[cursor]?.start != null && !current.lines[cursor].background ? cursor : previousLeadIndex(current, cursor);
+    if (index < 0) return;
+    tick();
+    apply((p) => markLineEnd(p, index, capture()));
+  }, [apply, capture, cursor, projectRef]);
+
+  // ---- Words stage ----
+  const tapNextWord = useCallback(() => {
+    const current = projectRef.current;
+    if (!current?.lines[cursor]) return;
+    if (isLineWordSynced(current.lines[cursor])) { advanceWords(); return; }
+    tick();
+    let finished = false;
+    apply((p) => { const result = tapWord(p, cursor, capture()); finished = result.finished; return result.project; });
+    if (finished) setTimeout(advanceWords, 220);
+  }, [advanceWords, apply, capture, cursor, projectRef]);
+
+  const swipeBegin = useCallback(() => { checkpoint(); replace((p) => clearLineWords(p, cursor)); }, [checkpoint, cursor, replace]);
+  const swipeEnter = useCallback((wordIndex: number, fromIndex: number) => {
+    void selectionAsync().catch(() => {});
+    replace((p) => swipeEnterWord(p, cursor, wordIndex, fromIndex, capture()));
+  }, [capture, cursor, replace]);
+  const swipeEnd = useCallback((lastIndex: number) => {
+    if (lastIndex < 0) { revertToCheckpoint(); return; }
+    let finished = false;
+    replace((p) => { const result = swipeFinish(p, cursor, lastIndex, capture()); finished = result.finished; return result.project; });
+    if (finished) setTimeout(advanceWords, 220);
+  }, [advanceWords, capture, cursor, replace, revertToCheckpoint]);
+
+  // ---- Output ----
+  const lyrics = useMemo(() => (project ? lyricsFromProject(project) : []), [project]);
+  const stats = project ? progress(project) : null;
+
+  const saveToVault = useCallback(async () => {
+    const current = projectRef.current;
+    if (!current) return;
+    const output = lyricsFromProject(current);
+    if (!output.length) { Alert.alert('Nothing to save yet', 'Sync at least one line first.'); return; }
+    const playing = usePlaybackStore.getState().currentTrack;
+    const track = { id: current.trackId || `sync-studio:${current.title}:${current.artist}`.toLowerCase(), title: current.title || 'Untitled',
+      artist: current.artist, album: current.album, durationMs: current.durationMs ?? 0, spotifyTrackId: current.spotifyTrackId };
+    await saveMobileVaultLyrics({ track, lyrics: output, originalSource: 'sync-studio' });
+    // Switch the player to this sync only if Spotify is playing this very song.
+    if (playing && spotifyMatch.ok) void selectLyricsSourceForCurrentTrack('local-vault');
+    setNotice(playing && spotifyMatch.ok ? 'Saved to your vault. KineSync now plays your sync for this song.' : 'Saved to your vault.');
+  }, [projectRef, spotifyMatch.ok]);
+
+  const exportTtml = useCallback(async () => {
+    const current = projectRef.current;
+    if (!current) return;
+    const output = lyricsFromProject(current);
+    if (!output.length) { Alert.alert('Nothing to export yet', 'Sync at least one line first.'); return; }
+    const file = new File(Paths.cache, buildDefaultTtmlFilename({ title: current.title || 'lyrics', artist: current.artist }));
+    file.create({ overwrite: true });
+    file.write(lyricsToTtml({ lyrics: output, title: current.title, artist: current.artist, album: current.album,
+      durationMs: current.durationMs, spotifyTrackId: current.spotifyTrackId, preserveOriginal: false }));
+    await shareAsync(file.uri, { mimeType: 'application/ttml+xml', UTI: 'public.xml', dialogTitle: 'Export TTML' });
+  }, [projectRef]);
+
+  const run = (work: () => Promise<void>) => { void work().catch((error) => Alert.alert('Sync Studio', error instanceof Error ? error.message : String(error))); };
+
+  if (!project) {
+    return <View style={styles.screen}><SafeAreaView style={styles.flex}>
+      <ScrollView contentContainerStyle={styles.startContent} keyboardShouldPersistTaps="handled">
+        <Header title="Sync Studio" onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
+        <StartPanel draft={studio.draft} onOpen={openProject} onDiscardDraft={studio.discardDraft} />
+      </ScrollView>
+    </SafeAreaView></View>;
+  }
+
+  const current = project.lines[cursor];
+  const playingRow = lineAtTime(project, position + settings.tapOffsetMs);
+  const unsynced = project.lines.filter((row) => rowStart(row) == null).length;
+
+  return <View style={styles.screen}><SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
+    <Header title={project.title || 'Untitled'} subtitle={project.artist} onBack={() => { studio.close(); }}
+      actions={<>
+        <IconButton icon="arrow-undo" label="Undo" disabled={!studio.canUndo} onPress={studio.undo} />
+        <IconButton icon="arrow-redo" label="Redo" disabled={!studio.canRedo} onPress={studio.redo} />
+        <IconButton icon="options-outline" label="Settings" onPress={() => setSettingsOpen(true)} />
+      </>} />
+
+    {!match.ok ? <View style={styles.banner}>
+      <Ionicons name="alert-circle-outline" size={18} color="#FFD27A" />
+      <Text style={styles.bannerText}>{match.playing ? `Spotify is playing “${match.playing}”. Play “${project.title}” to sync along with it.` : `Play “${project.title}” in Spotify to sync along with it.`}</Text>
+    </View> : !hasSongControls() ? <View style={styles.banner}>
+      <Ionicons name="alert-circle-outline" size={18} color="#FFD27A" />
+      <Text style={styles.bannerText}>Playback controls are not connected yet. Open the player once, then come back.</Text>
+    </View> : null}
+
+    {mode === 'preview' ? <View style={styles.flex}>
+      <View style={styles.preview}>
+        {lyricsStyle === 'amll'
+          ? <NativeAmllLyricsView overrideLyrics={lyrics} clockAnchor={local?.anchor} tapToSeekEnabled onLinePress={(line) => { seekSong(line.lineStartTime); playSong(); }} />
+          : <NativeSpicyLyricsView overrideLyrics={lyrics} clockAnchor={local?.anchor} tapToSeekEnabled onLinePress={(line) => { seekSong(line.lineStartTime); playSong(); }} />}
+      </View>
+      <View style={styles.dock}>
+        {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+        {unsynced ? <Text style={styles.dockHint}>{unsynced} {unsynced === 1 ? 'line is' : 'lines are'} not synced yet and will be left out.</Text> : null}
+        <View style={styles.row}>
+          <Text style={styles.dockLabel}>Everything feels</Text>
+          <Chip label="Early · +50 ms" onPress={() => apply((p) => shiftAll(p, 50))} />
+          <Chip label="Late · −50 ms" onPress={() => apply((p) => shiftAll(p, -50))} />
+        </View>
+        <Transport position={position} isPlaying={isPlaying} onReplay={() => goTo(Math.max(0, playingRow), true)} />
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex]} onPress={() => setMode('edit')}><Ionicons name="create-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Edit</Text></Button>
+          <Button style={[styles.secondary, styles.flex]} onPress={() => run(saveToVault)}><Ionicons name="archive-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Save</Text></Button>
+          <Button style={[styles.primary, styles.flex]} onPress={() => run(exportTtml)}><Ionicons name="share-outline" size={18} color={Design.accentInk} /><Text style={styles.primaryText}>Export</Text></Button>
+        </View>
+      </View>
+    </View> : <View style={styles.flex}>
+      <View style={styles.toolbar}>
+        <Segmented value={stage} options={[['lines', '1 · Lines'], ['words', '2 · Words']]} onChange={(next) => {
+          setStage(next);
+          const target = next === 'lines' ? project.lines.findIndex((row) => !row.background && row.start == null) : nextIndexToSync(project, -1, 'words');
+          if (target >= 0) setCursor(target);
+        }} />
+        {stage === 'words' ? <Segmented value={settings.wordMethod} options={[['tap', 'Tap'], ['swipe', 'Swipe']]} onChange={(wordMethod) => studio.updateSettings({ wordMethod })} /> : null}
+        <Button style={styles.previewButton} onPress={() => { setLocalRate(1); setMode('preview'); }} accessibilityLabel="Preview">
+          <Ionicons name="eye-outline" size={18} color={Design.accentInk} /><Text style={styles.previewText}>Preview</Text>
+        </Button>
+      </View>
+      {stats ? <Text style={styles.progress}>{stats.lineTimed}/{stats.lines} lines timed · {stats.wordTimed}/{stats.lines} word-synced{stats.adLibs ? ` · ${stats.adLibs} ad-libs` : ''}</Text> : null}
+
+      <ScrollView ref={listRef} style={styles.flex} contentContainerStyle={styles.list}>
+        {project.lines.map((row, index) => {
+          const active = index === cursor;
+          const synced = isLineWordSynced(row);
+          return <Pressable key={row.id} onLayout={(event) => { rowY.current[index] = event.nativeEvent.layout.y; }}
+            onPress={() => goTo(index, true)} onLongPress={() => setLineMenu(index)} delayLongPress={350}
+            style={[styles.rowItem, row.background && styles.rowAdLib, active && styles.rowActive]}>
+            <View style={styles.rowMain}>
+              <Text style={[styles.rowText, row.background && styles.rowTextAdLib, index === playingRow && styles.rowPlaying]}>
+                {row.background ? `(${lineText(row)})` : lineText(row)}
+              </Text>
+              <Text style={styles.rowTime}>{formatTime(rowStart(row))}{row.end != null ? ` → ${formatTime(row.end)}` : ''}</Text>
+            </View>
+            <Ionicons name={synced ? 'checkmark-circle' : rowStart(row) != null ? 'time-outline' : 'ellipse-outline'} size={18}
+              color={synced ? Design.accent : rowStart(row) != null ? Design.muted : 'rgba(255,255,255,0.25)'} />
+          </Pressable>;
+        })}
+        <Text style={styles.listHint}>Tap a line to jump there. Hold a line to edit it, make it an ad-lib or add one.</Text>
+      </ScrollView>
+
+      <View style={styles.dock}>
+        {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+        <Transport position={position} isPlaying={isPlaying} onReplay={() => goTo(cursor, true)} />
+        {local ? <View style={styles.row}>
+          <Ionicons name="musical-note" size={14} color={Design.muted} />
+          <Text style={[styles.dockLabel, styles.flex]} numberOfLines={1}>{local.name}</Text>
+          {[0.5, 0.75, 1].map((rate) => <Button key={rate} onPress={() => setLocalRate(rate)}
+            style={[styles.chip, local.rate === rate && styles.chipActive]}><Text style={styles.chipText}>{rate}×</Text></Button>)}
+        </View> : null}
+        {stage === 'lines' ? <>
+          <Pressable onPressIn={tapLineStart} disabled={!current || current.background}
+            style={({ pressed }) => [styles.bigPad, pressed && styles.bigPadPressed]} accessibilityRole="button" accessibilityLabel="Tap when this line starts">
+            <Text style={styles.padLabel}>TAP WHEN THIS LINE STARTS</Text>
+            <Text style={styles.padLine} numberOfLines={2}>{current && !current.background ? lineText(current) : 'Choose a main line'}</Text>
+          </Pressable>
+          <View style={styles.row}>
+            <Button style={[styles.secondary, styles.flex]} onPress={tapPause}><Ionicons name="pause-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Singing stops</Text></Button>
+            <Button style={[styles.secondary, styles.flex]} onPress={() => { setStage('words'); const target = nextIndexToSync(project, -1, 'words'); if (target >= 0) goTo(target, true); }}>
+              <Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Sync words</Text>
+            </Button>
+          </View>
+        </> : current ? <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
+          onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeEnd={swipeEnd} /> : null}
+      </View>
+    </View>}
+
+    <LineMenu index={lineMenu} project={project} onClose={() => setLineMenu(null)} apply={apply}
+      onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
+      onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
+      onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
+    <TextEditModal edit={textEdit} onClose={() => setTextEdit(null)} onSave={(value) => {
+      if (!textEdit) return;
+      if (textEdit.insert) apply((p) => insertLineAfter(p, textEdit.index, value, textEdit.insert === 'adlib'));
+      else apply((p) => setLineText(p, textEdit.index, value));
+      setTextEdit(null);
+    }} />
+    <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} project={project} settings={settings}
+      onSettings={studio.updateSettings} onProject={(patch) => replace((p) => ({ ...p, ...patch }))}
+      onShift={(delta) => apply((p) => shiftAll(p, delta))} localName={local?.name ?? null}
+      onPickAudio={() => run(async () => {
+        const picked = await File.pickFileAsync({ mimeTypes: ['audio/*'] });
+        if (picked.canceled) return;
+        openLocalAudio(picked.result.uri, picked.result.name);
+        setNotice('Playing your audio file. Taps now use its exact position.');
+      })} onUseSpotify={() => closeLocalAudio()} />
+  </SafeAreaView></View>;
+}
+
+function Header({ title, subtitle, onBack, actions }: { title: string; subtitle?: string; onBack: () => void; actions?: React.ReactNode }) {
+  return <View style={styles.header}>
+    <Button accessibilityLabel="Back" hitSlop={10} onPress={onBack} style={styles.iconButton}><Ionicons name="chevron-back" size={22} color={Design.text} /></Button>
+    <View style={styles.headerCopy}>
+      <Text style={styles.heading} numberOfLines={1}>{title}</Text>
+      {subtitle ? <Text style={styles.subheading} numberOfLines={1}>{subtitle}</Text> : null}
+    </View>
+    {actions}
+  </View>;
+}
+
+function IconButton({ icon, label, onPress, disabled }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; disabled?: boolean }) {
+  return <Button accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.iconButton, disabled && styles.disabled]}>
+    <Ionicons name={icon} size={20} color={Design.text} />
+  </Button>;
+}
+
+function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (value: T) => void }) {
+  return <View style={styles.segmented}>
+    {options.map(([key, label]) => <Pressable key={key} onPress={() => onChange(key)} style={[styles.segment, value === key && styles.segmentActive]}
+      accessibilityRole="tab" accessibilityState={{ selected: value === key }}>
+      <Text style={[styles.segmentText, value === key && styles.segmentTextActive]}>{label}</Text>
+    </Pressable>)}
+  </View>;
+}
+
+function Chip({ label, onPress }: { label: string; onPress: () => void }) {
+  return <Button style={styles.chip} onPress={onPress}><Text style={styles.chipText}>{label}</Text></Button>;
+}
+
+function Transport({ position, isPlaying, onReplay }: { position: number; isPlaying: boolean; onReplay: () => void }) {
+  return <View style={styles.transport}>
+    <Text style={styles.clock}>{formatTime(position)}</Text>
+    <View style={styles.row}>
+      <IconButton icon="play-skip-back-outline" label="Replay this line" onPress={onReplay} />
+      <IconButton icon="play-back-outline" label="Back 5 seconds" onPress={() => seekSong(songPositionMs() - 5000)} />
+      <Button accessibilityLabel={isPlaying ? 'Pause' : 'Play'} onPress={toggleSong} style={styles.playButton}>
+        <Ionicons name={isPlaying ? 'pause' : 'play'} size={24} color={Design.accentInk} />
+      </Button>
+      <IconButton icon="play-forward-outline" label="Forward 5 seconds" onPress={() => seekSong(songPositionMs() + 5000)} />
+    </View>
+  </View>;
+}
+
+function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear }: {
+  index: number | null; project: StudioProject; onClose: () => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
+  onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
+}) {
+  const row = index != null ? project.lines[index] : null;
+  const act = (work: () => void) => () => { onClose(); work(); };
+  return <Modal visible={row != null} transparent animationType="fade" onRequestClose={onClose}>
+    <Pressable style={styles.backdrop} onPress={onClose}>
+      {row && index != null ? <Pressable style={styles.sheet}>
+        <Text style={styles.sheetTitle} numberOfLines={2}>{lineText(row)}</Text>
+        <MenuItem icon="create-outline" label="Edit text" onPress={act(() => onEditText(index))} />
+        <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
+          onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />
+        <MenuItem icon="add-outline" label="Add a line below" onPress={act(() => onInsert(index, 'line'))} />
+        <MenuItem icon="chatbubble-outline" label="Add an ad-lib below" onPress={act(() => onInsert(index, 'adlib'))} />
+        <View style={styles.row}>
+          <Chip label="Line −50 ms" onPress={() => apply((p) => shiftLine(p, index, -50))} />
+          <Chip label="Line +50 ms" onPress={() => apply((p) => shiftLine(p, index, 50))} />
+        </View>
+        <MenuItem icon="refresh-outline" label="Redo this line's words" onPress={act(() => onClear(index))} />
+        <MenuItem icon="trash-outline" label="Delete line" danger onPress={act(() => apply((p) => deleteLine(p, index)))} />
+      </Pressable> : null}
+    </Pressable>
+  </Modal>;
+}
+
+function MenuItem({ icon, label, onPress, danger }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; danger?: boolean }) {
+  return <Pressable onPress={onPress} style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}>
+    <Ionicons name={icon} size={19} color={danger ? '#FF93A4' : Design.text} />
+    <Text style={[styles.menuText, danger && styles.danger]}>{label}</Text>
+  </Pressable>;
+}
+
+function TextEditModal({ edit, onClose, onSave }: { edit: { value: string; insert?: 'line' | 'adlib' } | null; onClose: () => void; onSave: (value: string) => void }) {
+  const [value, setValue] = useState('');
+  useEffect(() => { setValue(edit?.value ?? ''); }, [edit]);
+  return <Modal visible={edit != null} transparent animationType="fade" onRequestClose={onClose}>
+    <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={styles.sheet}>
+        <Text style={styles.sheetTitle}>{edit?.insert === 'adlib' ? 'New ad-lib' : edit?.insert ? 'New line' : 'Edit line'}</Text>
+        <TextInput autoFocus value={value} onChangeText={setValue} style={styles.input} placeholderTextColor={Design.muted}
+          placeholder={edit?.insert === 'adlib' ? 'yeah, yeah' : 'Lyric line'} />
+        <Text style={styles.dockHint}>Changing the words resets that line&apos;s word timing.</Text>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
+          <Button style={[styles.primary, styles.flex]} disabled={!value.trim()} onPress={() => onSave(value)}><Text style={styles.primaryText}>Save</Text></Button>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  </Modal>;
+}
+
+function Stepper({ label, value, onChange, step, min, max, format }: {
+  label: string; value: number; onChange: (value: number) => void; step: number; min: number; max: number; format: (value: number) => string;
+}) {
+  return <View style={styles.stepper}>
+    <Text style={styles.stepperLabel}>{label}</Text>
+    <View style={styles.row}>
+      <IconButton icon="remove" label={`Less ${label}`} onPress={() => onChange(Math.max(min, value - step))} />
+      <Text style={styles.stepperValue}>{format(value)}</Text>
+      <IconButton icon="add" label={`More ${label}`} onPress={() => onChange(Math.min(max, value + step))} />
+    </View>
+  </View>;
+}
+
+function SettingsModal({ open, onClose, project, settings, onSettings, onProject, onShift, localName, onPickAudio, onUseSpotify }: {
+  open: boolean; onClose: () => void; project: StudioProject; localName: string | null; onPickAudio: () => void; onUseSpotify: () => void;
+  settings: ReturnType<typeof useSyncStudio>['settings']; onSettings: ReturnType<typeof useSyncStudio>['updateSettings'];
+  onProject: (patch: Partial<StudioProject>) => void; onShift: (delta: number) => void;
+}) {
+  return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+    <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView style={styles.settingsSheet} contentContainerStyle={styles.settingsContent} keyboardShouldPersistTaps="handled">
+        <Text style={styles.sheetTitle}>Sync settings</Text>
+        <Text style={styles.stepperLabel}>Audio</Text>
+        <Text style={styles.dockHint}>{localName
+          ? `Syncing to “${localName}”. Taps use the file's exact position, and you can slow it down.`
+          : 'Syncing to Spotify. For the most precise word timing, use the same song as an audio file on your phone.'}</Text>
+        {localName
+          ? <Button style={styles.secondary} onPress={onUseSpotify}><Ionicons name="radio-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Use Spotify instead</Text></Button>
+          : <Button style={styles.secondary} onPress={onPickAudio}><Ionicons name="musical-note-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Use an audio file</Text></Button>}
+        <Stepper label="Tap delay correction" value={settings.tapOffsetMs} step={10} min={-500} max={1000}
+          format={(value) => `${value} ms`} onChange={(tapOffsetMs) => onSettings({ tapOffsetMs })} />
+        <Text style={styles.dockHint}>If words light up late in the preview, raise this. It is taken off every tap (your reaction time plus Spotify&apos;s delay).</Text>
+        <Stepper label="Rewind before a line" value={settings.leadInMs} step={500} min={0} max={6000}
+          format={(value) => `${(value / 1000).toFixed(1)} s`} onChange={(leadInMs) => onSettings({ leadInMs })} />
+        <View style={styles.switchRow}>
+          <Text style={styles.stepperLabel}>Rewind to the next line automatically</Text>
+          <Switch value={settings.autoRewind} onValueChange={(autoRewind) => onSettings({ autoRewind })} />
+        </View>
+        <Text style={styles.stepperLabel}>Move all timing</Text>
+        <View style={styles.row}>
+          <Chip label="−100 ms" onPress={() => onShift(-100)} /><Chip label="−10 ms" onPress={() => onShift(-10)} />
+          <Chip label="+10 ms" onPress={() => onShift(10)} /><Chip label="+100 ms" onPress={() => onShift(100)} />
+        </View>
+        <Text style={styles.stepperLabel}>Song details (used in the exported TTML)</Text>
+        <TextInput style={styles.input} value={project.title} onChangeText={(title) => onProject({ title })} placeholder="Title" placeholderTextColor={Design.muted} />
+        <TextInput style={styles.input} value={project.artist} onChangeText={(artist) => onProject({ artist })} placeholder="Artist" placeholderTextColor={Design.muted} />
+        <TextInput style={styles.input} value={project.spotifyTrackId ?? ''} autoCapitalize="none" autoCorrect={false}
+          onChangeText={(value) => onProject({ spotifyTrackId: value.replace(/^.*track[/:]/, '').split('?')[0].trim() || undefined })}
+          placeholder="Spotify track ID or link" placeholderTextColor={Design.muted} />
+        <Button style={styles.primary} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  </Modal>;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: Design.background },
+  flex: { flex: 1 },
+  startContent: { width: '100%', maxWidth: 680, alignSelf: 'center', padding: 20, gap: 18 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6 },
+  headerCopy: { flex: 1, minWidth: 0 },
+  heading: { color: Design.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
+  subheading: { color: Design.muted, fontSize: 13 },
+  iconButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
+  disabled: { opacity: 0.35 },
+  banner: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginHorizontal: 16, marginBottom: 6, padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,210,122,0.1)' },
+  bannerText: { flex: 1, color: '#FFE3AE', fontSize: 13, lineHeight: 18 },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingHorizontal: 16, paddingVertical: 6 },
+  segmented: { flexDirection: 'row', padding: 3, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.07)' },
+  segment: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 11 },
+  segmentActive: { backgroundColor: 'rgba(255,255,255,0.16)' },
+  segmentText: { color: Design.muted, fontSize: 13, fontWeight: '600' },
+  segmentTextActive: { color: Design.text },
+  previewButton: { marginLeft: 'auto', flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, backgroundColor: Design.accent },
+  previewText: { color: Design.accentInk, fontSize: 13, fontWeight: '700' },
+  progress: { color: Design.muted, fontSize: 12, paddingHorizontal: 20, paddingBottom: 4 },
+  list: { paddingHorizontal: 12, paddingBottom: 24, gap: 4 },
+  listHint: { color: 'rgba(255,255,255,0.4)', fontSize: 12, textAlign: 'center', paddingTop: 12 },
+  rowItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, borderWidth: 1, borderColor: 'transparent' },
+  rowAdLib: { marginLeft: 22, paddingVertical: 6 },
+  rowActive: { backgroundColor: 'rgba(168,240,207,0.09)', borderColor: 'rgba(168,240,207,0.45)' },
+  rowMain: { flex: 1, minWidth: 0, gap: 2 },
+  rowText: { color: Design.text, fontSize: 17, fontWeight: '700' },
+  rowTextAdLib: { fontSize: 14, fontWeight: '500', fontStyle: 'italic', color: 'rgba(245,247,252,0.72)' },
+  rowPlaying: { color: Design.accent },
+  rowTime: { color: Design.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
+  dock: { gap: 10, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1, borderColor: Design.border, backgroundColor: 'rgba(9,12,19,0.96)' },
+  dockHint: { color: Design.muted, fontSize: 12, lineHeight: 17 },
+  dockLabel: { color: Design.muted, fontSize: 12, alignSelf: 'center' },
+  notice: { color: Design.accent, fontSize: 13, textAlign: 'center' },
+  row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
+  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  clock: { color: Design.text, fontSize: 20, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  playButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: Design.accent, alignItems: 'center', justifyContent: 'center' },
+  bigPad: { minHeight: 132, borderRadius: 24, padding: 18, justifyContent: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
+  bigPadPressed: { backgroundColor: 'rgba(168,240,207,0.14)', borderColor: Design.accent },
+  padLabel: { color: Design.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.3 },
+  padLine: { color: Design.text, fontSize: 24, fontWeight: '800' },
+  primary: { minHeight: 48, paddingHorizontal: 14, borderRadius: 16, backgroundColor: Design.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  primaryText: { color: Design.accentInk, fontSize: 14, fontWeight: '700' },
+  secondary: { minHeight: 48, paddingHorizontal: 14, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: Design.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  buttonText: { color: Design.text, fontSize: 14, fontWeight: '600' },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)' },
+  chipText: { color: Design.text, fontSize: 12, fontWeight: '600' },
+  chipActive: { backgroundColor: 'rgba(168,240,207,0.25)' },
+  preview: { flex: 1 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
+  sheet: { margin: 12, padding: 16, gap: 6, borderRadius: 24, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border },
+  sheetTitle: { color: Design.text, fontSize: 17, fontWeight: '700', marginBottom: 6 },
+  menuItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, paddingVertical: 12, borderRadius: 12 },
+  menuItemPressed: { backgroundColor: 'rgba(255,255,255,0.06)' },
+  menuText: { color: Design.text, fontSize: 15 },
+  danger: { color: '#FF93A4' },
+  input: { minHeight: 48, paddingHorizontal: 13, paddingVertical: 11, color: Design.text, fontSize: 15, backgroundColor: 'rgba(3,8,15,0.4)', borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  settingsSheet: { maxHeight: '85%', margin: 12, borderRadius: 24, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border },
+  settingsContent: { padding: 18, gap: 12 },
+  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  stepperLabel: { color: Design.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  stepperValue: { color: Design.text, fontSize: 15, fontWeight: '700', minWidth: 64, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+});

@@ -82,6 +82,7 @@ import { ListeningEmptyState } from "@/components/lyrics/listening-empty-state";
 import { MarqueeText } from "@/components/ui/marquee-text";
 import { bridgeClient } from "@/lib/bridge-client";
 import { SpotifyAppTracker } from "@/components/lyrics/spotify-app-tracker";
+import { registerSyncStudioPlaybackControls } from "@/lib/sync-studio/playback";
 import { isFollowingSpotifyApp, spotifyAppControls, usePhonePlaybackSource } from "@/lib/spotify-app";
 import {
   refreshLyricsForCurrentTrack,
@@ -824,6 +825,12 @@ export default function HomeScreen() {
     }
     spotifyBrowserRef.current?.togglePlayPause();
   }, []);
+
+  // Sync Studio (its own screen) taps and seeks against this same playback source.
+  useEffect(
+    () => registerSyncStudioPlaybackControls({ seekTo: sendSeekToPlaybackSource, togglePlayPause: handlePlaybackPlayPause }),
+    [handlePlaybackPlayPause, sendSeekToPlaybackSource],
+  );
 
   const handlePlaybackResync = useCallback(() => {
     if (usePlayerTourStore.getState().active) return;
