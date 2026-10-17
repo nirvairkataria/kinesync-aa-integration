@@ -43,7 +43,9 @@ export default function VaultScreen() {
 
   const prepareImport = useCallback(async (uri: string, name: string, shared: boolean) => {
     setMessage('');
-    if (name && !/\.ttml$/i.test(name)) throw new Error('Choose a .ttml lyrics file.');
+    // Android often renames downloads (".ttml.xml", ".txt" or no extension), so
+    // the file's contents decide whether it is TTML, not its name.
+    if (name && /\.(?:jpe?g|png|gif|webp|heic|mp3|m4a|flac|wav|ogg|mp4|mov|pdf|zip|apk)$/i.test(name)) throw new Error('Choose a .ttml lyrics file.');
     if (!/^(file|content):\/\//i.test(uri)) throw new Error('Share a local .ttml file.');
     const file = new File(uri);
     if (file.size > MAX_IMPORT_BYTES) throw new Error('This file is too large (maximum 2 MB).');
@@ -59,7 +61,7 @@ export default function VaultScreen() {
       if (shared) clearSharedPayloads();
       await reload();
     } else {
-      setTitle(metadata.title || name.replace(/\.ttml$/i, ''));
+      setTitle(metadata.title || name.replace(/(?:\.ttml)?(?:\.(?:xml|txt))?$/i, ''));
       setArtist(metadata.artist);
       setDraft({ lyrics: parsed.lyrics, durationMs: parsed.durationMs, album: metadata.album, spotifyTrackId: metadata.spotifyTrackId, metadata: parsed.metadata, shared });
     }

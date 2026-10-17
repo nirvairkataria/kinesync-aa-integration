@@ -605,6 +605,59 @@ function parseParagraphs(ttmlContent, useKaraokeTiming) {
   return { lyrics, durationMs: documentEndMs };
 }
 
+// Some tools export word timings as one <p> per word instead of <span>s in
+// a line. Rebuild word-synced lines: a lyric line starts after a pause or at a
+// capitalised word (except "I", acronyms and words after "a"/"the"/"your"...).
+const WORD_PARAGRAPH_LINE_GAP_MS = 450;
+const WORD_PARAGRAPH_MAX_WORDS = 12;
+const CONTINUING_WORD_RE = /^(?:a|an|the|my|your|his|her|their|our|its|to|of|in|on|at|for|with|from|and|or|but|like|than)$/i;
+
+function paragraphWord(line) {
+  if (line.syllables.length !== 1 || line.backgroundSyllables || line.translatedText || line.oppositeAligned) return "";
+  const text = String(line.syllables[0].text || "").trim();
+  return text && !/\s/.test(text) ? text : "";
+}
+
+function startsLyricLine(word, previousWord) {
+  const letters = word.replace(/^[^\p{L}\p{N}]+/u, "");
+  if (!/^\p{Lu}/u.test(letters)) return false;
+  if (/^I(?:'|\u2019|$)/.test(letters)) return false;
+  if (/^[\p{Lu}\d-]{2,}[^\p{L}]*$/u.test(letters)) return false;
+  const previous = previousWord.replace(/[^\p{L}\p{N}']+$/u, "");
+  return !CONTINUING_WORD_RE.test(previous);
+}
+
+function groupWordParagraphs(lyrics) {
+  if (lyrics.length < 8) return lyrics;
+  const words = lyrics.map(paragraphWord);
+  if (words.filter(Boolean).length < lyrics.length * 0.9) return lyrics;
+  const averageMs = lyrics.reduce((sum, line) => sum + line.lineEndTime - line.lineStartTime, 0) / lyrics.length;
+  if (averageMs > 1500) return lyrics;
+
+  const grouped = [];
+  let current = null;
+  lyrics.forEach((line, index) => {
+    const word = words[index];
+    const previous = current?.syllables.at(-1);
+    const startNew = !current || !word || !paragraphWord(current) && current.syllables.length === 1 && !words[index - 1] ||
+      line.lineStartTime - current.lineEndTime >= WORD_PARAGRAPH_LINE_GAP_MS ||
+      current.syllables.length >= WORD_PARAGRAPH_MAX_WORDS ||
+      startsLyricLine(word, previous.text);
+    if (startNew) {
+      if (current) grouped.push(current);
+      current = word ? { lineStartTime: line.lineStartTime, lineEndTime: line.lineEndTime,
+        syllables: [{ text: word, startTime: line.lineStartTime, endTime: line.lineEndTime }] } : line;
+      if (!word) { grouped.push(current); current = null; }
+      return;
+    }
+    previous.text = `${previous.text} `;
+    current.syllables.push({ text: word, startTime: line.lineStartTime, endTime: line.lineEndTime });
+    current.lineEndTime = Math.max(current.lineEndTime, line.lineEndTime);
+  });
+  if (current) grouped.push(current);
+  return grouped;
+}
+
 function detectKaraokeTiming(ttmlContent) {
   const timingMatch = String(ttmlContent || "").match(
     new RegExp(`itunes:timing\\s*=\\s*"(Word|Line)"`, "i"),
@@ -622,6 +675,7 @@ function parseTtmlToLyrics(ttmlContent) {
   }
   const useKaraokeTiming = detectKaraokeTiming(content);
   const parsed = parseParagraphs(content, useKaraokeTiming);
+  if (!useKaraokeTiming) parsed.lyrics = groupWordParagraphs(parsed.lyrics);
   normalizeImportedLyricsTimestamps(parsed.lyrics);
   return {
     lyrics: parsed.lyrics,

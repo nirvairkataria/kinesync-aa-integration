@@ -25,6 +25,33 @@ assert.deepEqual(extractTtmlMetadata(xml), { title: 'Light & Sound', artist: 'Ki
 assert.equal(parseTtmlToLyrics('<tt><body/></tt>').lyrics.length, 0);
 assert.equal(parseTtmlToLyrics('not lyrics').lyrics.length, 0);
 
+// Some tools write one <p> per word. Rebuild word-synced lines from pauses and
+// capitalised line starts; "I", acronyms and names after "a"/"the" stay inline.
+const wordParagraphs = (words) => `<tt xmlns="http://www.w3.org/ns/ttml"><body><div>${words.map(([text, begin, end]) =>
+  `<p begin="00:${(begin / 1000).toFixed(3).padStart(6, '0')}" end="00:${(end / 1000).toFixed(3).padStart(6, '0')}">${text}</p>`).join('')}</div></body></tt>`;
+const perWord = [
+  ['Walking', 1000, 1300], ['down', 1300, 1500], ['the', 1500, 1600], ['road', 1600, 2000],
+  ['I', 2000, 2100], ['saw', 2100, 2300], ['a', 2300, 2400], ['Ferrari', 2400, 2800],
+  ['Then', 2800, 3000], ['the', 3000, 3100], ['DJ', 3100, 3400], ['played', 3400, 3700],
+  ['quiet', 4500, 4800], ['songs', 4800, 5200],
+];
+for (const parse of [parseTtmlToLyrics, require('../../DesktopBridge/src/lyricsTtmlImport').parseTtmlToLyrics]) {
+  const grouped = parse(wordParagraphs(perWord)).lyrics;
+  assert.deepEqual(grouped.map(line => line.syllables.map(s => s.text).join('')),
+    ['Walking down the road I saw a Ferrari', 'Then the DJ played', 'quiet songs']);
+  assert.deepEqual(grouped.map(line => [line.lineStartTime, line.lineEndTime]), [[1000, 2800], [2800, 3700], [4500, 5200]]);
+  assert.deepEqual(grouped[1].syllables.map(s => [s.text, s.startTime, s.endTime]),
+    [['Then ', 2800, 3000], ['the ', 3000, 3100], ['DJ ', 3100, 3400], ['played', 3400, 3700]]);
+  // Ordinary line-per-paragraph TTML is untouched.
+  const lineDoc = wordParagraphs([['Hello there', 1000, 3000], ['General Kenobi', 3000, 5000], ['You are bold', 5000, 7000],
+    ['One more line', 7000, 9000], ['And another', 9000, 11000], ['Still going', 11000, 13000], ['Nearly done', 13000, 15000], ['The end', 15000, 17000]]);
+  assert.equal(parse(lineDoc).lyrics.length, 8);
+}
+
+// Android may rename a picked TTML file, so the vault validates its contents.
+const vaultScreen = fs.readFileSync(path.join(__dirname, '../app/(tabs)/vault.tsx'), 'utf8');
+assert.doesNotMatch(vaultScreen, /!\/\\\.ttml\$\/i\.test\(name\)/, 'the vault must not reject TTML files by name');
+
 // Structure and timing from GeronimoDPRLive: the background starts after the
 // lead paragraph ends, with split words and parentheses across timed spans.
 const geronimoBackground = `<tt><body><p begin="2:53.349" end="2:53.761">
