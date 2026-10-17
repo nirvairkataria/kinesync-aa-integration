@@ -320,6 +320,12 @@ export function nextIndexToSync(project: StudioProject, from: number, stage: Stu
   return -1;
 }
 
+/** The row after `from` in the Words stage, synced already or not (instrumental rows have no words). */
+export function nextWordRow(project: StudioProject, from: number) {
+  for (let i = from + 1; i < project.lines.length; i++) if (!project.lines[i].instrumental) return i;
+  return -1;
+}
+
 /** Where to seek so the line is heard from a little before it starts (an untimed row uses the row before it). */
 export function leadInPosition(project: StudioProject, index: number, leadInMs: number) {
   for (let i = index; i >= 0; i--) {

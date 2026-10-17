@@ -78,9 +78,9 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
 
   const progress = lit != null ? lit / Math.max(1, plan.total) : done ? 1 : 0;
   const hint = method === 'swipe'
-    ? lit != null ? 'Keep holding until the last word is lit.' : done ? 'Line done. Slide again to redo it.'
+    ? lit != null ? 'Keep holding until the last word is lit, then let go.' : done ? 'Already synced. Slide to sync it again.'
       : 'Hold the bar and slide right as the words are sung. Let go early to try the line again.'
-    : done ? 'Line done. Tap to move on.'
+    : done ? 'Already synced. Tap to sync it again from the first word.'
       : next < 0 ? 'Tap when the line ends' : `Tap when “${line.words[next].text.trim()}” starts`;
 
   return <View style={styles.pad}>

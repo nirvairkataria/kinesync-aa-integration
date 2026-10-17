@@ -534,21 +534,29 @@ export default function HomeScreen() {
       return;
     }
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const trackId = track.id;
-    void resolveTrackArtworkUrl(track).then((artworkUrl) => {
-      if (cancelled || !artworkUrl) {
-        return;
-      }
-      const state = usePlaybackStore.getState();
-      if (
-        state.playbackMode === "mobile" &&
-        state.connectionStatus !== "connected"
-      ) {
-        state.setCurrentTrackArtwork(trackId, artworkUrl);
-      }
-    });
+    const lookup = (attempt: number) => {
+      void resolveTrackArtworkUrl(usePlaybackStore.getState().currentTrack ?? track).then((artworkUrl) => {
+        if (cancelled) return;
+        const state = usePlaybackStore.getState();
+        if (!artworkUrl) {
+          // A lookup can fail on a flaky connection; try once more for this song.
+          if (attempt === 0 && state.currentTrack?.id === trackId) retryTimer = setTimeout(() => lookup(1), 8_000);
+          return;
+        }
+        if (
+          state.playbackMode === "mobile" &&
+          state.connectionStatus !== "connected"
+        ) {
+          state.setCurrentTrackArtwork(trackId, artworkUrl);
+        }
+      });
+    };
+    lookup(0);
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [
     tour.active,

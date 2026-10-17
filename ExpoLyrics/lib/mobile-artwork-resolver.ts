@@ -120,7 +120,10 @@ export async function resolveMobileArtworkUrl(track: Track) {
     cache.delete(key); cache.set(key, cached);
     return cached;
   }
-  const inFlight = pending.get(key);
+  // Share a lookup only for the same details: a lookup started before the
+  // artist or Spotify ID arrived must not answer for the complete track.
+  const lookupKey = [key, track.title, track.artist, track.album, track.spotifyTrackId].join('|');
+  const inFlight = pending.get(lookupKey);
   if (inFlight) return inFlight;
   const request = (async () => {
     const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -130,8 +133,8 @@ export async function resolveMobileArtworkUrl(track: Track) {
       if (!url) try { url = await itunes(track, controller.signal); } catch { /* no artwork */ }
       if (url) cacheArtwork(key, url);
       return url;
-    } finally { clearTimeout(timer); pending.delete(key); }
+    } finally { clearTimeout(timer); pending.delete(lookupKey); }
   })();
-  pending.set(key, request);
+  pending.set(lookupKey, request);
   return request;
 }

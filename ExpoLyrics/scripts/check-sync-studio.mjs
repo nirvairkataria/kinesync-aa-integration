@@ -197,4 +197,13 @@ assert.ok(overrun[0].syllables.every((x) => x.endTime <= 5000));
 assert.equal(S.setLineText(withBreak, 0, '#instrumental').lines[0].instrumental, true);
 assert.equal(S.setLineText(withBreak, 1, 'Now a lyric').lines[1].instrumental, false);
 
+// Moving on always goes to the very next line (synced or not); syncing it again overwrites it.
+const order = S.projectFromPlainText('One\n#INSTRUMENTAL\nTwo\n(ad-lib)', meta);
+assert.equal(S.nextWordRow(order, 0), 2, 'instrumental rows are passed over');
+assert.equal(S.nextWordRow(order, 2), 3, 'ad-libs come next even when already synced');
+assert.equal(S.nextWordRow(order, 3), -1);
+let again = S.tapWord(S.tapWord(S.tapWord(S.projectFromPlainText('re do', meta), 0, 100).project, 0, 300).project, 0, 600).project;
+again = S.tapWord(S.clearLineWords(again, 0), 0, 5000).project;
+assert.deepEqual(words(again.lines[0]), [['re', 5000, null], ['do', null, null]], 'a new first tap starts the line over');
+
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, word spacing, instrumental breaks, vault lyrics and Spicy-ready TTML.');

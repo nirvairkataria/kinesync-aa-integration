@@ -17,7 +17,7 @@ import { selectLyricsSourceForCurrentTrack } from '@/lib/lyrics-sync';
 import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export';
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
-  clearLineWords, deleteLine, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
+  clearLineWords, deleteLine, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
   markLineEnd, markLineStart, nextIndexToSync, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, tapWord, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
@@ -122,8 +122,13 @@ export default function SyncStudioScreen() {
   const advanceWords = useCallback(() => {
     const current = projectRef.current;
     if (!current) return;
-    const next = nextIndexToSync(current, cursor, 'words');
-    if (next < 0) { setNotice('Every line is word-synced. Open the preview to check it.'); return; }
+    // Always the very next line, synced or not: syncing it again overwrites it.
+    const next = nextWordRow(current, cursor);
+    if (next < 0) {
+      const left = nextIndexToSync(current, -1, 'words');
+      setNotice(left < 0 ? 'Every line is word-synced. Open the preview to check it.' : 'That was the last line. Some lines above still need words.');
+      return;
+    }
     setCursor(next);
     const row = current.lines[next];
     if (settings.autoRewind && (rowStart(row) != null || row.background)) {
@@ -154,14 +159,23 @@ export default function SyncStudioScreen() {
   }, [apply, capture, cursor, projectRef]);
 
   // ---- Words stage ----
+  // The first tap on a line that already has timing starts it over.
+  const tappingRow = useRef(-1);
+  useEffect(() => { tappingRow.current = -1; }, [cursor]);
   const tapNextWord = useCallback(() => {
     const current = projectRef.current;
-    if (!current?.lines[cursor]) return;
-    if (isLineWordSynced(current.lines[cursor])) { advanceWords(); return; }
+    const row = current?.lines[cursor];
+    if (!row || !row.words.length) return;
     tick();
+    const restart = tappingRow.current !== cursor && row.words.some((word) => word.start != null);
+    tappingRow.current = cursor;
     let finished = false;
-    apply((p) => { const result = tapWord(p, cursor, capture()); finished = result.finished; return result.project; });
-    if (finished) setTimeout(advanceWords, 220);
+    apply((p) => {
+      const result = tapWord(restart ? clearLineWords(p, cursor) : p, cursor, capture());
+      finished = result.finished;
+      return result.project;
+    });
+    if (finished) { tappingRow.current = -1; setTimeout(advanceWords, 220); }
   }, [advanceWords, apply, capture, cursor, projectRef]);
 
   // Slide mode: one pass per line. Letting go before the last word is lit
@@ -179,11 +193,10 @@ export default function SyncStudioScreen() {
   const swipeComplete = useCallback((lastIndex: number) => {
     tick();
     replace((p) => swipeFinish(p, cursor, lastIndex, capture()).project);
-    // The whole line is synced: go straight on, even before the finger lifts.
-    setTimeout(advanceWords, 120);
-  }, [advanceWords, capture, cursor, replace]);
+  }, [capture, cursor, replace]);
   const swipeEnd = useCallback(({ completed, moved }: { completed: boolean; moved: boolean }) => {
-    if (completed) return;
+    // The whole line is synced: lifting the finger moves to the next line.
+    if (completed) { advanceWords(); return; }
     const before = passStart.current;
     revertToCheckpoint();
     if (moved && before) {
