@@ -17,7 +17,7 @@ import { selectLyricsSourceForCurrentTrack } from '@/lib/lyrics-sync';
 import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export';
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
-  clearLineWords, deleteLine, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
+  bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
   markLineEnd, markLineStart, nextIndexToSync, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, tapWord, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
@@ -62,6 +62,7 @@ export default function SyncStudioScreen() {
   const [lineMenu, setLineMenu] = useState<number | null>(null);
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adLibPicker, setAdLibPicker] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const { position, isPlaying } = useSongClock(songPositionMs, songIsPlaying);
   const local = useLocalAudio((state) => state.local);
@@ -361,7 +362,10 @@ export default function SyncStudioScreen() {
     <LineMenu index={lineMenu} project={project} onClose={() => setLineMenu(null)} apply={apply}
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
+      onPickAdLib={(index) => setAdLibPicker(index)}
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
+    <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
+      onConfirm={(index, from, to) => { apply((p) => extractAdLib(p, index, from, to)); setAdLibPicker(null); setNotice('Moved to an ad-lib below the line. Timing kept.'); }} />
     <TextEditModal edit={textEdit} onClose={() => setTextEdit(null)} onSave={(value) => {
       if (!textEdit) return;
       if (textEdit.insert) apply((p) => insertLineAfter(p, textEdit.index, value, textEdit.insert === 'adlib'));
@@ -424,9 +428,10 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear }: {
+function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear, onPickAdLib }: {
   index: number | null; project: StudioProject; onClose: () => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
+  onPickAdLib: (index: number) => void;
 }) {
   const instrumental = index != null && Boolean(project.lines[index]?.instrumental);
   const row = index != null ? project.lines[index] : null;
@@ -438,6 +443,8 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
         <MenuItem icon="create-outline" label={instrumental ? 'Turn into a lyric line' : 'Edit text'} onPress={act(() => onEditText(index))} />
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
+        {!instrumental && !row.background && row.words.length > 1
+          ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
         <MenuItem icon="add-outline" label="Add a line below" onPress={act(() => onInsert(index, 'line'))} />
         <MenuItem icon="chatbubble-outline" label="Add an ad-lib below" onPress={act(() => onInsert(index, 'adlib'))} />
         <MenuItem icon="musical-notes-outline" label="Add an instrumental break below" onPress={act(() => apply((p) => insertInstrumentalAfter(p, index)))} />
@@ -448,6 +455,42 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
         {instrumental ? null : <MenuItem icon="refresh-outline" label="Redo this line's words" onPress={act(() => onClear(index))} />}
         <MenuItem icon="trash-outline" label="Delete line" danger onPress={act(() => apply((p) => deleteLine(p, index)))} />
       </Pressable> : null}
+    </Pressable>
+  </Modal>;
+}
+
+/** Pick a run of words on a main line (tap the first and the last) and move them to an ad-lib. */
+function AdLibPicker({ index, project, onClose, onConfirm }: {
+  index: number | null; project: StudioProject; onClose: () => void; onConfirm: (index: number, from: number, to: number) => void;
+}) {
+  const row = index != null ? project.lines[index] : null;
+  const [range, setRange] = useState<{ from: number; to: number } | null>(null);
+  useEffect(() => { setRange(row ? bracketedWords(row) : null); }, [row]);
+  if (!row || index == null) return null;
+  const choose = (i: number) => setRange((current) => !current ? { from: i, to: i }
+    : i < current.from ? { ...current, from: i } : i > current.to ? { ...current, to: i } : { from: i, to: i });
+  const all = range != null && range.to - range.from + 1 >= row.words.length;
+  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={styles.sheet}>
+        <Text style={styles.sheetTitle}>Which words are the ad-lib?</Text>
+        <Text style={styles.dockHint}>Tap the first and the last word. They move to an ad-lib under this line and keep their timing; the rest of the line keeps its timing too.</Text>
+        <View style={styles.pickWords}>
+          {row.words.map((word, i) => {
+            const selected = range != null && i >= range.from && i <= range.to;
+            return <Pressable key={i} onPress={() => choose(i)} style={[styles.pickWord, selected && styles.pickWordSelected]}
+              accessibilityRole="checkbox" accessibilityState={{ checked: selected }}>
+              <Text style={[styles.pickWordText, selected && styles.pickWordTextSelected]}>{word.text.trim()}</Text>
+            </Pressable>;
+          })}
+        </View>
+        {all ? <Text style={styles.dockHint}>Leave at least one word on the main line, or use “Make it an ad-lib” for the whole line.</Text> : null}
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
+          <Button style={[styles.primary, styles.flex, (!range || all) && styles.disabled]} disabled={!range || all}
+            onPress={() => range && onConfirm(index, range.from, range.to)}><Text style={styles.primaryText}>Make ad-lib</Text></Button>
+        </View>
+      </Pressable>
     </Pressable>
   </Modal>;
 }
@@ -589,6 +632,11 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: { margin: 12, padding: 16, gap: 6, borderRadius: 24, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border },
   sheetTitle: { color: Design.text, fontSize: 17, fontWeight: '700', marginBottom: 6 },
+  pickWords: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingVertical: 8 },
+  pickWord: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.07)' },
+  pickWordSelected: { backgroundColor: 'rgba(168,240,207,0.22)' },
+  pickWordText: { color: Design.text, fontSize: 16, fontWeight: '600' },
+  pickWordTextSelected: { color: Design.accent, fontStyle: 'italic' },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, paddingVertical: 12, borderRadius: 12 },
   menuItemPressed: { backgroundColor: 'rgba(255,255,255,0.06)' },
   menuText: { color: Design.text, fontSize: 15 },

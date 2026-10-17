@@ -298,6 +298,47 @@ export function insertLineAfter(project: StudioProject, index: number, text: str
   return touch(project, lines);
 }
 
+/** Words `from`..`to` of a main line written in "(...)": the usual way ad-libs sit inside a line. */
+export function bracketedWords(lineValue: StudioLine): { from: number; to: number } | null {
+  const from = lineValue.words.findIndex((word) => /^\s*\(/.test(word.text));
+  if (from < 0) return null;
+  for (let to = from; to < lineValue.words.length; to++) if (/\)\s*$/.test(lineValue.words[to].text)) return { from, to };
+  return null;
+}
+
+/**
+ * Move words `from`..`to` of a main line into a new ad-lib row right below it.
+ * Every word keeps its timing (all stay adjustable). Words on either side stay
+ * on the main line with their timing, so an ad-lib from the middle works too.
+ */
+export function extractAdLib(project: StudioProject, index: number, from: number, to: number) {
+  const target = at(project, index);
+  if (!target || target.background || target.instrumental) return project;
+  const first = Math.max(0, Math.min(from, to));
+  const last = Math.min(target.words.length - 1, Math.max(from, to));
+  if (last < first || last - first + 1 >= target.words.length) return project;
+  const moved = target.words.slice(first, last + 1).map((word, i, all) => {
+    let text = word.text;
+    if (i === 0) text = text.replace(/^(\s*)\(/, '$1');
+    if (i === all.length - 1) text = text.replace(/\)(\s*)$/, '$1').trimEnd();
+    return { ...word, text, ...(i === all.length - 1 ? { joinNext: undefined } : {}) };
+  }).filter((word) => word.text.trim());
+  if (!moved.length) return project;
+  const kept = [...target.words.slice(0, first), ...target.words.slice(last + 1)];
+  // The word now ending the main line loses its trailing space.
+  const lastKept = kept.length - 1;
+  kept[lastKept] = { ...kept[lastKept], text: kept[lastKept].text.trimEnd(), joinNext: undefined };
+  const main: StudioLine = {
+    ...target, words: kept,
+    start: first === 0 ? kept[0].start ?? target.start : target.start,
+    end: last === target.words.length - 1 ? kept[lastKept].end ?? target.end : target.end,
+  };
+  const adLib = line(moved, { background: true, start: moved[0].start, end: moved[moved.length - 1].end });
+  const lines = project.lines.slice();
+  lines.splice(index, 1, main, adLib);
+  return touch(project, lines);
+}
+
 /** Add a missing instrumental break; tap its start in the Lines stage. */
 export function insertInstrumentalAfter(project: StudioProject, index: number) {
   const lines = project.lines.slice();

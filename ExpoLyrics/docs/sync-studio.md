@@ -29,7 +29,9 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    **Export** a TTML.
 
 Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
-instrumental break below,
+instrumental break below, turn some of its words into an ad-lib (tap the
+first and last word; bracketed words are pre-selected; every word keeps its
+timing, including the main-line words on both sides of a mid-line ad-lib),
 nudge it, redo its words or delete it. Undo/redo cover every edit; the draft
 is kept on the device.
 

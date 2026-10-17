@@ -206,4 +206,26 @@ let again = S.tapWord(S.tapWord(S.tapWord(S.projectFromPlainText('re do', meta),
 again = S.tapWord(S.clearLineWords(again, 0), 0, 5000).project;
 assert.deepEqual(words(again.lines[0]), [['re', 5000, null], ['do', null, null]], 'a new first tap starts the line over');
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, word spacing, instrumental breaks, vault lyrics and Spicy-ready TTML.');
+// Turning words of a main line into an ad-lib keeps every timing, including around a middle ad-lib.
+let mixed = S.projectFromPlainText("I said (yeah yeah) let's go", meta);
+for (const [i, t] of [[0, 1000], [0, 1300], [0, 1700], [0, 2000], [0, 2300], [0, 2700], [0, 3200]]) mixed = S.tapWord(mixed, i, t).project;
+assert.deepEqual(S.bracketedWords(mixed.lines[0]), { from: 2, to: 3 }, 'bracketed words are suggested');
+const split = S.extractAdLib(mixed, 0, 2, 3);
+assert.deepEqual(split.lines.map((l) => [S.lineText(l), l.background]), [["I said let's go", false], ['yeah yeah', true]]);
+assert.deepEqual(words(split.lines[0]), [['I', 1000, 1300], ['said', 1300, 1700], ["let's", 2300, 2700], ['go', 2700, 3200]], 'the main line keeps both sides\' timing');
+assert.deepEqual(words(split.lines[1]), [['yeah', 1700, 2000], ['yeah', 2000, 2300]], 'the ad-lib keeps its words\' timing');
+assert.equal(split.lines[0].start, 1000);
+assert.equal(split.lines[0].end, 3200);
+assert.deepEqual([split.lines[1].start, split.lines[1].end], [1700, 2300]);
+const splitOut = S.lyricsFromProject(split);
+assert.equal(splitOut.length, 1);
+assert.equal(splitOut[0].syllables.map((x) => x.text).join(''), "I said let's go");
+assert.deepEqual(splitOut[0].backgroundSyllables.map((x) => [x.text, x.startTime, x.endTime]), [['yeah ', 1700, 2000], ['yeah', 2000, 2300]]);
+// At the end of a line the main line now ends at its new last word; untimed words move too.
+const endSplit = S.extractAdLib(S.tapWord(S.tapWord(S.projectFromPlainText('Go now (go)', meta), 0, 100).project, 0, 400).project, 0, 2, 2);
+assert.deepEqual(endSplit.lines.map((l) => S.lineText(l)), ['Go now', 'go']);
+assert.equal(endSplit.lines[0].words.at(-1).text, 'now', 'no trailing space on the new last word');
+assert.equal(endSplit.lines[1].start, null, 'an untimed word stays untimed, ready to sync');
+assert.equal(S.extractAdLib(mixed, 0, 0, 6), mixed, 'moving every word is refused (use "Make it an ad-lib")');
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, word spacing, instrumental breaks, ad-libs from words, vault lyrics and Spicy-ready TTML.');
