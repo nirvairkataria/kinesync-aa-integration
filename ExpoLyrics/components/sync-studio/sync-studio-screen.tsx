@@ -6,7 +6,6 @@ import { shareAsync } from 'expo-sharing';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { NativeAmllLyricsView } from '@/components/lyrics/native-amll-lyrics-view';
 import { NativeSpicyLyricsView } from '@/components/lyrics/native-spicy-lyrics-view';
 import { StartPanel } from '@/components/sync-studio/start-panel';
@@ -494,23 +493,30 @@ function LeadInModal({ open, value, onClose, onChange }: { open: boolean; value:
     setDraft(next);
     onChange(next);
   }, [onChange, steps]);
-  const slide = useMemo(() => Gesture.Pan().runOnJS(true).minDistance(0)
-    .onBegin((event) => pick(event.x)).onUpdate((event) => pick(event.x)), [pick]);
   const fraction = draft / LEAD_IN_MAX_MS;
   return <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Lead-in: {(draft / 1000).toFixed(2)} s</Text>
         <Text style={styles.dockHint}>When you tap a line, it starts playing this long before the line, so you can check how it starts or get ready to sync it.</Text>
-        <GestureDetector gesture={slide}>
-          <View collapsable={false} style={styles.slider} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}>
+        {/* React Native's own touch responder: gesture-handler gestures get no touches inside a Modal on Android. */}
+        <View style={styles.slider} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
+          onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true}
+          onResponderTerminationRequest={() => false}
+          onResponderGrant={(event) => pick(event.nativeEvent.locationX)}
+          onResponderMove={(event) => pick(event.nativeEvent.locationX)}
+          accessibilityRole="adjustable" accessibilityValue={{ min: 0, max: LEAD_IN_MAX_MS, now: draft }}
+          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+          onAccessibilityAction={(event) => {
+            const next = Math.max(0, Math.min(LEAD_IN_MAX_MS, draft + (event.nativeEvent.actionName === 'increment' ? 1 : -1) * LEAD_IN_STEP_MS));
+            setDraft(next); onChange(next);
+          }}>
             <View pointerEvents="none" style={styles.sliderTrack} />
             <View pointerEvents="none" style={[styles.sliderFill, { width: `${fraction * 100}%` }]} />
             {Array.from({ length: steps + 1 }, (_, i) => <View key={i} pointerEvents="none"
               style={[styles.sliderTick, { left: `${(i / steps) * 100}%` }, i / steps <= fraction && styles.sliderTickLit]} />)}
             <View pointerEvents="none" style={[styles.sliderThumb, { left: `${fraction * 100}%` }]} />
-          </View>
-        </GestureDetector>
+        </View>
         <View style={styles.sliderLabels}>
           {['0 s', '0.5 s', '1 s', '1.5 s', '2 s'].map((label) => <Text key={label} style={styles.sliderLabel}>{label}</Text>)}
         </View>

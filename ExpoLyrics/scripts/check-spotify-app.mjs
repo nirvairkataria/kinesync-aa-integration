@@ -59,10 +59,12 @@ const bundled = await build({
 const listeners = [];
 const commands = [];
 let nativePlayback = null;
+let access = true;
+let watchCalls = 0;
 globalThis.__native = {
-  hasNotificationAccess: () => true,
+  hasNotificationAccess: () => access,
   openNotificationAccessSettings() {},
-  startWatching: () => true,
+  startWatching: () => { watchCalls += 1; return access; },
   stopWatching() {},
   getPlayback: () => nativePlayback,
   sendCommand: (...args) => { commands.push(args); return true; },
@@ -172,4 +174,20 @@ const stopSignedOut = lib.startSpotifyAppTracking(() => false);
 await flush();
 assert.deepEqual(globalThis.__calls.map((call) => call[0]), ['clear', 'status', 'refresh'], 'no token wait when Spotify shares the track ID');
 stopSignedOut();
+
+// Notification access granted while KineSync is open: coming back to the app
+// starts watching Spotify again, no restart needed.
+access = false;
+nativePlayback = null;
+const stopNoAccess = lib.startSpotifyAppTracking(() => true);
+assert.equal(lib.usePhonePlaybackSource.getState().notificationAccess, false);
+access = true;
+const watchesBefore = watchCalls;
+nativePlayback = { ...song, title: 'After Access', sampledAtMs: 7_000 };
+lib.resyncSpotifyApp(() => true);
+await flush();
+assert.equal(watchCalls, watchesBefore + 1, 'returning to the app starts watching again');
+assert.equal(lib.usePhonePlaybackSource.getState().notificationAccess, true);
+assert.equal(packets.at(-1).title, 'After Access', 'Spotify playback is picked up straight away');
+stopNoAccess();
 console.log('Spotify app source checks passed.');

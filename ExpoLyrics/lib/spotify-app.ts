@@ -263,6 +263,10 @@ export function startSpotifyAppTracking(hasValidToken: () => boolean) {
 
 /** Re-read Spotify's current state (e.g. when KineSync returns to the foreground). */
 export function resyncSpotifyApp(hasValidToken: () => boolean) {
-  const playback = native?.getPlayback();
+  if (!native) return;
+  // Access may have just been granted in Android settings: start watching now
+  // (a no-op if already watching). Spotify's state then arrives as an event.
+  usePhonePlaybackSource.setState({ notificationAccess: native.startWatching() });
+  const playback = native.getPlayback();
   if (playback) ingest(playback, hasValidToken);
 }
