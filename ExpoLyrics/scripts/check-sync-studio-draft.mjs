@@ -1,6 +1,5 @@
-// Sync Studio drafts: every edit reaches storage (coalesced while sliding), a
-// flush writes at once (leaving the editor, backgrounding the app), and the
-// latest edit always wins.
+// Sync Studio drafts: each finished edit is written once (never during a
+// slide), and the latest edit always wins.
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import path from 'node:path';
@@ -24,16 +23,11 @@ globalThis.__storage = {
 };
 const storage = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 const project = (n) => ({ version: 1, title: `v${n}`, artist: 'a', lines: [{ id: 'x', words: [], start: n, end: null, background: false }], updatedAt: n });
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-for (let i = 1; i <= 30; i++) await storage.saveSyncStudioDraft(project(i));
-await wait(320);
-assert.equal((await storage.loadSyncStudioDraft()).title, 'v30', 'the latest edit is saved');
-assert.ok(writes <= 2, `a burst of edits is written once or twice, not ${writes} times`);
-
-await storage.saveSyncStudioDraft(project(31));
-await storage.flushSyncStudioDraft();
-assert.equal((await storage.loadSyncStudioDraft()).title, 'v31', 'a flush writes straight away (back button, app in background)');
+await storage.saveSyncStudioDraft(project(1));
+await storage.saveSyncStudioDraft(project(2));
+assert.equal((await storage.loadSyncStudioDraft()).title, 'v2', 'each saved edit is on the device at once; the latest wins');
+assert.equal(writes, 2, 'one write per finished edit');
 
 await storage.saveSyncStudioDraft(null);
 assert.equal(await storage.loadSyncStudioDraft(), null, 'discarding removes the draft');
@@ -43,4 +37,4 @@ assert.equal(settings.leadInMs, 1000);
 data.set('kinesync_sync_studio_settings_v1', JSON.stringify({ leadInMs: 6000 }));
 assert.equal((await storage.loadSyncStudioSettings()).leadInMs, 2000, 'old lead-in values fit the 0–2 s slider');
 
-console.log('Sync Studio draft checks passed: every edit saved, bursts coalesced, flush on exit, latest wins.');
+console.log('Sync Studio draft checks passed: one write per finished edit, latest wins, lead-in clamped.');

@@ -259,6 +259,18 @@ export function swipeFinish(project: StudioProject, index: number, lastIndex: nu
   return { project: replaceLine(project, index, { ...target, words, end, flagged: false }), finished: true };
 }
 
+/**
+ * Slide mode, sliding back: words after `wordIndex` lose their timing (the
+ * highlighter left all their letters) and `wordIndex` is open again, so
+ * sliding forward re-times them. -1 clears the whole line.
+ */
+export function swipeRetreat(project: StudioProject, index: number, wordIndex: number) {
+  const target = at(project, index);
+  if (!target) return project;
+  const words = target.words.map((word, i) => (i > wordIndex ? { ...word, start: null, end: null } : i === wordIndex ? { ...word, end: null } : word));
+  return replaceLine(project, index, { ...target, words, end: null, start: wordIndex < 0 ? null : target.start });
+}
+
 export function shiftLine(project: StudioProject, index: number, deltaMs: number) {
   const target = at(project, index);
   if (!target) return project;

@@ -29,26 +29,9 @@ export async function loadSyncStudioDraft() {
   const draft = await readJson<StudioProject>(DRAFT_KEY);
   return draft?.version === 1 && Array.isArray(draft.lines) && draft.lines.length ? draft : null;
 }
-// Writes are coalesced (a slide changes the project many times a second) but
-// the latest version always lands within DRAFT_WRITE_MS, or at once on flush.
-const DRAFT_WRITE_MS = 250;
-let pendingDraft: StudioProject | null | undefined;
-let draftTimer: ReturnType<typeof setTimeout> | null = null;
-
-export function flushSyncStudioDraft() {
-  if (draftTimer) clearTimeout(draftTimer);
-  draftTimer = null;
-  if (pendingDraft === undefined) return Promise.resolve();
-  const project = pendingDraft;
-  pendingDraft = undefined;
-  return (project ? AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(project)) : AsyncStorage.removeItem(DRAFT_KEY)).catch(() => {});
-}
-
+/** Saved once per finished edit (a line synced, a nudge, a menu action), never during a slide. */
 export function saveSyncStudioDraft(project: StudioProject | null) {
-  pendingDraft = project;
-  if (!project) return flushSyncStudioDraft();
-  if (!draftTimer) draftTimer = setTimeout(() => { void flushSyncStudioDraft(); }, DRAFT_WRITE_MS);
-  return Promise.resolve();
+  return (project ? AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(project)) : AsyncStorage.removeItem(DRAFT_KEY)).catch(() => {});
 }
 
 export async function loadSyncStudioSettings(): Promise<SyncStudioSettings> {

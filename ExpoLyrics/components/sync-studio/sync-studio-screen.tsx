@@ -20,7 +20,7 @@ import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
   markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, rowWindows, setFlagged, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
-  shiftLine, swipeEnterWord, swipeFinish, tapWord, type StudioLine, type StudioProject, type StudioStage,
+  shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs,
   toggleSong, useLocalAudio } from '@/lib/sync-studio/playback';
@@ -56,7 +56,7 @@ function useSongMatch(project: StudioProject | null) {
 
 export default function SyncStudioScreen() {
   const studio = useSyncStudio();
-  const { project, projectRef, apply, replace, checkpoint, revertToCheckpoint, settings, close: closeProject } = studio;
+  const { project, projectRef, apply, replace, commit, checkpoint, revertToCheckpoint, settings, close: closeProject } = studio;
   const [stage, setStage] = useState<StudioStage>('lines');
   const [cursor, setCursor] = useState(0);
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
@@ -216,26 +216,29 @@ export default function SyncStudioScreen() {
   const swipeBegin = useCallback(() => {
     passStart.current = projectRef.current;
     checkpoint();
-    replace((p) => clearLineWords(p, cursor));
+    replace((p) => clearLineWords(p, cursor), { pass: true });
   }, [checkpoint, cursor, projectRef, replace]);
   const swipeEnter = useCallback((wordIndex: number, fromIndex: number) => {
     void selectionAsync().catch(() => {});
-    replace((p) => swipeEnterWord(p, cursor, wordIndex, fromIndex, capture()));
+    replace((p) => swipeEnterWord(p, cursor, wordIndex, fromIndex, capture()), { pass: true });
   }, [capture, cursor, replace]);
+  const swipeRetreatTo = useCallback((wordIndex: number) => {
+    replace((p) => swipeRetreat(p, cursor, wordIndex), { pass: true });
+  }, [cursor, replace]);
   const swipeComplete = useCallback((lastIndex: number) => {
     tick();
-    replace((p) => swipeFinish(p, cursor, lastIndex, capture()).project);
+    replace((p) => swipeFinish(p, cursor, lastIndex, capture()).project, { pass: true });
   }, [capture, cursor, replace]);
   const swipeEnd = useCallback(({ completed, moved }: { completed: boolean; moved: boolean }) => {
-    // The whole line is synced: lifting the finger moves to the next line.
-    if (completed) { advanceWords(); return; }
+    // The whole line is synced: save it, and lifting the finger moves to the next line.
+    if (completed) { commit(); advanceWords(); return; }
     const before = passStart.current;
     revertToCheckpoint();
     if (moved && before) {
       seekSong(leadInPosition(before, cursor, RETRY_LEAD_IN_MS));
       playSong();
     }
-  }, [advanceWords, cursor, revertToCheckpoint]);
+  }, [advanceWords, commit, cursor, revertToCheckpoint]);
 
   // ---- Output ----
   const lyrics = useMemo(() => (project ? lyricsFromProject(project) : []), [project]);
@@ -412,7 +415,7 @@ export default function SyncStudioScreen() {
           </Pressable>
           <Button style={styles.secondary} onPress={advanceWords}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
         </> : current ? <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
-          onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeEnd={swipeEnd} /> : null}
+          onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} /> : null}
       </View>
     </View>}
 

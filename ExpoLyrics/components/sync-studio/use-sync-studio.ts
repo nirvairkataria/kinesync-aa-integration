@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { StudioProject } from '@/lib/sync-studio/engine';
-import { DEFAULT_SYNC_STUDIO_SETTINGS, flushSyncStudioDraft, loadSyncStudioDraft, loadSyncStudioSettings, saveSyncStudioDraft,
+import { DEFAULT_SYNC_STUDIO_SETTINGS, loadSyncStudioDraft, loadSyncStudioSettings, saveSyncStudioDraft,
   saveSyncStudioSettings, type SyncStudioSettings } from '@/lib/sync-studio/storage';
 import { usePlaybackStore } from '@/store/playback-store';
 
@@ -23,18 +23,29 @@ export function useSyncStudio() {
   useEffect(() => {
     void loadSyncStudioSettings().then(setSettings);
     void loadSyncStudioDraft().then(setDraft);
-    // Write any pending change when the app is backgrounded or the screen closes.
-    const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') void flushSyncStudioDraft(); });
-    return () => { subscription.remove(); void flushSyncStudioDraft(); };
+    // Save when the app is backgrounded or the screen closes, even mid-slide.
+    const save = () => { if (projectRef.current) void saveSyncStudioDraft(projectRef.current); };
+    const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') save(); });
+    return () => { subscription.remove(); save(); };
   }, []);
 
-  // Every edit is saved to the device as it happens. "Continue" opens this
-  // latest copy, so leaving the editor by accident never loses work.
+  // Each finished edit is saved to the device. Changes inside a slide pass are
+  // `transient` and saved once the finger lifts (`commit`), so sliding never
+  // writes to storage. "Continue" opens this latest copy.
+  const transient = useRef(false);
   useEffect(() => {
-    if (!history.project) return;
+    if (!history.project || transient.current) return;
     setDraft(history.project);
     void saveSyncStudioDraft(history.project);
   }, [history.project]);
+
+  /** Save now: the end of a slide pass. */
+  const commit = useCallback(() => {
+    transient.current = false;
+    if (!projectRef.current) return;
+    setDraft(projectRef.current);
+    void saveSyncStudioDraft(projectRef.current);
+  }, []);
 
   /** Apply an edit as one undo step. */
   const apply = useCallback((edit: (project: StudioProject) => StudioProject) => {
@@ -43,6 +54,7 @@ export function useSyncStudio() {
     const next = edit(current);
     if (next === current) return current;
     projectRef.current = next;
+    transient.current = false;
     setHistory((state) => ({ project: next, past: [...state.past, current].slice(-MAX_HISTORY), future: [] }));
     return next;
   }, []);
@@ -53,13 +65,14 @@ export function useSyncStudio() {
     if (current) setHistory((state) => ({ ...state, past: [...state.past, current].slice(-MAX_HISTORY), future: [] }));
   }, []);
 
-  /** Change the project without a new undo step (inside a swipe pass). */
-  const replace = useCallback((edit: (project: StudioProject) => StudioProject) => {
+  /** Change the project without a new undo step. `pass`: inside a slide pass, saved later by `commit`. */
+  const replace = useCallback((edit: (project: StudioProject) => StudioProject, { pass = false }: { pass?: boolean } = {}) => {
     const current = projectRef.current;
     if (!current) return current;
     const next = edit(current);
     if (next === current) return current;
     projectRef.current = next;
+    transient.current = pass;
     setHistory((state) => ({ ...state, project: next }));
     return next;
   }, []);
@@ -70,18 +83,20 @@ export function useSyncStudio() {
       const previous = state.past.at(-1);
       if (!previous) return state;
       projectRef.current = previous;
+      transient.current = false;
       return { project: previous, past: state.past.slice(0, -1), future: state.future };
     });
   }, []);
 
   const open = useCallback((project: StudioProject) => {
     projectRef.current = project;
+    transient.current = false;
     setHistory({ project, past: [], future: [] });
     setDraft(project);
   }, []);
 
   const close = useCallback(() => {
-    if (projectRef.current) { setDraft(projectRef.current); void saveSyncStudioDraft(projectRef.current); void flushSyncStudioDraft(); }
+    if (projectRef.current) { setDraft(projectRef.current); void saveSyncStudioDraft(projectRef.current); }
     projectRef.current = null;
     setHistory({ project: null, past: [], future: [] });
   }, []);
@@ -92,6 +107,7 @@ export function useSyncStudio() {
     const previous = state.past.at(-1);
     if (!previous || !state.project) return state;
     projectRef.current = previous;
+    transient.current = false;
     return { project: previous, past: state.past.slice(0, -1), future: [state.project, ...state.future] };
   }), []);
 
@@ -99,6 +115,7 @@ export function useSyncStudio() {
     const [next, ...future] = state.future;
     if (!next || !state.project) return state;
     projectRef.current = next;
+    transient.current = false;
     return { project: next, past: [...state.past, state.project], future };
   }), []);
 
@@ -111,7 +128,7 @@ export function useSyncStudio() {
   }, []);
 
   return { project: history.project, projectRef, canUndo: history.past.length > 0, canRedo: history.future.length > 0,
-    apply, replace, checkpoint, revertToCheckpoint, open, close, undo, redo, draft, discardDraft, settings, updateSettings };
+    apply, replace, commit, checkpoint, revertToCheckpoint, open, close, undo, redo, draft, discardDraft, settings, updateSettings };
 }
 
 /** The song position and play state, refreshed ten times a second while the screen is open. */

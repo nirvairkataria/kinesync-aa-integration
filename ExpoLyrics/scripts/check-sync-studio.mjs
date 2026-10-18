@@ -129,9 +129,12 @@ assert.equal(SW.lineComplete(plan, 19.5), false);
 assert.equal(SW.lineComplete(plan, SW.highlightedCharacters(plan, 1)), true, 'the right end of the bar syncs the last word');
 const long = SW.scrubPlan(Array.from({ length: 14 }, (_, i) => `word${i} `));
 assert.equal(SW.reachedWord(long, SW.highlightedCharacters(long, 1)), 13, 'a long line also fits one full slide');
-assert.equal(SW.barProgress(30, 30, 330), 0);
-assert.equal(SW.barProgress(330, 30, 330), 1, 'from where the finger lands to the right edge is the whole line');
-assert.equal(SW.barProgress(10, 30, 330), 0, 'never below 0');
+assert.equal(SW.barPosition(30, 30, 330), 0);
+assert.equal(SW.barPosition(330, 30, 330), 1, 'from where the finger lands to the right edge is the whole bar');
+assert.equal(SW.barPosition(10, 30, 330), 0, 'never below 0');
+assert.equal(SW.lineProgress(SW.barPosition(30 + SW.FREE_ZONE_PX - 1, 30, 330), 30, 330), 0, 'the free zone at the start lights nothing');
+assert.ok(SW.lineProgress(SW.barPosition(30 + SW.FREE_ZONE_PX + 20, 30, 330), 30, 330) > 0, 'past it, the line starts lighting');
+assert.equal(SW.lineProgress(1, 30, 330), 1, 'the right end still lights the whole line');
 assert.deepEqual(SW.characters('क्षमा'), ['क्ष', 'मा'], 'Hindi conjuncts and vowel signs stay whole');
 assert.deepEqual(SW.characters('नमस्ते'), ['न', 'म', 'स्ते']);
 assert.deepEqual(SW.characters("I'm"), ['I', "'", 'm']);
@@ -245,4 +248,18 @@ const windows = S.rowWindows(S.projectFromPlainText('a\n(b)\nc', meta));
 assert.deepEqual(windows, [null, null, null]);
 assert.deepEqual(S.rowWindows(fix)[0], { start: 1000, end: 2200 });
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, word spacing, instrumental breaks, ad-libs from words, vault lyrics and Spicy-ready TTML.');
+// Sliding back: words whose letters all went dark lose their timing; the word reached stays open.
+let back = S.clearLineWords(S.projectFromPlainText("Dreams are nothin' more", meta), 0);
+back = S.swipeEnterWord(back, 0, 0, -1, 1000);
+back = S.swipeEnterWord(back, 0, 1, 0, 1600);
+back = S.swipeEnterWord(back, 0, 2, 1, 1900);
+assert.equal(SW.reachedWord(plan, 9), 2, '"nothin\'" is reached once "are" is fully lit');
+assert.equal(SW.reachedWord(plan, 9.5), 2, 'backing into "nothin\'" but not off it keeps it');
+assert.equal(SW.reachedWord(plan, 8.9), 1, 'backing off every letter of "nothin\'" drops it');
+back = S.swipeRetreat(back, 0, 1);
+assert.deepEqual(words(back.lines[0]), [['Dreams', 1000, 1600], ['are', 1600, null], ["nothin'", null, null], ['more', null, null]]);
+back = S.swipeEnterWord(back, 0, 2, 1, 2100);
+assert.deepEqual(words(back.lines[0]).slice(1, 3), [['are', 1600, 2100], ["nothin'", 2100, null]], 'sliding forward again re-times it');
+assert.equal(S.swipeRetreat(back, 0, -1).lines[0].words.every((w) => w.start == null), true, 'back into the free zone clears the line');
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, vault lyrics and Spicy-ready TTML.');

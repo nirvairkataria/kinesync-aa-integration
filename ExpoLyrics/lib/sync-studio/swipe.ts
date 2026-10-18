@@ -47,11 +47,28 @@ export function reachedWord(plan: ScrubPlan, lit: number) {
 /** The highlighter has passed the last character of the last word. */
 export const lineComplete = (plan: ScrubPlan, lit: number) => plan.total > 0 && lit >= plan.total - 1e-6;
 
+/** Left part of the bar where sliding syncs nothing, to get moving before a short first word ("I"). */
+export const FREE_ZONE_PX = 36;
+
 /**
- * Bar position from a finger. The slide is measured from where the finger
- * landed to the right edge, so the full line fits whatever the landing point.
+ * Where the puck is (0..1 along the bar) for a finger. The slide is measured
+ * from where the finger landed to the right edge, so the full line fits
+ * whatever the landing point. It can move back as well as forward.
  */
-export function barProgress(x: number, startX: number, width: number) {
+export function barPosition(x: number, startX: number, width: number) {
   const room = Math.max(24, width - Math.min(startX, width * 0.6));
   return Math.max(0, Math.min(1, (x - startX) / room));
+}
+
+/** How much of the line is lit for a puck position: nothing inside the free zone, then the whole line. */
+export function lineProgress(position: number, startX: number, width: number) {
+  const room = Math.max(24, width - Math.min(startX, width * 0.6));
+  const free = Math.min(0.4, FREE_ZONE_PX / room);
+  return Math.max(0, Math.min(1, (position - free) / (1 - free)));
+}
+
+/** Free-zone width as a fraction of the bar for drawing, from where the finger landed. */
+export function freeZoneFraction(startX: number, width: number) {
+  const room = Math.max(24, width - Math.min(startX, width * 0.6));
+  return Math.min(0.4, FREE_ZONE_PX / room);
 }

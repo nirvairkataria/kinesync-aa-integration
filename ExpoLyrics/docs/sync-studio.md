@@ -20,16 +20,19 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    lights the line letter by letter, and each word is synced the moment its
    last letter lights. The whole bar always spans the whole line, measured
    from where your finger lands, so long lines and wrapped lines take one
-   slide. Letting go before the last word replays the line from 0.5 s
-   before it. Once the last word is synced it moves to the next line at
+   slide. The shaded first stretch of the bar syncs nothing, so you
+   can get moving before a short first word ("I"). Sliding back un-syncs a
+   word once every one of its letters goes dark; sliding forward re-times it.
+   Letting go before the last word replays the line from 0.5 s before it. Once the last word is synced it moves to the next line at
    once. The "Rewind 0.5 s / Keep playing" toggle chooses whether moving on
    jumps to 0.5 s before the next line or lets the song continue.
 4. **Preview** in KineSync's own renderer, nudge everything earlier/later,
    then **Save** (KineSync plays your sync for that song from then on) or
    **Export** a TTML.
 
-Every edit is saved on the device as you make it, so backing out never loses
-work: "Continue" reopens the latest version. Back from the preview returns to
+Each finished edit (a synced line, a nudge, a menu action, undo) is saved on
+the device straight away; nothing is written during a slide. Backing out
+never loses work: "Continue" reopens the latest version. Back from the preview returns to
 the editor, scrolled to the line playing. While the song plays, the editor
 lights each word (main lines and ad-libs) as it is sung. The "Lead-in" chip
 sets how early (0–2 s) a tapped line starts playing. In the Words stage an

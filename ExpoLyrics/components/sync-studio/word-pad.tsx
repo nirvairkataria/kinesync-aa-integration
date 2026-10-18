@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Design } from '@/constants/design';
 import { nextUntimedWord, type StudioLine } from '@/lib/sync-studio/engine';
-import { barProgress, characters, highlightedCharacters, lineComplete, reachedWord, scrubPlan } from '@/lib/sync-studio/swipe';
+import { barPosition, characters, freeZoneFraction, highlightedCharacters, lineComplete, lineProgress, reachedWord, scrubPlan } from '@/lib/sync-studio/swipe';
 
 type Props = {
   line: StudioLine;
@@ -15,6 +15,8 @@ type Props = {
   onSwipeEnter: (wordIndex: number, fromIndex: number) => void;
   /** Slide: the highlighter passed the last character of the line. */
   onSwipeComplete: (lastIndex: number) => void;
+  /** Slide: moved back; words after `wordIndex` lost every lit letter and must be re-timed (-1: all). */
+  onSwipeRetreat: (wordIndex: number) => void;
   /** Slide: finger lifted. */
   onSwipeEnd: (result: { completed: boolean; moved: boolean }) => void;
 };
@@ -26,38 +28,45 @@ const THUMB = 46;
  * the bar and slide right; the highlighter lights the line letter by letter
  * and each word is synced as its last letter lights up.
  */
-export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeEnd }: Props) {
+export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
   const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text)), [line.words]);
   const chars = useMemo(() => line.words.map((word) => characters(word.text)), [line.words]);
   const [lit, setLit] = useState<number | null>(null);
+  const [puck, setPuck] = useState({ position: 0, free: 0 });
   const width = useRef(0);
-  const pass = useRef({ startX: 0, progress: 0, last: -1, completed: false, moved: false });
+  const pass = useRef({ startX: 0, last: -1, completed: false, moved: false });
   const next = nextUntimedWord(line);
   const done = line.words.length > 0 && next < 0 && line.words.at(-1)?.end != null;
   const fontSize = line.background ? 22 : 28;
 
   const slide = useMemo(() => Gesture.Pan().runOnJS(true).minDistance(0).shouldCancelWhenOutside(false)
     .onBegin((event) => {
-      pass.current = { startX: event.x, progress: 0, last: -1, completed: false, moved: false };
+      pass.current = { startX: event.x, last: -1, completed: false, moved: false };
       setLit(0);
+      setPuck({ position: 0, free: freeZoneFraction(event.x, width.current) });
       onSwipeBegin();
     })
     .onUpdate((event) => {
       const state = pass.current;
-      // The highlighter only moves forward during a pass.
-      state.progress = Math.max(state.progress, barProgress(event.x, state.startX, width.current));
-      const lighted = highlightedCharacters(plan, state.progress);
+      // The puck goes both ways. The first stretch (the free zone) lights nothing.
+      const position = barPosition(event.x, state.startX, width.current);
+      const lighted = highlightedCharacters(plan, lineProgress(position, state.startX, width.current));
       if (lighted > 0) state.moved = true;
       setLit(lighted);
+      setPuck((current) => ({ ...current, position }));
       const reached = reachedWord(plan, lighted);
       if (reached > state.last) { onSwipeEnter(reached, state.last); state.last = reached; }
-      if (!state.completed && lineComplete(plan, lighted)) { state.completed = true; onSwipeComplete(state.last); }
+      // Back off every letter of a word and it is open to re-timing.
+      else if (reached < state.last) { onSwipeRetreat(reached); state.last = reached; state.completed = false; }
+      const complete = lineComplete(plan, lighted);
+      if (!state.completed && complete) { state.completed = true; onSwipeComplete(state.last); }
+      else if (state.completed && !complete) { state.completed = false; onSwipeRetreat(state.last); }
     })
     .onFinalize(() => {
       const { completed, moved } = pass.current;
       setLit(null);
       onSwipeEnd({ completed, moved });
-    }), [onSwipeBegin, onSwipeComplete, onSwipeEnd, onSwipeEnter, plan]);
+    }), [onSwipeBegin, onSwipeComplete, onSwipeEnd, onSwipeEnter, onSwipeRetreat, plan]);
 
   // Characters lit per word: live during a pass, otherwise from the saved timing.
   const litFor = (index: number) => lit != null
@@ -76,10 +85,13 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
     })}
   </Text>;
 
-  const progress = lit != null ? lit / Math.max(1, plan.total) : done ? 1 : 0;
+  // Puck and dots in bar space: the free zone first, then the line.
+  const free = lit != null ? puck.free : freeZoneFraction(0, width.current || 360);
+  const position = lit != null ? puck.position : done ? 1 : 0;
+  const lineAt = (fraction: number) => free + (1 - free) * fraction;
   const hint = method === 'swipe'
     ? lit != null ? 'Keep holding until the last word is lit, then let go.' : done ? 'Already synced. Slide to sync it again.'
-      : 'Hold the bar and slide right as the words are sung. Let go early to try the line again.'
+      : 'Hold the bar and slide right as the words are sung. The shaded start syncs nothing; slide back to redo words; let go early to retry.'
     : done ? 'Already synced. Tap to sync it again from the first word.'
       : next < 0 ? 'Tap when the line ends' : `Tap when “${line.words[next].text.trim()}” starts`;
 
@@ -90,11 +102,12 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
       <GestureDetector gesture={slide}>
         <View collapsable={false} style={styles.bar} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
           accessibilityRole="adjustable" accessibilityLabel="Slide to sync this line">
+          <View pointerEvents="none" style={[styles.freeZone, { width: `${free * 100}%` }]} />
           {plan.starts.map((start, index) => {
-            const at = (start + plan.counts[index]) / Math.max(1, plan.total);
-            return <View key={index} pointerEvents="none" style={[styles.dot, { left: `${at * 100}%` }, at <= progress + 1e-6 && styles.dotLit]} />;
+            const at = lineAt((start + plan.counts[index]) / Math.max(1, plan.total));
+            return <View key={index} pointerEvents="none" style={[styles.dot, { left: `${at * 100}%` }, at <= position + 1e-6 && styles.dotLit]} />;
           })}
-          <View pointerEvents="none" style={[styles.thumb, { left: `${progress * 100}%`, marginLeft: -progress * THUMB }]} />
+          <View pointerEvents="none" style={[styles.thumb, { left: `${position * 100}%`, marginLeft: -position * THUMB }]} />
         </View>
       </GestureDetector>
     </> : <Pressable accessibilityRole="button" accessibilityLabel={hint} onPressIn={onTap}
@@ -116,6 +129,7 @@ const styles = StyleSheet.create({
   lit: { color: Design.accent, backgroundColor: 'rgba(168,240,207,0.16)' },
   next: { color: Design.text, textDecorationLine: 'underline' },
   bar: { height: 64, borderRadius: 18, backgroundColor: '#000', justifyContent: 'center', paddingHorizontal: 0, overflow: 'hidden' },
+  freeZone: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.07)' },
   dot: { position: 'absolute', top: 30, width: 4, height: 4, marginLeft: -2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },
   dotLit: { backgroundColor: Design.accent },
   thumb: { position: 'absolute', top: 20, width: THUMB, height: 24, borderRadius: 12, backgroundColor: Design.accent },
