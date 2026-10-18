@@ -307,6 +307,62 @@ export function setWordText(project: StudioProject, index: number, wordIndex: nu
   return replaceLine(project, index, { ...target, words });
 }
 
+/** Move several words of one line together (start and end), e.g. to fix a phrase sung early. */
+export function shiftWords(project: StudioProject, index: number, wordIndices: number[], deltaMs: number) {
+  const target = at(project, index);
+  if (!target || !wordIndices.length || !deltaMs) return project;
+  const picked = new Set(wordIndices);
+  const move = (value: number | null) => (value == null ? null : clampTime(value + deltaMs));
+  const words = target.words.map((word, i) => (picked.has(i) ? { ...word, start: move(word.start), end: move(word.end) } : word));
+  const last = words.length - 1;
+  return replaceLine(project, index, { ...target, words,
+    start: picked.has(0) && words[0].start != null ? words[0].start : target.start,
+    end: picked.has(last) && words[last].end != null ? words[last].end : target.end });
+}
+
+const sameWording = (a: StudioLine, b: StudioLine) => a.words.length === b.words.length &&
+  a.words.every((word, i) => word.text.trim() === b.words[i].text.trim());
+
+/**
+ * Lines that could take this line's word timing: the exact same words, and the
+ * same kind (main lines with main lines, ad-libs with ad-libs).
+ */
+export function matchingLines(project: StudioProject, index: number) {
+  const source = at(project, index);
+  if (!source || source.instrumental || !source.words.length) return [];
+  return project.lines.flatMap((row, i) => (i !== index && !row.instrumental && row.background === source.background &&
+    sameWording(row, source) ? [i] : []));
+}
+
+/**
+ * Copy this line's word-by-word rhythm to every exact match of the same kind.
+ * Each match keeps its own place in the song (its first word, or its line
+ * start); its words get the same spacing as this line. Matches with no timing
+ * at all are skipped, since there is nowhere to put them.
+ */
+export function applyTimingToMatchingLines(project: StudioProject, index: number, { includeSynced = false }: { includeSynced?: boolean } = {}) {
+  const source = at(project, index);
+  if (!source || !isLineWordSynced(source)) return { project, applied: 0, skipped: 0, keptSynced: 0 };
+  const origin = source.words[0].start!;
+  const sourceEnd = source.end ?? source.words.at(-1)!.end!;
+  let next = project;
+  let applied = 0;
+  let skipped = 0;
+  let keptSynced = 0;
+  for (const i of matchingLines(project, index)) {
+    const row = next.lines[i];
+    // Already word-synced lines keep their own timing unless asked to include them.
+    if (!includeSynced && isLineWordSynced(row)) { keptSynced += 1; continue; }
+    const anchor = row.words[0]?.start ?? row.start;
+    if (anchor == null) { skipped += 1; continue; }
+    const words = row.words.map((word, k) => ({ ...word,
+      start: clampTime(anchor + source.words[k].start! - origin), end: clampTime(anchor + source.words[k].end! - origin) }));
+    next = replaceLine(next, i, { ...row, words, start: anchor, end: clampTime(anchor + sourceEnd - origin), flagged: false });
+    applied += 1;
+  }
+  return { project: next, applied, skipped, keptSynced };
+}
+
 /** Read a typed time: "1:23.45", "83.45", "83.45s" or "83450ms". */
 export function parseTimeInput(text: string): number | null {
   const value = String(text || '').trim().toLowerCase();

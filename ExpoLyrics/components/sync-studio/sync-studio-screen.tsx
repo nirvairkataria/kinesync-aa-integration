@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs,
@@ -63,6 +63,7 @@ export default function SyncStudioScreen() {
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adLibPicker, setAdLibPicker] = useState<number | null>(null);
+  const [applySimilar, setApplySimilar] = useState<number | null>(null);
   const [wordTimer, setWordTimer] = useState<number | null>(null);
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** Row to bring into view once the list has laid it out (returning from the preview). */
@@ -439,10 +440,21 @@ export default function SyncStudioScreen() {
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
       onWordTimes={(index) => setWordTimer(index)}
+      onApplySimilar={(index) => {
+        const row = project.lines[index];
+        if (matchingLines(project, index).length) setApplySimilar(index);
+        else Alert.alert('No similar lines', `No other ${row.background ? 'ad-lib' : 'main line'} has exactly the same words.`);
+      }}
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
     <WordTimingModal index={wordTimer} project={project} apply={apply} onClose={() => setWordTimer(null)} />
+    <ApplySimilarModal index={applySimilar} project={project} onClose={() => setApplySimilar(null)} onConfirm={(index, includeSynced) => {
+      let result = { applied: 0, skipped: 0, keptSynced: 0 };
+      apply((p) => { const out = applyTimingToMatchingLines(p, index, { includeSynced }); result = out; return out.project; });
+      setApplySimilar(null);
+      setNotice(`Timing applied to ${result.applied} ${result.applied === 1 ? 'line' : 'lines'}${result.skipped ? `; ${result.skipped} with no start yet skipped` : ''}.`);
+    }} />
     <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
       onConfirm={(index, from, to) => { apply((p) => extractAdLib(p, index, from, to)); setAdLibPicker(null); setNotice('Moved to an ad-lib below the line. Timing kept.'); }} />
     <TextEditModal edit={textEdit} onClose={() => setTextEdit(null)} onSave={(value) => {
@@ -588,10 +600,10 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes }: {
+function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onApplySimilar }: {
   index: number | null; project: StudioProject; onClose: () => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
-  onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void;
+  onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void; onApplySimilar: (index: number) => void;
 }) {
   const instrumental = index != null && Boolean(project.lines[index]?.instrumental);
   const row = index != null ? project.lines[index] : null;
@@ -604,6 +616,7 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
         {!instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
+        {!instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
         <MenuItem icon="add-outline" label="Add a line below" onPress={act(() => onInsert(index, 'line'))} />
@@ -622,6 +635,7 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
 }
 
 const WORD_NUDGE_MS = 250;
+const WORD_FINE_NUDGE_MS = 100;
 
 /** One time: −0.25 s, the time (tap it to type a value), +0.25 s. */
 function TimeField({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number | null) => void }) {
@@ -635,8 +649,7 @@ function TimeField({ label, value, onChange }: { label: string; value: number | 
   return <View style={styles.timeField}>
     <Text style={styles.timeLabel}>{label}</Text>
     <View style={styles.timeRow}>
-      <Button style={[styles.chip, value == null && styles.disabled]} disabled={value == null}
-        onPress={() => value != null && onChange(Math.max(0, value - WORD_NUDGE_MS))}><Text style={styles.chipText}>−0.25 s</Text></Button>
+      <NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} />
       {typing != null
         ? <TextInput autoFocus value={typing} onChangeText={setTyping} onSubmitEditing={commit} onBlur={commit}
             keyboardType="numbers-and-punctuation" returnKeyType="done" selectTextOnFocus
@@ -645,10 +658,17 @@ function TimeField({ label, value, onChange }: { label: string; value: number | 
             accessibilityRole="button" accessibilityLabel={`${label} ${formatTime(value)}, tap to type a time`}>
             <Text style={styles.timeValueText}>{formatTime(value)}</Text>
           </Pressable>}
-      <Button style={[styles.chip, value == null && styles.disabled]} disabled={value == null}
-        onPress={() => value != null && onChange(value + WORD_NUDGE_MS)}><Text style={styles.chipText}>+0.25 s</Text></Button>
+      <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />
     </View>
   </View>;
+}
+
+const nudgeLabel = (ms: number) => `${ms < 0 ? '−' : '+'}${(Math.abs(ms) / 1000).toFixed(2)}`;
+
+function NudgeChips({ value, steps, onChange }: { value: number | null; steps: number[]; onChange: (value: number) => void }) {
+  return <>{steps.map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, value == null && styles.disabled]} disabled={value == null}
+    accessibilityLabel={`${step < 0 ? 'Earlier' : 'Later'} by ${Math.abs(step) / 1000} seconds`}
+    onPress={() => value != null && onChange(Math.max(0, value + step))}><Text style={styles.chipText}>{nudgeLabel(step)}</Text></Button>)}</>;
 }
 
 /** Fix one word's spelling; saved when you press done on the keyboard or leave the field. */
@@ -667,35 +687,53 @@ function WordTimingModal({ index, project, apply, onClose }: {
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
 }) {
   const row = index != null ? project.lines[index] : null;
-  const [selected, setSelected] = useState(0);
-  useEffect(() => { setSelected(0); }, [index]);
+  const [selected, setSelected] = useState<number[]>([0]);
+  const [several, setSeveral] = useState(false);
+  useEffect(() => { setSelected([0]); setSeveral(false); }, [index]);
   if (!row || index == null) return null;
-  const word = row.words[Math.min(selected, row.words.length - 1)];
-  const wordIndex = Math.min(selected, row.words.length - 1);
+  const picked = selected.filter((i) => i < row.words.length);
+  const wordIndex = picked[0] ?? 0;
+  const word = row.words[wordIndex];
+  const choose = (i: number) => setSelected((current) => !several ? [i]
+    : current.includes(i) ? (current.length > 1 ? current.filter((x) => x !== i) : current) : [...current, i].sort((a, b) => a - b));
+  const earliest = picked.map((i) => row.words[i].start).filter((v): v is number => v != null).sort((a, b) => a - b)[0] ?? null;
   return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
       <View style={styles.sheet}>
-        <Text style={styles.sheetTitle}>Adjust words</Text>
+        <View style={styles.sheetHeader}>
+          <Text style={[styles.sheetTitle, styles.flex]}>Adjust words</Text>
+          <Button style={[styles.chip, several && styles.chipActive]} onPress={() => { setSeveral(!several); if (several) setSelected([wordIndex]); }}
+            accessibilityRole="switch" accessibilityState={{ checked: several }}>
+            <Text style={styles.chipText}>{several ? 'Selecting several' : 'Select several'}</Text>
+          </Button>
+        </View>
         <View style={styles.pickWords}>
-          {row.words.map((entry, i) => <Pressable key={i} onPress={() => setSelected(i)}
-            style={[styles.pickWord, i === wordIndex && styles.pickWordSelected]} accessibilityRole="button" accessibilityState={{ selected: i === wordIndex }}>
-            <Text style={[styles.pickWordText, i === wordIndex && styles.pickWordTextSelected, entry.start == null && styles.untimedWord]}>{entry.text.trim()}</Text>
+          {row.words.map((entry, i) => <Pressable key={i} onPress={() => choose(i)}
+            style={[styles.pickWord, picked.includes(i) && styles.pickWordSelected]} accessibilityRole="button" accessibilityState={{ selected: picked.includes(i) }}>
+            <Text style={[styles.pickWordText, picked.includes(i) && styles.pickWordTextSelected, entry.start == null && styles.untimedWord]}>{entry.text.trim()}</Text>
           </Pressable>)}
         </View>
-        {word ? <>
+        {picked.length > 1 ? <>
+          <Text style={styles.timeLabel}>{picked.length} words selected: move them together</Text>
+          <View style={styles.timeRow}>
+            {[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS, WORD_FINE_NUDGE_MS, WORD_NUDGE_MS].map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, styles.flex]}
+              onPress={() => apply((p) => shiftWords(p, index, picked, step))}><Text style={styles.chipText}>{nudgeLabel(step)} s</Text></Button>)}
+          </View>
+          <Text style={styles.dockHint}>Each selected word&apos;s start and end move by the same amount. Other words stay put.</Text>
+        </> : word ? <>
           <SpellingField key={`${wordIndex}-text`} value={word.text.trim()} onChange={(text) => apply((p) => setWordText(p, index, wordIndex, text))} />
           <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => setWordTiming(p, index, wordIndex, { start }))} />
           <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => setWordTiming(p, index, wordIndex, { end }))} />
-          <Text style={styles.dockHint}>Only this word changes. Tap a time to type one (like 1:23.45). Fixing the spelling keeps its timing.</Text>
-          <View style={styles.row}>
-            <Button style={[styles.secondary, styles.flex, word.start == null && styles.disabled]} disabled={word.start == null}
-              onPress={() => { if (word.start != null) { seekSong(Math.max(0, word.start - 1000)); playSong(); } }}>
-              <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
-            </Button>
-            <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
-          </View>
+          <Text style={styles.dockHint}>Only this word changes. Tap a time to type one (like 1:23.45). Fixing the spelling keeps its timing. Use “Select several” to move a group of words.</Text>
         </> : null}
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex, earliest == null && styles.disabled]} disabled={earliest == null}
+            onPress={() => { if (earliest != null) { seekSong(Math.max(0, earliest - 1000)); playSong(); } }}>
+            <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
+          </Button>
+          <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+        </View>
       </View>
     </KeyboardAvoidingView>
   </Modal>;
@@ -731,6 +769,46 @@ function AdLibPicker({ index, project, onClose, onConfirm }: {
           <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
           <Button style={[styles.primary, styles.flex, (!range || all) && styles.disabled]} disabled={!range || all}
             onPress={() => range && onConfirm(index, range.from, range.to)}><Text style={styles.primaryText}>Make ad-lib</Text></Button>
+        </View>
+      </Pressable>
+    </Pressable>
+  </Modal>;
+}
+
+/**
+ * Confirm copying a line's word timing to every line with exactly the same
+ * words. Lines already synced word by word are left alone unless ticked.
+ */
+function ApplySimilarModal({ index, project, onClose, onConfirm }: {
+  index: number | null; project: StudioProject; onClose: () => void; onConfirm: (index: number, includeSynced: boolean) => void;
+}) {
+  const [includeSynced, setIncludeSynced] = useState(false);
+  useEffect(() => { if (index != null) setIncludeSynced(false); }, [index]);
+  const row = index != null ? project.lines[index] : null;
+  if (!row || index == null) return null;
+  const matches = matchingLines(project, index).map((i) => project.lines[i]);
+  const synced = matches.filter(isLineWordSynced).length;
+  const untimed = matches.filter((line) => !isLineWordSynced(line) && line.words[0]?.start == null && line.start == null).length;
+  const changing = matches.length - untimed - (includeSynced ? 0 : synced);
+  const kind = (count: number) => row.background ? (count === 1 ? 'ad-lib' : 'ad-libs') : (count === 1 ? 'line' : 'lines');
+  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={styles.sheet}>
+        <Text style={styles.sheetTitle}>Apply word-by-word timing to all lines with the same words</Text>
+        <Text style={styles.dockHint}>{`${matches.length} other ${kind(matches.length)} with exactly “${lineText(row)}”. Each keeps its own start and gets this line's word rhythm.`}</Text>
+        <Pressable onPress={() => setIncludeSynced((value) => !value)} style={styles.checkRow}
+          accessibilityRole="checkbox" accessibilityState={{ checked: includeSynced }}>
+          <Ionicons name={includeSynced ? 'checkbox' : 'square-outline'} size={22} color={includeSynced ? Design.accent : Design.muted} />
+          <Text style={[styles.buttonText, styles.flex]}>Include lines that are already synced{synced ? ` (${synced})` : ''}</Text>
+        </Pressable>
+        <Text style={styles.dockHint}>{changing
+          ? `${changing} ${kind(changing)} will change.`
+          : `Nothing to change${synced && !includeSynced ? ': every match is already synced. Tick the box to overwrite them' : ''}.`}
+          {untimed ? ` ${untimed} with no start yet will be skipped (give them a start in the Lines stage first).` : ''}</Text>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
+          <Button style={[styles.primary, styles.flex, !changing && styles.disabled]} disabled={!changing}
+            onPress={() => onConfirm(index, includeSynced)}><Text style={styles.primaryText}>Apply</Text></Button>
         </View>
       </Pressable>
     </Pressable>
@@ -887,6 +965,9 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: { margin: 12, padding: 16, gap: 6, borderRadius: 24, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border },
   sheetTitle: { color: Design.text, fontSize: 17, fontWeight: '700', marginBottom: 6 },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  nudgeChip: { paddingHorizontal: 8, alignItems: 'center' },
   timeField: { gap: 6, paddingVertical: 4 },
   timeLabel: { color: Design.muted, fontSize: 12, fontWeight: '600' },
   timeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

@@ -292,4 +292,34 @@ assert.equal(S.parseTimeInput('2.5s'), 2500);
 assert.equal(S.parseTimeInput('1200ms'), 1200);
 assert.equal(S.parseTimeInput('abc'), null);
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, vault lyrics and Spicy-ready TTML.');
+// Several words moved at once.
+const several = S.shiftWords(manual, 0, [1, 2], -100);
+assert.deepEqual(words(several.lines[0]), [['one', 750, 2000], ['two', 2150, 2900], ['three', 2900, 4400]]);
+assert.equal(several.lines[0].end, 4400, 'moving the last word moves the line end');
+
+// Apply timing to all similar lines: exact wording, same kind, each keeps its own place.
+let chorus = S.projectFromPlainText('Hold on tight\n(hold on tight)\nSomething else\nHold on tight\nhold on tight\nHold on tight', meta);
+for (const t of [10000, 10400, 11000, 12000]) chorus = S.tapWord(chorus, 0, t).project;
+chorus = S.markLineStart(chorus, 3, 30000);
+chorus = S.tapWord(chorus, 1, 50000).project;
+assert.deepEqual(S.matchingLines(chorus, 0), [3, 5], 'same words, main lines only (not the ad-lib, not different case)');
+const copied = S.applyTimingToMatchingLines(chorus, 0);
+assert.equal(copied.applied, 1);
+assert.equal(copied.skipped, 1, 'a match with no timing yet is skipped');
+assert.deepEqual(words(copied.project.lines[3]), [['Hold', 30000, 30400], ['on', 30400, 31000], ['tight', 31000, 32000]], 'same rhythm, at its own start');
+assert.equal(copied.project.lines[3].end, 32000);
+assert.equal(copied.project.lines[1].words[1].start, null, 'the ad-lib with the same words is untouched');
+assert.deepEqual(S.matchingLines(chorus, 1), [], 'ad-libs only match ad-libs');
+assert.equal(S.applyTimingToMatchingLines(chorus, 3).applied, 0, 'a line without full word timing cannot be copied');
+// Lines that are already word-synced keep their timing unless included.
+let resynced = copied.project;
+for (const t of [60000, 60200, 60300, 61000]) resynced = S.tapWord(resynced, 5, t).project;
+const kept = S.applyTimingToMatchingLines(resynced, 0);
+assert.equal(kept.applied, 0);
+assert.equal(kept.keptSynced, 2, 'synced matches are left alone by default');
+assert.equal(kept.project, resynced);
+const included = S.applyTimingToMatchingLines(resynced, 0, { includeSynced: true });
+assert.equal(included.applied, 2);
+assert.deepEqual(words(included.project.lines[5]), [['Hold', 60000, 60400], ['on', 60400, 61000], ['tight', 61000, 62000]], 'included lines get the copied rhythm');
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');

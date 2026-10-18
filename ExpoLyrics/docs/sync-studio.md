@@ -45,7 +45,12 @@ red in the editor until they are synced again.
 Tap mode has a "Restart line" button that clears the line and replays it
 from 0.5 s before. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
-by 0.25 s, or tap a time to type an exact one (1:23.45). A main line's end always covers its ad-lib, so the
+by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Select
+several" picks more than one word of the line to move them together.
+"Apply timing to all similar lines" copies a word-synced line's rhythm to every
+other line with exactly the same words (main lines match main lines, ad-libs
+match ad-libs); each keeps its own start. Lines already synced word by word are
+left alone unless you tick "Include lines that are already synced". A main line's end always covers its ad-lib, so the
 player never treats the end of the main words as an instrumental gap.
 
 Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
