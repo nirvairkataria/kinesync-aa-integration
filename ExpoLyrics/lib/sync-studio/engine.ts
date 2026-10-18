@@ -21,6 +21,8 @@ export type StudioLine = {
   background: boolean;
   /** Instrumental break: no words, only a start (and the next line ends it). */
   instrumental?: boolean;
+  /** Marked "to fix" from the preview; cleared when the line is synced again. */
+  flagged?: boolean;
   oppositeAligned?: boolean;
   translatedText?: string;
 };
@@ -206,7 +208,7 @@ export function tapWord(project: StudioProject, index: number, time: number): { 
     if (words[last].end != null) return { project, finished: true };
     const end = Math.max((words[last].start ?? t) + MIN_WORD_MS, t);
     words[last] = { ...words[last], end };
-    return { project: replaceLine(project, index, { ...target, words, end: Math.max(end, target.end ?? 0) }), finished: true };
+    return { project: replaceLine(project, index, { ...target, words, end: Math.max(end, target.end ?? 0), flagged: false }), finished: true };
   }
   const previousStart = next > 0 ? words[next - 1].start ?? 0 : -Infinity;
   const start = Math.max(t, previousStart + MIN_WORD_MS);
@@ -254,7 +256,7 @@ export function swipeFinish(project: StudioProject, index: number, lastIndex: nu
   const words = target.words.slice();
   const end = Math.max((words[lastIndex].start ?? 0) + MIN_WORD_MS, clampTime(time));
   words[lastIndex] = { ...words[lastIndex], end };
-  return { project: replaceLine(project, index, { ...target, words, end }), finished: true };
+  return { project: replaceLine(project, index, { ...target, words, end, flagged: false }), finished: true };
 }
 
 export function shiftLine(project: StudioProject, index: number, deltaMs: number) {
@@ -263,6 +265,27 @@ export function shiftLine(project: StudioProject, index: number, deltaMs: number
   const move = (value: number | null) => (value == null ? null : clampTime(value + deltaMs));
   return replaceLine(project, index, { ...target, start: move(target.start), end: move(target.end),
     words: target.words.map((word) => ({ ...word, start: move(word.start), end: move(word.end) })) });
+}
+
+/**
+ * Move only the first word's start (slide syncing often catches the first word
+ * a little late). Its end and the rest of the line stay put.
+ */
+export function nudgeFirstWord(project: StudioProject, index: number, deltaMs: number) {
+  const target = at(project, index);
+  const first = target?.words[0];
+  if (!target || !first || first.start == null) return project;
+  const limit = first.end != null ? first.end - MIN_WORD_MS : Infinity;
+  const start = Math.max(0, Math.min(limit, Math.round(first.start + deltaMs)));
+  const words = target.words.slice();
+  words[0] = { ...first, start };
+  const lineStart = target.start == null || target.start === first.start || target.start > start ? start : target.start;
+  return replaceLine(project, index, { ...target, words, start: lineStart });
+}
+
+export function setFlagged(project: StudioProject, index: number, flagged: boolean) {
+  const target = at(project, index);
+  return target && Boolean(target.flagged) !== flagged ? replaceLine(project, index, { ...target, flagged }) : project;
 }
 
 /** Move every timing earlier (negative) or later (positive). */
@@ -356,15 +379,27 @@ export function nextIndexToSync(project: StudioProject, from: number, stage: Stu
   for (let step = 1; step <= n; step++) {
     const i = (from + step) % n;
     const candidate = project.lines[i];
-    if (stage === 'lines' ? !candidate.background && candidate.start == null : !candidate.instrumental && !isLineWordSynced(candidate)) return i;
+    if (stage === 'lines' ? !candidate.background && candidate.start == null : !isLineWordSynced(candidate)) return i;
   }
   return -1;
 }
 
-/** The row after `from` in the Words stage, synced already or not (instrumental rows have no words). */
+/** The row after `from` in the Words stage, synced already or not (instrumental breaks included: tap their start). */
 export function nextWordRow(project: StudioProject, from: number) {
-  for (let i = from + 1; i < project.lines.length; i++) if (!project.lines[i].instrumental) return i;
-  return -1;
+  return from + 1 < project.lines.length ? from + 1 : -1;
+}
+
+/** When each row is sung: its start until its end (or the next main row), for live highlighting. */
+export function rowWindows(project: StudioProject): ({ start: number; end: number } | null)[] {
+  const starts = project.lines.map(rowStart);
+  return project.lines.map((row, index) => {
+    const start = starts[index];
+    if (start == null) return null;
+    let next: number | null = null;
+    for (let i = index + 1; i < project.lines.length && next == null; i++) if (!project.lines[i].background) next = starts[i];
+    const end = row.end ?? row.words.at(-1)?.end ?? next ?? start + 4000;
+    return { start, end: Math.max(start + MIN_WORD_MS, end) };
+  });
 }
 
 /** Where to seek so the line is heard from a little before it starts (an untimed row uses the row before it). */

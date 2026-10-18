@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import type { StudioProject } from '@/lib/sync-studio/engine';
-import { DEFAULT_SYNC_STUDIO_SETTINGS, loadSyncStudioDraft, loadSyncStudioSettings, saveSyncStudioDraft,
+import { DEFAULT_SYNC_STUDIO_SETTINGS, flushSyncStudioDraft, loadSyncStudioDraft, loadSyncStudioSettings, saveSyncStudioDraft,
   saveSyncStudioSettings, type SyncStudioSettings } from '@/lib/sync-studio/storage';
 import { usePlaybackStore } from '@/store/playback-store';
 
@@ -22,13 +23,17 @@ export function useSyncStudio() {
   useEffect(() => {
     void loadSyncStudioSettings().then(setSettings);
     void loadSyncStudioDraft().then(setDraft);
+    // Write any pending change when the app is backgrounded or the screen closes.
+    const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') void flushSyncStudioDraft(); });
+    return () => { subscription.remove(); void flushSyncStudioDraft(); };
   }, []);
 
-  // Keep the draft on the device a moment after each change.
+  // Every edit is saved to the device as it happens. "Continue" opens this
+  // latest copy, so leaving the editor by accident never loses work.
   useEffect(() => {
     if (!history.project) return;
-    const timer = setTimeout(() => { void saveSyncStudioDraft(history.project); }, 600);
-    return () => clearTimeout(timer);
+    setDraft(history.project);
+    void saveSyncStudioDraft(history.project);
   }, [history.project]);
 
   /** Apply an edit as one undo step. */
@@ -76,6 +81,7 @@ export function useSyncStudio() {
   }, []);
 
   const close = useCallback(() => {
+    if (projectRef.current) { setDraft(projectRef.current); void saveSyncStudioDraft(projectRef.current); void flushSyncStudioDraft(); }
     projectRef.current = null;
     setHistory({ project: null, past: [], future: [] });
   }, []);

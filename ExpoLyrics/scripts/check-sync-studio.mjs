@@ -175,7 +175,8 @@ assert.deepEqual(gapped.lines.map((l) => l.instrumental ? `I@${l.start}` : S.lin
   'a 3 s+ gap and a "♪" line both show as instrumental rows');
 assert.equal(S.progress(gapped).lines, 3);
 assert.equal(S.progress(gapped).instrumentals, 2);
-assert.equal(S.nextIndexToSync(gapped, 0, 'words'), 2, 'the words stage skips instrumental rows');
+assert.equal(S.nextIndexToSync(gapped, 2, 'words'), 4, 'timed instrumental breaks need nothing more');
+assert.equal(S.nextIndexToSync(S.projectFromPlainText('a\n#INSTRUMENTAL\nb', meta), 0, 'words'), 1, 'an untimed break is visited so its start can be tapped');
 
 // A break marked in the Lines stage ends the line before it, leaving the gap that shows "…".
 let withBreak = S.projectFromPlainText('Verse line\n#INSTRUMENTAL\nChorus line', meta);
@@ -199,7 +200,7 @@ assert.equal(S.setLineText(withBreak, 1, 'Now a lyric').lines[1].instrumental, f
 
 // Moving on always goes to the very next line (synced or not); syncing it again overwrites it.
 const order = S.projectFromPlainText('One\n#INSTRUMENTAL\nTwo\n(ad-lib)', meta);
-assert.equal(S.nextWordRow(order, 0), 2, 'instrumental rows are passed over');
+assert.equal(S.nextWordRow(order, 0), 1, 'instrumental breaks are visited in the words stage too');
 assert.equal(S.nextWordRow(order, 2), 3, 'ad-libs come next even when already synced');
 assert.equal(S.nextWordRow(order, 3), -1);
 let again = S.tapWord(S.tapWord(S.tapWord(S.projectFromPlainText('re do', meta), 0, 100).project, 0, 300).project, 0, 600).project;
@@ -227,5 +228,21 @@ assert.deepEqual(endSplit.lines.map((l) => S.lineText(l)), ['Go now', 'go']);
 assert.equal(endSplit.lines[0].words.at(-1).text, 'now', 'no trailing space on the new last word');
 assert.equal(endSplit.lines[1].start, null, 'an untimed word stays untimed, ready to sync');
 assert.equal(S.extractAdLib(mixed, 0, 0, 6), mixed, 'moving every word is refused (use "Make it an ad-lib")');
+
+// Preview fixes: first-word nudge, mark to fix (cleared by syncing again), and row windows for live highlight.
+let fix = S.projectFromPlainText('Hello world', meta);
+for (const t of [1000, 1500, 2200]) fix = S.tapWord(fix, 0, t).project;
+let nudged = S.nudgeFirstWord(fix, 0, -50);
+assert.deepEqual(words(nudged.lines[0]), [['Hello', 950, 1500], ['world', 1500, 2200]], 'only the first word moves');
+assert.equal(nudged.lines[0].start, 950);
+assert.equal(S.nudgeFirstWord(fix, 0, 2000).lines[0].words[0].start, 1500 - S.MIN_WORD_MS, 'never past its own end');
+fix = S.setFlagged(fix, 0, true);
+assert.equal(fix.lines[0].flagged, true);
+let redone = S.clearLineWords(fix, 0);
+for (const t of [3000, 3400, 3900]) redone = S.tapWord(redone, 0, t).project;
+assert.equal(redone.lines[0].flagged, false, 'syncing the line again clears the mark');
+const windows = S.rowWindows(S.projectFromPlainText('a\n(b)\nc', meta));
+assert.deepEqual(windows, [null, null, null]);
+assert.deepEqual(S.rowWindows(fix)[0], { start: 1000, end: 2200 });
 
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar, word spacing, instrumental breaks, ad-libs from words, vault lyrics and Spicy-ready TTML.');

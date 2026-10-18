@@ -28,6 +28,17 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    then **Save** (KineSync plays your sync for that song from then on) or
    **Export** a TTML.
 
+Every edit is saved on the device as you make it, so backing out never loses
+work: "Continue" reopens the latest version. Back from the preview returns to
+the editor, scrolled to the line playing. While the song plays, the editor
+lights each word (main lines and ad-libs) as it is sung. The "Lead-in" chip
+sets how early (0–2 s) a tapped line starts playing. In the Words stage an
+instrumental break can be re-tapped too.
+
+In the preview, the line playing can be nudged ±50 ms, its first word alone
+±50 ms (slide syncs often catch it late), or marked to fix: marked lines show
+red in the editor until they are synced again.
+
 Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into an ad-lib (tap the
 first and last word; bracketed words are pre-selected; every word keeps its

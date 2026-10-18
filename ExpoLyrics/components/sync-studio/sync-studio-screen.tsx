@@ -3,9 +3,10 @@ import { impactAsync, ImpactFeedbackStyle, selectionAsync } from 'expo-haptics';
 import { File, Paths } from 'expo-file-system';
 import { router } from 'expo-router';
 import { shareAsync } from 'expo-sharing';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { NativeAmllLyricsView } from '@/components/lyrics/native-amll-lyrics-view';
 import { NativeSpicyLyricsView } from '@/components/lyrics/native-spicy-lyrics-view';
 import { StartPanel } from '@/components/sync-studio/start-panel';
@@ -18,8 +19,8 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  markLineEnd, markLineStart, nextIndexToSync, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
-  shiftLine, swipeEnterWord, swipeFinish, tapWord, type StudioProject, type StudioStage,
+  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, rowWindows, setFlagged, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  shiftLine, swipeEnterWord, swipeFinish, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs,
   toggleSong, useLocalAudio } from '@/lib/sync-studio/playback';
@@ -55,7 +56,7 @@ function useSongMatch(project: StudioProject | null) {
 
 export default function SyncStudioScreen() {
   const studio = useSyncStudio();
-  const { project, projectRef, apply, replace, checkpoint, revertToCheckpoint, settings } = studio;
+  const { project, projectRef, apply, replace, checkpoint, revertToCheckpoint, settings, close: closeProject } = studio;
   const [stage, setStage] = useState<StudioStage>('lines');
   const [cursor, setCursor] = useState(0);
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
@@ -63,6 +64,9 @@ export default function SyncStudioScreen() {
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adLibPicker, setAdLibPicker] = useState<number | null>(null);
+  const [leadInOpen, setLeadInOpen] = useState(false);
+  /** Row to bring into view once the list has laid it out (returning from the preview). */
+  const pendingScroll = useRef<number | null>(null);
   const [notice, setNotice] = useState('');
   const { position, isPlaying } = useSongClock(songPositionMs, songIsPlaying);
   const local = useLocalAudio((state) => state.local);
@@ -95,6 +99,24 @@ export default function SyncStudioScreen() {
   }, [cursor, project]);
 
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
+
+  /** Back from the preview: the editor opens on the line playing now. */
+  const backToEdit = useCallback(() => {
+    const current = projectRef.current;
+    const playing = current ? lineAtTime(current, songPositionMs()) : -1;
+    if (playing >= 0) { setCursor(playing); pendingScroll.current = playing; }
+    setMode('edit');
+  }, [projectRef]);
+
+  // Android back: preview → editor → song picker → leave. Edits are already saved.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!projectRef.current) return false;
+      if (mode === 'preview') backToEdit(); else closeProject();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [backToEdit, closeProject, mode, projectRef]);
 
   const capture = useCallback(() => songPositionMs() - settings.tapOffsetMs, [settings.tapOffsetMs]);
 
@@ -179,6 +201,15 @@ export default function SyncStudioScreen() {
     if (finished) { tappingRow.current = -1; setTimeout(advanceWords, 220); }
   }, [advanceWords, apply, capture, cursor, projectRef]);
 
+  /** Words stage on an instrumental break: tap when it starts, then move on. */
+  const tapInstrumental = useCallback(() => {
+    const current = projectRef.current;
+    if (!current?.lines[cursor]?.instrumental) return;
+    tick();
+    apply((p) => markLineStart(p, cursor, capture()));
+    setTimeout(advanceWords, 220);
+  }, [advanceWords, apply, capture, cursor, projectRef]);
+
   // Slide mode: one pass per line. Letting go before the last word is lit
   // restarts the line from just before it, so the next try starts in time.
   const passStart = useRef<StudioProject | null>(null);
@@ -208,6 +239,16 @@ export default function SyncStudioScreen() {
 
   // ---- Output ----
   const lyrics = useMemo(() => (project ? lyricsFromProject(project) : []), [project]);
+  const windows = useMemo(() => (project ? rowWindows(project) : []), [project]);
+  const openLineMenu = useCallback((index: number) => setLineMenu(index), []);
+  const pressRow = useCallback((index: number) => goTo(index, true), [goTo]);
+  const measureRow = useCallback((index: number, y: number) => {
+    rowY.current[index] = y;
+    if (pendingScroll.current === index) {
+      pendingScroll.current = null;
+      requestAnimationFrame(() => listRef.current?.scrollTo({ y: Math.max(0, y - 140), animated: false }));
+    }
+  }, []);
   const stats = project ? progress(project) : null;
 
   const saveToVault = useCallback(async () => {
@@ -248,11 +289,12 @@ export default function SyncStudioScreen() {
   }
 
   const current = project.lines[cursor];
-  const playingRow = lineAtTime(project, position + settings.tapOffsetMs);
+  const playingRow = lineAtTime(project, position);
+  const playingLine = playingRow >= 0 ? project.lines[playingRow] : null;
   const unsynced = project.lines.filter((row) => rowStart(row) == null).length;
 
   return <View style={styles.screen}><SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
-    <Header title={project.title || 'Untitled'} subtitle={project.artist} onBack={() => { studio.close(); }}
+    <Header title={project.title || 'Untitled'} subtitle={project.artist} onBack={() => { if (mode === 'preview') backToEdit(); else closeProject(); }}
       actions={<>
         <IconButton icon="arrow-undo" label="Undo" disabled={!studio.canUndo} onPress={studio.undo} />
         <IconButton icon="arrow-redo" label="Redo" disabled={!studio.canRedo} onPress={studio.redo} />
@@ -276,6 +318,22 @@ export default function SyncStudioScreen() {
       <View style={styles.dock}>
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
         {unsynced ? <Text style={styles.dockHint}>{unsynced} {unsynced === 1 ? 'line is' : 'lines are'} not synced yet and will be left out.</Text> : null}
+        {playingLine && playingRow >= 0 ? <View style={styles.fixBox}>
+          <Text style={styles.dockHint} numberOfLines={1}>Now: {playingLine.instrumental ? '♪ Instrumental' : lineText(playingLine)}</Text>
+          <View style={styles.row}>
+            <Chip label="Line −50" onPress={() => apply((p) => shiftLine(p, playingRow, -50))} />
+            <Chip label="Line +50" onPress={() => apply((p) => shiftLine(p, playingRow, 50))} />
+            {playingLine.words[0]?.start != null ? <>
+              <Chip label="1st word −50" onPress={() => apply((p) => nudgeFirstWord(p, playingRow, -50))} />
+              <Chip label="1st word +50" onPress={() => apply((p) => nudgeFirstWord(p, playingRow, 50))} />
+            </> : null}
+            <Button style={[styles.chip, styles.toggle, playingLine.flagged && styles.chipFlagged]}
+              onPress={() => apply((p) => setFlagged(p, playingRow, !playingLine.flagged))}>
+              <Ionicons name={playingLine.flagged ? 'flag' : 'flag-outline'} size={13} color={playingLine.flagged ? '#FF8A8A' : Design.text} />
+              <Text style={styles.chipText}>{playingLine.flagged ? 'Marked' : 'Mark to fix'}</Text>
+            </Button>
+          </View>
+        </View> : null}
         <View style={styles.row}>
           <Text style={styles.dockLabel}>Everything feels</Text>
           <Chip label="Early · +50 ms" onPress={() => apply((p) => shiftAll(p, 50))} />
@@ -283,7 +341,7 @@ export default function SyncStudioScreen() {
         </View>
         <Transport position={position} isPlaying={isPlaying} onReplay={() => goTo(Math.max(0, playingRow), true)} />
         <View style={styles.row}>
-          <Button style={[styles.secondary, styles.flex]} onPress={() => setMode('edit')}><Ionicons name="create-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Edit</Text></Button>
+          <Button style={[styles.secondary, styles.flex]} onPress={backToEdit}><Ionicons name="create-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Edit</Text></Button>
           <Button style={[styles.secondary, styles.flex]} onPress={() => run(saveToVault)}><Ionicons name="archive-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Save</Text></Button>
           <Button style={[styles.primary, styles.flex]} onPress={() => run(exportTtml)}><Ionicons name="share-outline" size={18} color={Design.accentInk} /><Text style={styles.primaryText}>Export</Text></Button>
         </View>
@@ -302,6 +360,10 @@ export default function SyncStudioScreen() {
           <Ionicons name={settings.autoRewind ? 'play-skip-back' : 'play-forward'} size={14} color={Design.text} />
           <Text style={styles.chipText}>{settings.autoRewind ? 'Rewind 0.5 s' : 'Keep playing'}</Text>
         </Button> : null}
+        <Button style={[styles.chip, styles.toggle]} onPress={() => setLeadInOpen(true)} accessibilityLabel="How early a tapped line starts playing">
+          <Ionicons name="timer-outline" size={14} color={Design.text} />
+          <Text style={styles.chipText}>Lead-in {(settings.leadInMs / 1000).toFixed(2)} s</Text>
+        </Button>
         <Button style={styles.previewButton} onPress={() => { setLocalRate(1); setMode('preview'); }} accessibilityLabel="Preview">
           <Ionicons name="eye-outline" size={18} color={Design.accentInk} /><Text style={styles.previewText}>Preview</Text>
         </Button>
@@ -310,20 +372,11 @@ export default function SyncStudioScreen() {
 
       <ScrollView ref={listRef} style={styles.flex} contentContainerStyle={styles.list}>
         {project.lines.map((row, index) => {
-          const active = index === cursor;
-          const synced = isLineWordSynced(row);
-          return <Pressable key={row.id} onLayout={(event) => { rowY.current[index] = event.nativeEvent.layout.y; }}
-            onPress={() => goTo(index, true)} onLongPress={() => setLineMenu(index)} delayLongPress={350}
-            style={[styles.rowItem, row.background && styles.rowAdLib, active && styles.rowActive]}>
-            <View style={styles.rowMain}>
-              <Text style={[styles.rowText, row.background && styles.rowTextAdLib, row.instrumental && styles.rowInstrumental, index === playingRow && styles.rowPlaying]}>
-                {row.instrumental ? '♪  Instrumental  · · ·' : row.background ? `(${lineText(row)})` : lineText(row)}
-              </Text>
-              <Text style={styles.rowTime}>{formatTime(rowStart(row))}{row.end != null ? ` → ${formatTime(row.end)}` : ''}</Text>
-            </View>
-            <Ionicons name={synced ? 'checkmark-circle' : rowStart(row) != null ? 'time-outline' : 'ellipse-outline'} size={18}
-              color={synced ? Design.accent : rowStart(row) != null ? Design.muted : 'rgba(255,255,255,0.25)'} />
-          </Pressable>;
+          const window = windows[index];
+          // Only rows being sung get the live position, so the rest skip re-rendering.
+          const live = window && position >= window.start && position < window.end ? position : null;
+          return <StudioRow key={row.id} row={row} index={index} active={index === cursor} live={live}
+            onPress={pressRow} onLongPress={openLineMenu} onMeasure={measureRow} />;
         })}
         <Text style={styles.listHint}>Tap a line to jump there. Hold a line to edit it, make it an ad-lib or add one.</Text>
       </ScrollView>
@@ -350,11 +403,15 @@ export default function SyncStudioScreen() {
               <Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Sync words</Text>
             </Button>
           </View>
-        </> : current?.instrumental ? <View style={styles.bigPad}>
-          <Text style={styles.padLabel}>INSTRUMENTAL</Text>
-          <Text style={styles.dockHint}>No words to sync here. Its start is set in the Lines stage; the line before it ends there, which shows the “…” in the player.</Text>
-          <Button style={styles.secondary} onPress={advanceWords}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Next line</Text></Button>
-        </View> : current ? <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
+        </> : current?.instrumental ? <>
+          <Pressable onPressIn={tapInstrumental} style={({ pressed }) => [styles.bigPad, pressed && styles.bigPadPressed]}
+            accessibilityRole="button" accessibilityLabel="Tap when the instrumental starts">
+            <Text style={styles.padLabel}>TAP WHEN THE INSTRUMENTAL STARTS</Text>
+            <Text style={styles.padLine}>♪  Instrumental</Text>
+            <Text style={styles.dockHint}>{current.start != null ? `Starts at ${formatTime(current.start)}. Tap to move it. ` : ''}The line before ends here, which shows the “…” in the player.</Text>
+          </Pressable>
+          <Button style={styles.secondary} onPress={advanceWords}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
+        </> : current ? <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
           onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeEnd={swipeEnd} /> : null}
       </View>
     </View>}
@@ -364,6 +421,8 @@ export default function SyncStudioScreen() {
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
+    <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
+      onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
     <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
       onConfirm={(index, from, to) => { apply((p) => extractAdLib(p, index, from, to)); setAdLibPicker(null); setNotice('Moved to an ad-lib below the line. Timing kept.'); }} />
     <TextEditModal edit={textEdit} onClose={() => setTextEdit(null)} onSave={(value) => {
@@ -382,6 +441,80 @@ export default function SyncStudioScreen() {
         setNotice('Playing your audio file. Taps now use its exact position.');
       })} onUseSpotify={() => closeLocalAudio()} />
   </SafeAreaView></View>;
+}
+
+/**
+ * One row in the editor list. While its line is being sung it gets the live
+ * position and lights each word (main lines and ad-libs) as it is sung.
+ */
+const StudioRow = memo(function StudioRow({ row, index, active, live, onPress, onLongPress, onMeasure }: {
+  row: StudioLine; index: number; active: boolean; live: number | null;
+  onPress: (index: number) => void; onLongPress: (index: number) => void; onMeasure: (index: number, y: number) => void;
+}) {
+  const synced = isLineWordSynced(row);
+  const start = rowStart(row);
+  const wordTimed = row.words.some((word) => word.start != null);
+  const textStyle = [styles.rowText, row.background && styles.rowTextAdLib, row.instrumental && styles.rowInstrumental,
+    live != null && (!wordTimed || row.instrumental) && styles.rowPlaying];
+  return <Pressable onLayout={(event) => onMeasure(index, event.nativeEvent.layout.y)}
+    onPress={() => onPress(index)} onLongPress={() => onLongPress(index)} delayLongPress={350}
+    style={[styles.rowItem, row.background && styles.rowAdLib, active && styles.rowActive, row.flagged && styles.rowFlagged]}>
+    <View style={styles.rowMain}>
+      {row.instrumental ? <Text style={textStyle}>♪  Instrumental  · · ·</Text>
+        : <Text style={textStyle}>
+          {row.background ? '(' : ''}
+          {row.words.map((word, i) => {
+            const sung = live != null && word.start != null && word.start <= live;
+            const now = sung && (word.end == null ? true : live! < word.end);
+            return <Text key={i} style={sung ? (now ? styles.wordNow : styles.wordSung) : undefined}>{word.text}</Text>;
+          })}
+          {row.background ? ')' : ''}
+        </Text>}
+      <Text style={styles.rowTime}>{formatTime(start)}{row.end != null ? ` → ${formatTime(row.end)}` : ''}{row.flagged ? '  ·  marked to fix' : ''}</Text>
+    </View>
+    <Ionicons name={row.flagged ? 'flag' : synced ? 'checkmark-circle' : start != null ? 'time-outline' : 'ellipse-outline'} size={18}
+      color={row.flagged ? '#FF8A8A' : synced ? Design.accent : start != null ? Design.muted : 'rgba(255,255,255,0.25)'} />
+  </Pressable>;
+});
+
+const LEAD_IN_MAX_MS = 2000;
+const LEAD_IN_STEP_MS = 250;
+
+/** How far before a line it starts playing when you tap it: 0–2 s in 0.25 s steps. */
+function LeadInModal({ open, value, onClose, onChange }: { open: boolean; value: number; onClose: () => void; onChange: (value: number) => void }) {
+  const width = useRef(0);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { if (open) setDraft(value); }, [open, value]);
+  const steps = LEAD_IN_MAX_MS / LEAD_IN_STEP_MS;
+  const pick = useCallback((x: number) => {
+    const next = Math.round(Math.max(0, Math.min(1, x / Math.max(1, width.current))) * steps) * LEAD_IN_STEP_MS;
+    setDraft(next);
+    onChange(next);
+  }, [onChange, steps]);
+  const slide = useMemo(() => Gesture.Pan().runOnJS(true).minDistance(0)
+    .onBegin((event) => pick(event.x)).onUpdate((event) => pick(event.x)), [pick]);
+  const fraction = draft / LEAD_IN_MAX_MS;
+  return <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
+    <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={styles.sheet}>
+        <Text style={styles.sheetTitle}>Lead-in: {(draft / 1000).toFixed(2)} s</Text>
+        <Text style={styles.dockHint}>When you tap a line, it starts playing this long before the line, so you can check how it starts or get ready to sync it.</Text>
+        <GestureDetector gesture={slide}>
+          <View collapsable={false} style={styles.slider} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}>
+            <View pointerEvents="none" style={styles.sliderTrack} />
+            <View pointerEvents="none" style={[styles.sliderFill, { width: `${fraction * 100}%` }]} />
+            {Array.from({ length: steps + 1 }, (_, i) => <View key={i} pointerEvents="none"
+              style={[styles.sliderTick, { left: `${(i / steps) * 100}%` }, i / steps <= fraction && styles.sliderTickLit]} />)}
+            <View pointerEvents="none" style={[styles.sliderThumb, { left: `${fraction * 100}%` }]} />
+          </View>
+        </GestureDetector>
+        <View style={styles.sliderLabels}>
+          {['0 s', '0.5 s', '1 s', '1.5 s', '2 s'].map((label) => <Text key={label} style={styles.sliderLabel}>{label}</Text>)}
+        </View>
+        <Button style={styles.primary} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+      </Pressable>
+    </Pressable>
+  </Modal>;
 }
 
 function Header({ title, subtitle, onBack, actions }: { title: string; subtitle?: string; onBack: () => void; actions?: React.ReactNode }) {
@@ -452,6 +585,7 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
           <Chip label="Line −50 ms" onPress={() => apply((p) => shiftLine(p, index, -50))} />
           <Chip label="Line +50 ms" onPress={() => apply((p) => shiftLine(p, index, 50))} />
         </View>
+        {row.flagged ? <MenuItem icon="flag-outline" label="Clear the fix mark" onPress={act(() => apply((p) => setFlagged(p, index, false)))} /> : null}
         {instrumental ? null : <MenuItem icon="refresh-outline" label="Redo this line's words" onPress={act(() => onClear(index))} />}
         <MenuItem icon="trash-outline" label="Delete line" danger onPress={act(() => apply((p) => deleteLine(p, index)))} />
       </Pressable> : null}
@@ -553,8 +687,6 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
         <Stepper label="Tap delay correction" value={settings.tapOffsetMs} step={10} min={-500} max={1000}
           format={(value) => `${value} ms`} onChange={(tapOffsetMs) => onSettings({ tapOffsetMs })} />
         <Text style={styles.dockHint}>If words light up late in the preview, raise this. It is taken off every tap (your reaction time plus Spotify&apos;s delay).</Text>
-        <Stepper label="Rewind before a line" value={settings.leadInMs} step={500} min={0} max={6000}
-          format={(value) => `${(value / 1000).toFixed(1)} s`} onChange={(leadInMs) => onSettings({ leadInMs })} />
         <View style={styles.switchRow}>
           <Text style={styles.stepperLabel}>After each line, rewind to 0.5 s before the next one (off: keep playing)</Text>
           <Switch value={settings.autoRewind} onValueChange={(autoRewind) => onSettings({ autoRewind })} />
@@ -606,6 +738,19 @@ const styles = StyleSheet.create({
   rowText: { color: Design.text, fontSize: 17, fontWeight: '700' },
   rowTextAdLib: { fontSize: 14, fontWeight: '500', fontStyle: 'italic', color: 'rgba(245,247,252,0.72)' },
   rowPlaying: { color: Design.accent },
+  rowFlagged: { backgroundColor: 'rgba(255,90,90,0.13)', borderColor: 'rgba(255,120,120,0.6)' },
+  wordSung: { color: Design.accent },
+  wordNow: { color: Design.accent, textDecorationLine: 'underline' },
+  fixBox: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.04)' },
+  chipFlagged: { backgroundColor: 'rgba(255,90,90,0.22)' },
+  slider: { height: 44, justifyContent: 'center', marginHorizontal: 10 },
+  sliderTrack: { position: 'absolute', left: 0, right: 0, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' },
+  sliderFill: { position: 'absolute', left: 0, height: 6, borderRadius: 3, backgroundColor: Design.accent },
+  sliderTick: { position: 'absolute', width: 4, height: 4, marginLeft: -2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)' },
+  sliderTickLit: { backgroundColor: Design.accentInk },
+  sliderThumb: { position: 'absolute', width: 24, height: 24, marginLeft: -12, borderRadius: 12, backgroundColor: Design.accent },
+  sliderLabels: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: 0 },
+  sliderLabel: { color: Design.muted, fontSize: 11 },
   rowInstrumental: { fontSize: 14, fontWeight: '600', fontStyle: 'italic', color: Design.muted },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rowTime: { color: Design.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
