@@ -294,6 +294,19 @@ export function setWordTiming(project: StudioProject, index: number, wordIndex: 
     end: wordIndex === last && end != null ? end : target.end });
 }
 
+/** Fix one word's spelling. Its timing, spacing and the rest of the line stay as they are. */
+export function setWordText(project: StudioProject, index: number, wordIndex: number, text: string) {
+  const target = at(project, index);
+  const word = target?.words[wordIndex];
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!target || !word || !clean) return project;
+  const trailing = /\s+$/.exec(word.text)?.[0] ?? '';
+  if (clean + trailing === word.text) return project;
+  const words = target.words.slice();
+  words[wordIndex] = { ...word, text: clean + trailing };
+  return replaceLine(project, index, { ...target, words });
+}
+
 /** Read a typed time: "1:23.45", "83.45", "83.45s" or "83450ms". */
 export function parseTimeInput(text: string): number | null {
   const value = String(text || '').trim().toLowerCase();

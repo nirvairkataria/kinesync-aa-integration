@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordTiming, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs,
@@ -603,7 +603,7 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
         <MenuItem icon="create-outline" label={instrumental ? 'Turn into a lyric line' : 'Edit text'} onPress={act(() => onEditText(index))} />
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
-        {!instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust word timings" onPress={act(() => onWordTimes(index))} /> : null}
+        {!instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
         <MenuItem icon="add-outline" label="Add a line below" onPress={act(() => onInsert(index, 'line'))} />
@@ -651,6 +651,17 @@ function TimeField({ label, value, onChange }: { label: string; value: number | 
   </View>;
 }
 
+/** Fix one word's spelling; saved when you press done on the keyboard or leave the field. */
+function SpellingField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value);
+  const commit = () => { if (text.trim() && text.trim() !== value) onChange(text); else setText(value); };
+  return <View style={styles.timeField}>
+    <Text style={styles.timeLabel}>Word</Text>
+    <TextInput value={text} onChangeText={setText} onSubmitEditing={commit} onBlur={commit} returnKeyType="done"
+      autoCapitalize="none" autoCorrect={false} style={styles.input} accessibilityLabel="Word spelling" />
+  </View>;
+}
+
 /** Hold a line → "Adjust word timings": pick a word, then nudge or type its start and end. */
 function WordTimingModal({ index, project, apply, onClose }: {
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
@@ -665,7 +676,7 @@ function WordTimingModal({ index, project, apply, onClose }: {
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
       <View style={styles.sheet}>
-        <Text style={styles.sheetTitle}>Word timings</Text>
+        <Text style={styles.sheetTitle}>Adjust words</Text>
         <View style={styles.pickWords}>
           {row.words.map((entry, i) => <Pressable key={i} onPress={() => setSelected(i)}
             style={[styles.pickWord, i === wordIndex && styles.pickWordSelected]} accessibilityRole="button" accessibilityState={{ selected: i === wordIndex }}>
@@ -673,9 +684,10 @@ function WordTimingModal({ index, project, apply, onClose }: {
           </Pressable>)}
         </View>
         {word ? <>
+          <SpellingField key={`${wordIndex}-text`} value={word.text.trim()} onChange={(text) => apply((p) => setWordText(p, index, wordIndex, text))} />
           <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => setWordTiming(p, index, wordIndex, { start }))} />
           <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => setWordTiming(p, index, wordIndex, { end }))} />
-          <Text style={styles.dockHint}>Only this word changes. Tap a time to type one (like 1:23.45).</Text>
+          <Text style={styles.dockHint}>Only this word changes. Tap a time to type one (like 1:23.45). Fixing the spelling keeps its timing.</Text>
           <View style={styles.row}>
             <Button style={[styles.secondary, styles.flex, word.start == null && styles.disabled]} disabled={word.start == null}
               onPress={() => { if (word.start != null) { seekSong(Math.max(0, word.start - 1000)); playSong(); } }}>
