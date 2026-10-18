@@ -262,4 +262,30 @@ back = S.swipeEnterWord(back, 0, 2, 1, 2100);
 assert.deepEqual(words(back.lines[0]).slice(1, 3), [['are', 1600, 2100], ["nothin'", 2100, null]], 'sliding forward again re-times it');
 assert.equal(S.swipeRetreat(back, 0, -1).lines[0].words.every((w) => w.start == null), true, 'back into the free zone clears the line');
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, vault lyrics and Spicy-ready TTML.');
+// A line lasts until its ad-lib ends, so the player does not see a gap and skip to "…" during it.
+let tail = S.projectFromPlainText("Baby you'll get\n(I know you want it)\nAnd I can promise", meta);
+for (const t of [40000, 41000, 42000, 44800]) tail = S.tapWord(tail, 0, t).project;
+for (const t of [44500, 45500, 46500, 47000, 47500, 48000]) tail = S.tapWord(tail, 1, t).project;
+tail = S.markLineStart(tail, 2, 49000);
+const tailOut = S.lyricsFromProject(tail);
+assert.equal(tailOut[0].lineEndTime, 48000, 'the main line ends with its ad-lib');
+assert.ok(tailOut[1].lineStartTime - tailOut[0].lineEndTime < S.INSTRUMENTAL_GAP_MS, 'no instrumental gap while the ad-lib is sung');
+assert.equal(parseTtmlToLyrics(lyricsToTtml({ lyrics: tailOut, title: 't', artist: 'a', preserveOriginal: false })).lyrics[0].lineEndTime, 48000);
+
+// Word-by-word timing by hand.
+let manual = S.projectFromPlainText('one two three', meta);
+for (const t of [1000, 2000, 3000, 4000]) manual = S.tapWord(manual, 0, t).project;
+manual = S.setWordTiming(manual, 0, 1, { start: 2250 });
+assert.deepEqual(words(manual.lines[0]), [['one', 1000, 2000], ['two', 2250, 3000], ['three', 3000, 4000]], 'only that word changes');
+manual = S.setWordTiming(manual, 0, 0, { start: 750 });
+assert.equal(manual.lines[0].start, 750, 'the first word moves the line start');
+manual = S.setWordTiming(manual, 0, 2, { end: 4500 });
+assert.equal(manual.lines[0].end, 4500, 'the last word moves the line end');
+assert.deepEqual(words(S.setWordTiming(manual, 0, 1, { end: 1000 }).lines[0])[1], ['two', 1000 - S.MIN_WORD_MS, 1000], 'an end before the start pulls the start back');
+assert.equal(S.parseTimeInput('1:23.45'), 83450);
+assert.equal(S.parseTimeInput('83.45'), 83450);
+assert.equal(S.parseTimeInput('2.5s'), 2500);
+assert.equal(S.parseTimeInput('1200ms'), 1200);
+assert.equal(S.parseTimeInput('abc'), null);
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, vault lyrics and Spicy-ready TTML.');

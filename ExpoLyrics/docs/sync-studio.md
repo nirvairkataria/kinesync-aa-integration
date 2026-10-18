@@ -42,6 +42,12 @@ In the preview, the line playing can be nudged ±50 ms, its first word alone
 ±50 ms (slide syncs often catch it late), or marked to fix: marked lines show
 red in the editor until they are synced again.
 
+Tap mode has a "Restart line" button that clears the line and replays it
+from 0.5 s before. Hold a row and choose "Adjust word timings" to fix single
+words: tap a word, nudge its start or end by 0.25 s, or tap a time to type an
+exact one (1:23.45). A main line's end always covers its ad-lib, so the
+player never treats the end of the main words as an instrumental gap.
+
 Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into an ad-lib (tap the
 first and last word; bracketed words are pre-selected; every word keeps its

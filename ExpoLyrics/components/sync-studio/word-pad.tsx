@@ -87,7 +87,8 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
 
   // Puck and dots in bar space: the free zone first, then the line.
   const free = lit != null ? puck.free : freeZoneFraction(0, width.current || 360);
-  const position = lit != null ? puck.position : done ? 1 : 0;
+  // Between passes the puck waits at the start, ready for the next try.
+  const position = lit != null ? puck.position : 0;
   const lineAt = (fraction: number) => free + (1 - free) * fraction;
   const hint = method === 'swipe'
     ? lit != null ? 'Keep holding until the last word is lit, then let go.' : done ? 'Already synced. Slide to sync it again.'

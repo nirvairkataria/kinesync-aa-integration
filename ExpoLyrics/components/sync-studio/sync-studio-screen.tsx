@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, rowWindows, setFlagged, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordTiming, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs,
@@ -63,6 +63,7 @@ export default function SyncStudioScreen() {
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adLibPicker, setAdLibPicker] = useState<number | null>(null);
+  const [wordTimer, setWordTimer] = useState<number | null>(null);
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** Row to bring into view once the list has laid it out (returning from the preview). */
   const pendingScroll = useRef<number | null>(null);
@@ -208,6 +209,16 @@ export default function SyncStudioScreen() {
     apply((p) => markLineStart(p, cursor, capture()));
     setTimeout(advanceWords, 220);
   }, [advanceWords, apply, capture, cursor, projectRef]);
+
+  /** Tap mode: start this line over from its first word, playing from just before it. */
+  const restartTapLine = useCallback(() => {
+    const current = projectRef.current;
+    if (!current?.lines[cursor]) return;
+    tappingRow.current = cursor;
+    apply((p) => clearLineWords(p, cursor));
+    seekSong(leadInPosition(current, cursor, RETRY_LEAD_IN_MS));
+    playSong();
+  }, [apply, cursor, projectRef]);
 
   // Slide mode: one pass per line. Letting go before the last word is lit
   // restarts the line from just before it, so the next try starts in time.
@@ -413,8 +424,13 @@ export default function SyncStudioScreen() {
             <Text style={styles.dockHint}>{current.start != null ? `Starts at ${formatTime(current.start)}. Tap to move it. ` : ''}The line before ends here, which shows the “…” in the player.</Text>
           </Pressable>
           <Button style={styles.secondary} onPress={advanceWords}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
-        </> : current ? <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
-          onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} /> : null}
+        </> : current ? <>
+          <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
+            onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} />
+          {settings.wordMethod === 'tap' ? <Button style={styles.secondary} onPress={restartTapLine} accessibilityLabel="Restart this line">
+            <Ionicons name="refresh" size={18} color={Design.text} /><Text style={styles.buttonText}>Restart line</Text>
+          </Button> : null}
+        </> : null}
       </View>
     </View>}
 
@@ -422,9 +438,11 @@ export default function SyncStudioScreen() {
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
+      onWordTimes={(index) => setWordTimer(index)}
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
+    <WordTimingModal index={wordTimer} project={project} apply={apply} onClose={() => setWordTimer(null)} />
     <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
       onConfirm={(index, from, to) => { apply((p) => extractAdLib(p, index, from, to)); setAdLibPicker(null); setNotice('Moved to an ad-lib below the line. Timing kept.'); }} />
     <TextEditModal edit={textEdit} onClose={() => setTextEdit(null)} onSave={(value) => {
@@ -570,10 +588,10 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear, onPickAdLib }: {
+function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes }: {
   index: number | null; project: StudioProject; onClose: () => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
-  onPickAdLib: (index: number) => void;
+  onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void;
 }) {
   const instrumental = index != null && Boolean(project.lines[index]?.instrumental);
   const row = index != null ? project.lines[index] : null;
@@ -585,6 +603,7 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
         <MenuItem icon="create-outline" label={instrumental ? 'Turn into a lyric line' : 'Edit text'} onPress={act(() => onEditText(index))} />
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
+        {!instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust word timings" onPress={act(() => onWordTimes(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
         <MenuItem icon="add-outline" label="Add a line below" onPress={act(() => onInsert(index, 'line'))} />
@@ -599,6 +618,74 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
         <MenuItem icon="trash-outline" label="Delete line" danger onPress={act(() => apply((p) => deleteLine(p, index)))} />
       </Pressable> : null}
     </Pressable>
+  </Modal>;
+}
+
+const WORD_NUDGE_MS = 250;
+
+/** One time: −0.25 s, the time (tap it to type a value), +0.25 s. */
+function TimeField({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number | null) => void }) {
+  const [typing, setTyping] = useState<string | null>(null);
+  const commit = () => {
+    if (typing == null) return;
+    const parsed = parseTimeInput(typing);
+    setTyping(null);
+    if (parsed != null) onChange(parsed);
+  };
+  return <View style={styles.timeField}>
+    <Text style={styles.timeLabel}>{label}</Text>
+    <View style={styles.timeRow}>
+      <Button style={[styles.chip, value == null && styles.disabled]} disabled={value == null}
+        onPress={() => value != null && onChange(Math.max(0, value - WORD_NUDGE_MS))}><Text style={styles.chipText}>−0.25 s</Text></Button>
+      {typing != null
+        ? <TextInput autoFocus value={typing} onChangeText={setTyping} onSubmitEditing={commit} onBlur={commit}
+            keyboardType="numbers-and-punctuation" returnKeyType="done" selectTextOnFocus
+            style={[styles.input, styles.timeInput]} placeholder="1:23.45" placeholderTextColor={Design.muted} />
+        : <Pressable onPress={() => setTyping(value != null ? formatTime(value) : '')} style={styles.timeValue}
+            accessibilityRole="button" accessibilityLabel={`${label} ${formatTime(value)}, tap to type a time`}>
+            <Text style={styles.timeValueText}>{formatTime(value)}</Text>
+          </Pressable>}
+      <Button style={[styles.chip, value == null && styles.disabled]} disabled={value == null}
+        onPress={() => value != null && onChange(value + WORD_NUDGE_MS)}><Text style={styles.chipText}>+0.25 s</Text></Button>
+    </View>
+  </View>;
+}
+
+/** Hold a line → "Adjust word timings": pick a word, then nudge or type its start and end. */
+function WordTimingModal({ index, project, apply, onClose }: {
+  index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
+}) {
+  const row = index != null ? project.lines[index] : null;
+  const [selected, setSelected] = useState(0);
+  useEffect(() => { setSelected(0); }, [index]);
+  if (!row || index == null) return null;
+  const word = row.words[Math.min(selected, row.words.length - 1)];
+  const wordIndex = Math.min(selected, row.words.length - 1);
+  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
+      <View style={styles.sheet}>
+        <Text style={styles.sheetTitle}>Word timings</Text>
+        <View style={styles.pickWords}>
+          {row.words.map((entry, i) => <Pressable key={i} onPress={() => setSelected(i)}
+            style={[styles.pickWord, i === wordIndex && styles.pickWordSelected]} accessibilityRole="button" accessibilityState={{ selected: i === wordIndex }}>
+            <Text style={[styles.pickWordText, i === wordIndex && styles.pickWordTextSelected, entry.start == null && styles.untimedWord]}>{entry.text.trim()}</Text>
+          </Pressable>)}
+        </View>
+        {word ? <>
+          <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => setWordTiming(p, index, wordIndex, { start }))} />
+          <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => setWordTiming(p, index, wordIndex, { end }))} />
+          <Text style={styles.dockHint}>Only this word changes. Tap a time to type one (like 1:23.45).</Text>
+          <View style={styles.row}>
+            <Button style={[styles.secondary, styles.flex, word.start == null && styles.disabled]} disabled={word.start == null}
+              onPress={() => { if (word.start != null) { seekSong(Math.max(0, word.start - 1000)); playSong(); } }}>
+              <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
+            </Button>
+            <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+          </View>
+        </> : null}
+      </View>
+    </KeyboardAvoidingView>
   </Modal>;
 }
 
@@ -648,8 +735,9 @@ function MenuItem({ icon, label, onPress, danger }: { icon: React.ComponentProps
 function TextEditModal({ edit, onClose, onSave }: { edit: { value: string; insert?: 'line' | 'adlib' } | null; onClose: () => void; onSave: (value: string) => void }) {
   const [value, setValue] = useState('');
   useEffect(() => { setValue(edit?.value ?? ''); }, [edit]);
+  // The sheet sits at the top so the keyboard never covers what is being typed.
   return <Modal visible={edit != null} transparent animationType="fade" onRequestClose={onClose}>
-    <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.sheet}>
         <Text style={styles.sheetTitle}>{edit?.insert === 'adlib' ? 'New ad-lib' : edit?.insert ? 'New line' : 'Edit line'}</Text>
         <TextInput autoFocus value={value} onChangeText={setValue} style={styles.input} placeholderTextColor={Design.muted}
@@ -683,7 +771,7 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
   onProject: (patch: Partial<StudioProject>) => void; onShift: (delta: number) => void;
 }) {
   return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
-    <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView style={styles.settingsSheet} contentContainerStyle={styles.settingsContent} keyboardShouldPersistTaps="handled">
         <Text style={styles.sheetTitle}>Sync settings</Text>
         <Text style={styles.stepperLabel}>Audio</Text>
@@ -783,9 +871,17 @@ const styles = StyleSheet.create({
   chipText: { color: Design.text, fontSize: 12, fontWeight: '600' },
   chipActive: { backgroundColor: 'rgba(168,240,207,0.25)' },
   preview: { flex: 1 },
+  backdropTop: { justifyContent: 'flex-start', paddingTop: 48 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: { margin: 12, padding: 16, gap: 6, borderRadius: 24, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border },
   sheetTitle: { color: Design.text, fontSize: 17, fontWeight: '700', marginBottom: 6 },
+  timeField: { gap: 6, paddingVertical: 4 },
+  timeLabel: { color: Design.muted, fontSize: 12, fontWeight: '600' },
+  timeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  timeValue: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(3,8,15,0.4)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  timeValueText: { color: Design.text, fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  timeInput: { flex: 1, textAlign: 'center', fontSize: 18 },
+  untimedWord: { opacity: 0.5 },
   pickWords: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingVertical: 8 },
   pickWord: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.07)' },
   pickWordSelected: { backgroundColor: 'rgba(168,240,207,0.22)' },

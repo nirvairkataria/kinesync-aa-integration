@@ -271,6 +271,40 @@ export function swipeRetreat(project: StudioProject, index: number, wordIndex: n
   return replaceLine(project, index, { ...target, words, end: null, start: wordIndex < 0 ? null : target.start });
 }
 
+/**
+ * Set one word's start and/or end by hand. The end stays after the start, the
+ * line's start/end follow its first/last word, and other words are untouched.
+ */
+export function setWordTiming(project: StudioProject, index: number, wordIndex: number, timing: { start?: number | null; end?: number | null }) {
+  const target = at(project, index);
+  const word = target?.words[wordIndex];
+  if (!target || !word) return project;
+  const clean = (value: number | null | undefined) => (value == null || !Number.isFinite(value) ? null : clampTime(value));
+  let start = 'start' in timing ? clean(timing.start) : word.start;
+  let end = 'end' in timing ? clean(timing.end) : word.end;
+  if (start != null && end != null && end < start + MIN_WORD_MS) {
+    if ('end' in timing && !('start' in timing)) start = Math.max(0, end - MIN_WORD_MS);
+    else end = start + MIN_WORD_MS;
+  }
+  const words = target.words.slice();
+  words[wordIndex] = { ...word, start, end };
+  const last = words.length - 1;
+  return replaceLine(project, index, { ...target, words,
+    start: wordIndex === 0 && start != null ? start : target.start,
+    end: wordIndex === last && end != null ? end : target.end });
+}
+
+/** Read a typed time: "1:23.45", "83.45", "83.45s" or "83450ms". */
+export function parseTimeInput(text: string): number | null {
+  const value = String(text || '').trim().toLowerCase();
+  if (!value) return null;
+  if (/^\d+(?:\.\d+)?ms$/.test(value)) return Math.round(Number(value.slice(0, -2)));
+  const clock = /^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/.exec(value);
+  if (!clock) return null;
+  const ms = (Number(clock[1] || 0) * 60 + Number(clock[2])) * 1000;
+  return Number.isFinite(ms) ? Math.round(ms) : null;
+}
+
 export function shiftLine(project: StudioProject, index: number, deltaMs: number) {
   const target = at(project, index);
   if (!target) return project;
@@ -542,6 +576,9 @@ export function lyricsFromProject(project: StudioProject): LyricLine[] {
     // Two ad-libs under one line: keep a space between them.
     if (earlier.length) earlier[earlier.length - 1] = { ...earlier.at(-1)!, text: `${earlier.at(-1)!.text.trimEnd()} ` };
     target.backgroundSyllables = [...earlier, ...syllables];
+    // A line lasts until its ad-lib ends (as in Apple/Spicy TTML); otherwise the
+    // player sees a gap after the main words and skips ahead to "…" mid-ad-lib.
+    target.lineEndTime = Math.max(target.lineEndTime, ...syllables.map((syllable) => syllable.endTime));
   });
   return output;
 }
