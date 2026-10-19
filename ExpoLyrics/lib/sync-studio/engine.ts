@@ -8,6 +8,7 @@
  * An instrumental row has no words; it ends the line before it, leaving the
  * gap KineSync shows as "…" (3 s or longer).
  */
+import { characters } from '@/lib/sync-studio/swipe';
 import type { LyricLine, LyricSyllable } from '@/types/bridge';
 
 /** `joinNext`: this unit continues the same word (a syllable, a CJK character): no space after it. */
@@ -221,10 +222,105 @@ export function tapWord(project: StudioProject, index: number, time: number): { 
   const start = Math.max(t, previousStart + MIN_WORD_MS);
   const endMark = next === last && target.end != null && target.end >= start + MIN_WORD_MS ? target.end : null;
   words[next] = { ...words[next], start, end: endMark };
-  if (next > 0) words[next - 1] = { ...words[next - 1], end: start };
+  // The unit before ends here, unless "End" already ended it (a gap).
+  if (next > 0 && words[next - 1].end == null) words[next - 1] = { ...words[next - 1], end: start };
   // The first word's tap is more precise than a line-stage tap: it becomes the line start.
   const updated = { ...target, words, start: next === 0 ? start : target.start ?? start, ...(endMark != null ? { flagged: false } : {}) };
   return { project: replaceLine(project, index, updated), finished: next === last, ...(next === last && endMark == null ? { openEnd: true } : {}) };
+}
+
+/** The unit being sung: started, not ended yet (-1 if none). */
+export function openUnit(lineValue: StudioLine) {
+  for (let i = lineValue.words.length - 1; i >= 0; i--) {
+    const word = lineValue.words[i];
+    if (word.start != null) return word.end == null ? i : -1;
+  }
+  return -1;
+}
+
+/**
+ * Tap mode "End" (H): the unit being sung ends now, leaving a gap before the
+ * next one. Ending the last unit finishes the line. `ended` is false when no
+ * unit of this line is open.
+ */
+export function tapEnd(project: StudioProject, index: number, time: number): { project: StudioProject; ended: boolean; finished: boolean } {
+  const target = at(project, index);
+  const open = target ? openUnit(target) : -1;
+  if (!target || open < 0) return { project, ended: false, finished: false };
+  const last = open === target.words.length - 1;
+  if (last) return { project: endLastWord(project, index, time), ended: true, finished: true };
+  const words = target.words.slice();
+  words[open] = { ...words[open], end: Math.max(words[open].start! + MIN_WORD_MS, clampTime(time)) };
+  return { project: replaceLine(project, index, { ...target, words }), ended: true, finished: false };
+}
+
+// ---- Syllables ------------------------------------------------------------------
+
+/** Whole words of a line as runs of units: a unit with `joinNext` continues into the next one. */
+export function wordGroups(lineValue: StudioLine): { from: number; to: number }[] {
+  const groups: { from: number; to: number }[] = [];
+  let from = 0;
+  lineValue.words.forEach((word, i) => {
+    if (!word.joinNext || i === lineValue.words.length - 1) { groups.push({ from, to: i }); from = i + 1; }
+  });
+  return groups;
+}
+
+/** What goes after a unit on screen: a space, "·" between syllables, nothing between CJK characters. */
+export function unitSeparator(lineValue: StudioLine, i: number) {
+  const word = lineValue.words[i];
+  const next = lineValue.words[i + 1];
+  if (!next) return '';
+  if (!word.joinNext) return ' ';
+  return CJK_RE.test(word.text.slice(-1)) || CJK_RE.test(next.text.charAt(0)) ? '' : '·';
+}
+
+/**
+ * Split unit `unitIndex` into two syllables after `at` characters. A timed
+ * unit's time is shared by letter count, so the line stays synced.
+ */
+export function splitUnit(project: StudioProject, index: number, unitIndex: number, at: number) {
+  const target = project.lines[index];
+  const word = target?.words[unitIndex];
+  if (!target || !word) return project;
+  const letters = characters(word.text);
+  if (at <= 0 || at >= letters.length) return project;
+  const trailing = /\s*$/.exec(word.text)?.[0] ?? '';
+  let middle: number | null = null;
+  if (word.start != null && word.end != null) middle = clampTime(word.start + ((word.end - word.start) * at) / letters.length);
+  const first: StudioWord = { text: letters.slice(0, at).join(''), start: word.start, end: middle, joinNext: true };
+  const second: StudioWord = { text: letters.slice(at).join('') + trailing, start: middle, end: middle != null ? word.end : null,
+    ...(word.joinNext ? { joinNext: true } : {}) };
+  const words = [...target.words.slice(0, unitIndex), first, second, ...target.words.slice(unitIndex + 1)];
+  return replaceLine(project, index, { ...target, words });
+}
+
+/** Undo a split: unit `unitIndex` and the syllable after it become one unit again. */
+export function joinUnits(project: StudioProject, index: number, unitIndex: number) {
+  const target = project.lines[index];
+  const a = target?.words[unitIndex];
+  const b = target?.words[unitIndex + 1];
+  if (!target || !a || !b || !a.joinNext) return project;
+  const merged: StudioWord = { text: a.text + b.text, start: a.start ?? b.start, end: b.end ?? a.end, ...(b.joinNext ? { joinNext: true } : {}) };
+  const words = [...target.words.slice(0, unitIndex), merged, ...target.words.slice(unitIndex + 2)];
+  return replaceLine(project, index, { ...target, words });
+}
+
+/**
+ * The syllable menu: toggle a split `caret` letters into word group `group`.
+ * On an existing split it joins the syllables; inside a syllable it splits it.
+ */
+export function toggleSplit(project: StudioProject, index: number, group: { from: number; to: number }, caret: number) {
+  const target = project.lines[index];
+  if (!target) return project;
+  let before = 0;
+  for (let u = group.from; u <= group.to; u++) {
+    const count = characters(target.words[u].text).length;
+    if (caret === before + count && u < group.to) return joinUnits(project, index, u);
+    if (caret > before && caret < before + count) return splitUnit(project, index, u, caret - before);
+    before += count;
+  }
+  return project;
 }
 
 /** The line's last word (and so the line) ends here: "Mark end of previous", or the next line starting. */

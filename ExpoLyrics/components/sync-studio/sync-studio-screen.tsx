@@ -18,9 +18,10 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  endLastWord, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  endLastWord, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
+import { characters } from '@/lib/sync-studio/swipe';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, playSongRange, seekSong, setLocalRate, songIsPlaying, songPositionMs,
   toggleSong, useLocalAudio } from '@/lib/sync-studio/playback';
 import { usePlaybackStore } from '@/store/playback-store';
@@ -66,6 +67,7 @@ export default function SyncStudioScreen() {
   const [applySimilar, setApplySimilar] = useState<number | null>(null);
   const [wordTimer, setWordTimer] = useState<number | null>(null);
   const [lineTimer, setLineTimer] = useState<number | null>(null);
+  const [syllables, setSyllables] = useState<number | null>(null);
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** Row to bring into view once the list has laid it out (returning from the preview). */
   const pendingScroll = useRef<number | null>(null);
@@ -190,9 +192,8 @@ export default function SyncStudioScreen() {
   /** Tap mode: the line finished last, and the one whose end is still open (no end mark). */
   const previousRow = useRef(-1);
   const openEndRow = useRef(-1);
-  const [canMarkEnd, setCanMarkEnd] = useState(false);
   const projectOpen = project != null;
-  useEffect(() => { previousRow.current = -1; openEndRow.current = -1; setCanMarkEnd(false); }, [projectOpen, stage, settings.wordMethod]);
+  useEffect(() => { previousRow.current = -1; openEndRow.current = -1; }, [projectOpen, stage, settings.wordMethod]);
   const tapNextWord = useCallback(() => {
     const current = projectRef.current;
     const row = current?.lines[cursor];
@@ -222,19 +223,34 @@ export default function SyncStudioScreen() {
       tappingRow.current = -1;
       previousRow.current = cursor;
       if (openEnd) openEndRow.current = cursor;
-      setCanMarkEnd(true);
       setTimeout(advanceWords, 220);
     }
   }, [advanceWords, apply, capture, cursor, projectRef]);
 
-  /** Tap mode: the line just finished ends now (the singer stopped before the next line). */
-  const markEndOfPrevious = useCallback(() => {
-    const index = previousRow.current;
-    if (index < 0 || !projectRef.current?.lines[index]) return;
+  /**
+   * Tap mode "End" (H): the unit being sung ends now. With nothing started on
+   * this line yet, it ends the line just finished (the singer stopped before
+   * this line).
+   */
+  const tapEndKey = useCallback(() => {
+    const current = projectRef.current;
+    const row = current?.lines[cursor];
+    if (!row) return;
+    const time = capture();
+    if (openUnit(row) >= 0) {
+      tick();
+      tappingRow.current = cursor;
+      let finished = false;
+      apply((p) => { const result = tapEnd(p, cursor, time); finished = result.finished; return result.project; });
+      if (finished) { tappingRow.current = -1; previousRow.current = cursor; openEndRow.current = -1; setTimeout(advanceWords, 220); }
+      return;
+    }
+    const previous = previousRow.current;
+    if (previous < 0 || previous === cursor || !current.lines[previous] || row.words.some((word) => word.start != null)) return;
     tick();
-    apply((p) => endLastWord(p, index, capture()));
-    if (openEndRow.current === index) openEndRow.current = -1;
-  }, [apply, capture, projectRef]);
+    apply((p) => endLastWord(p, previous, time));
+    if (openEndRow.current === previous) openEndRow.current = -1;
+  }, [advanceWords, apply, capture, cursor, projectRef]);
 
   /** Words stage on an instrumental break: tap when it starts, then move on. */
   const tapInstrumental = useCallback(() => {
@@ -460,23 +476,23 @@ export default function SyncStudioScreen() {
           </Pressable>
           <Button style={styles.secondary} onPress={advanceWords}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
         </> : current ? <>
-          <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
+          <WordPad line={current} method={settings.wordMethod} onStart={tapNextWord} onCommit={tapNextWord} onEnd={tapEndKey}
             onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} />
-          {settings.wordMethod === 'tap' ? <View style={styles.row}>
-            <Button style={[styles.secondary, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
+          <View style={styles.row}>
+            {settings.wordMethod === 'tap' ? <Button style={[styles.secondary, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
               <Ionicons name="refresh" size={18} color={Design.text} /><Text style={styles.buttonText}>Restart line</Text>
+            </Button> : null}
+            <Button style={[styles.secondary, styles.flex]} onPress={() => setSyllables(cursor)} accessibilityLabel="Split words of this line into syllables">
+              <Ionicons name="cut-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Syllables</Text>
             </Button>
-            <Button style={[styles.secondary, styles.flex, !canMarkEnd && styles.disabled]} disabled={!canMarkEnd} onPress={markEndOfPrevious}
-              accessibilityLabel="Mark the end of the previous line now">
-              <Ionicons name="stop-circle-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Mark end of previous</Text>
-            </Button>
-          </View> : null}
+          </View>
         </> : null}
       </View>
     </View>}
 
     <LineMenu index={lineMenu} project={project} stage={stage} onClose={() => setLineMenu(null)} apply={apply}
       onLineTiming={(index) => setLineTimer(index)}
+      onSyllables={(index) => setSyllables(index)}
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
@@ -490,6 +506,7 @@ export default function SyncStudioScreen() {
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
     <WordTimingModal index={wordTimer} project={project} apply={apply} onClose={() => setWordTimer(null)} />
+    <SyllableModal index={syllables} project={project} apply={apply} onClose={() => setSyllables(null)} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
     <ApplySimilarModal index={applySimilar} project={project} onClose={() => setApplySimilar(null)} onConfirm={(index, includeSynced) => {
       let result = { applied: 0, skipped: 0, keptSynced: 0 };
@@ -540,7 +557,7 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, onPress, o
           {row.words.map((word, i) => {
             const sung = live != null && word.start != null && word.start <= live;
             const now = sung && (word.end == null ? true : live! < word.end);
-            return <Text key={i} style={sung ? (now ? styles.wordNow : styles.wordSung) : undefined}>{word.text}</Text>;
+            return <Text key={i}><Text style={sung ? (now ? styles.wordNow : styles.wordSung) : undefined}>{word.text.trimEnd()}</Text>{unitSeparator(row, i)}</Text>;
           })}
           {row.background ? ')' : ''}
         </Text>}
@@ -642,8 +659,9 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onApplySimilar }: {
-  index: number | null; project: StudioProject; stage: StudioStage; onClose: () => void; onLineTiming: (index: number) => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
+function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onApplySimilar }: {
+  index: number | null; project: StudioProject; stage: StudioStage; onClose: () => void; onLineTiming: (index: number) => void;
+  onSyllables: (index: number) => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
   onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void; onApplySimilar: (index: number) => void;
 }) {
@@ -660,6 +678,7 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
         {stage === 'lines'
           ? <MenuItem icon="time-outline" label="Adjust timing" onPress={act(() => onLineTiming(index))} />
           : !instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
+        {!instrumental && row.words.length ? <MenuItem icon="cut-outline" label="Split syllables" onPress={act(() => onSyllables(index))} /> : null}
         {!instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
@@ -783,6 +802,83 @@ function WordTimingModal({ index, project, apply, onClose }: {
         </View>
       </View>
     </KeyboardAvoidingView>
+  </Modal>;
+}
+
+/**
+ * "Split syllables": pick a word, move the cursor through it with the arrows
+ * (or tap a letter) and split it there, as some·thing. Each part is synced on
+ * its own and exported as one word.
+ */
+function SyllableModal({ index, project, apply, onClose }: {
+  index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
+}) {
+  const row = index != null ? project.lines[index] : null;
+  const groups = useMemo(() => (row ? wordGroups(row) : []), [row]);
+  const [picked, setPicked] = useState(0);
+  const [caret, setCaret] = useState(1);
+  useEffect(() => {
+    if (index == null || !row) return;
+    const first = wordGroups(row).findIndex((group) => group.to > group.from || characters(row.words[group.from].text).length > 1);
+    setPicked(Math.max(0, first));
+    setCaret(1);
+    // Only when a new line opens; edits keep the place.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index]);
+  if (!row || index == null) return null;
+  const group = groups[Math.min(picked, groups.length - 1)];
+  if (!group) return null;
+  const units = row.words.slice(group.from, group.to + 1).map((word) => characters(word.text));
+  const letters = units.flat();
+  const splits = new Set<number>();
+  units.reduce((sum, unit, k) => { if (k < units.length - 1) splits.add(sum + unit.length); return sum + unit.length; }, 0);
+  const at = Math.max(1, Math.min(letters.length - 1, caret));
+  const canSplit = letters.length > 1;
+  const choose = (g: number) => {
+    setPicked(g);
+    const word = groups[g];
+    setCaret(Math.max(1, characters(row.words[word.from].text).length));
+  };
+  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={styles.sheet}>
+        <Text style={styles.sheetTitle}>Split syllables</Text>
+        <View style={styles.pickWords}>
+          {groups.map((entry, g) => {
+            const text = row.words.slice(entry.from, entry.to + 1).map((word, k) => word.text.trimEnd() + (k < entry.to - entry.from ? unitSeparator(row, entry.from + k) : '')).join('');
+            return <Pressable key={g} onPress={() => choose(g)} style={[styles.pickWord, g === picked && styles.pickWordSelected]}
+              accessibilityRole="button" accessibilityState={{ selected: g === picked }}>
+              <Text style={[styles.pickWordText, g === picked && styles.pickWordTextSelected]}>{text}</Text>
+            </Pressable>;
+          })}
+        </View>
+        <View style={styles.splitWord}>
+          {letters.map((letter, k) => <View key={k} style={styles.splitCell}>
+            {k > 0 ? <View style={styles.splitGap}>
+              {splits.has(k) ? <Text style={styles.splitDot}>·</Text> : null}
+              {canSplit && at === k ? <View style={styles.splitCaret} /> : null}
+            </View> : null}
+            <Pressable onPress={() => setCaret(Math.min(letters.length - 1, k + 1))} accessibilityLabel={`Put the cursor after ${letter}`}>
+              <Text style={styles.splitLetter}>{letter}</Text>
+            </Pressable>
+          </View>)}
+        </View>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, !canSplit && styles.disabled]} disabled={!canSplit} onPress={() => setCaret(Math.max(1, at - 1))} accessibilityLabel="Move left">
+            <Ionicons name="chevron-back" size={20} color={Design.text} />
+          </Button>
+          <Button style={[styles.primary, styles.flex, !canSplit && styles.disabled]} disabled={!canSplit}
+            onPress={() => apply((p) => toggleSplit(p, index, group, at))}>
+            <Text style={styles.primaryText}>{splits.has(at) ? 'Remove split' : 'Split here'}</Text>
+          </Button>
+          <Button style={[styles.secondary, !canSplit && styles.disabled]} disabled={!canSplit} onPress={() => setCaret(Math.min(letters.length - 1, at + 1))} accessibilityLabel="Move right">
+            <Ionicons name="chevron-forward" size={20} color={Design.text} />
+          </Button>
+        </View>
+        <Text style={styles.dockHint}>Move the cursor with the arrows or tap a letter to put it after that letter. Each part is synced on its own (tap or slide) and still exported as one word. A synced word keeps its time, shared between the parts.</Text>
+        <Button style={styles.primary} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+      </Pressable>
+    </Pressable>
   </Modal>;
 }
 
@@ -1043,6 +1139,12 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: { margin: 12, padding: 16, gap: 6, borderRadius: 24, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border },
   sheetTitle: { color: Design.text, fontSize: 17, fontWeight: '700', marginBottom: 6 },
+  splitWord: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', paddingVertical: 14 },
+  splitCell: { flexDirection: 'row', alignItems: 'center' },
+  splitGap: { width: 14, height: 44, alignItems: 'center', justifyContent: 'center' },
+  splitDot: { color: Design.accent, fontSize: 28, fontWeight: '900', position: 'absolute' },
+  splitCaret: { width: 2, height: 40, borderRadius: 1, backgroundColor: '#8EC5FF' },
+  splitLetter: { color: Design.text, fontSize: 34, fontWeight: '800', paddingHorizontal: 2 },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   nudgeChip: { paddingHorizontal: 8, alignItems: 'center' },

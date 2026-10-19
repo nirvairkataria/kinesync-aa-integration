@@ -16,10 +16,14 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    Ad-lib rows are skipped here. Hold a row and choose "Adjust timing" to
    type or nudge its start and end; "Hear it" plays exactly that span and
    pauses (no lead-in). A new start on a word-synced line moves the whole line.
-3. **Words**: *Tap*, where each tap starts the next word and ends the one
-   before it. The tap on the last word finishes the line and moves on: it ends
-   at the line's end mark from the Lines stage, or stays open until you press
-   "Mark end of previous" or tap the next line's first word. Or *Slide* (like Musixmatch),
+3. **Words**: *Tap*, with three keys as in Spicy Lyrics' TTML tool:
+   **Start** (F) starts the next word, **Commit** (G) ends the word being sung
+   and starts the next one at once, **End** (H) ends the word being sung,
+   leaving a gap before the next one. The line above the keys shows synced
+   words green and the word being sung blue. Starting the last word finishes
+   the line and moves on: it ends at the line's end mark from the Lines stage,
+   or stays open until you press End (with nothing started on the new line,
+   End ends the line before) or start the next line. Or *Slide* (like Musixmatch),
    where you hold the bar under the line and slide right. A highlighter
    lights the line letter by letter, and each word is synced the moment its
    last letter lights. The whole bar always spans the whole line, measured
@@ -47,8 +51,12 @@ In the preview, the line playing can be nudged ±50 ms, its first word alone
 red in the editor until they are synced again.
 
 Tap mode has a "Restart line" button that clears the line and replays it
-from 0.5 s before, and "Mark end of previous", which ends the line just
-finished at that moment. Hold a row and choose "Adjust words" to fix single
+from 0.5 s before, and "Syllables" (also in the line menu as "Split
+syllables"): pick a word, move the cursor with the arrows or tap a letter, and
+press "Split here" to make some·thing. Each part is then synced on its own by
+tap or slide, shows with a "·" between parts, and is exported as one word
+(Spicy's syllable spans, no space between them). Splitting a synced word
+shares its time between the parts by letter count. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Select
 several" picks more than one word of the line to move them together. "Hear it"

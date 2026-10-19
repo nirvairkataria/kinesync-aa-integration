@@ -380,4 +380,37 @@ plainRow = S.setLineTiming(plainRow, 0, { end: 7000 });
 plainRow = S.setLineTiming(plainRow, 0, { start: 4000 });
 assert.deepEqual([plainRow.lines[0].start, plainRow.lines[0].end], [4000, 7000], 'a line-synced row keeps its end when the start moves');
 
+// Syllables: split a word, time each part, export as one word (isPartOfWord).
+let syl = S.projectFromPlainText('say something', meta);
+assert.deepEqual(S.wordGroups(syl.lines[0]), [{ from: 0, to: 0 }, { from: 1, to: 1 }]);
+syl = S.toggleSplit(syl, 0, { from: 1, to: 1 }, 4);
+assert.deepEqual(syl.lines[0].words.map((w) => [w.text, Boolean(w.joinNext)]), [['say ', false], ['some', true], ['thing', false]]);
+assert.equal(S.unitSeparator(syl.lines[0], 1), '·', 'shown as some·thing');
+assert.equal(S.unitSeparator(syl.lines[0], 0), ' ');
+assert.deepEqual(S.wordGroups(syl.lines[0]), [{ from: 0, to: 0 }, { from: 1, to: 2 }]);
+assert.equal(S.lineText(syl.lines[0]), 'say something', 'splitting never changes the text');
+assert.equal(S.toggleSplit(syl, 0, { from: 1, to: 2 }, 4).lines[0].words.length, 2, 'toggling the same place joins it again');
+const sylTimed = S.splitUnit(S.setWordTiming(S.setWordTiming(S.projectFromPlainText('abcd', meta), 0, 0, { start: 1000 }), 0, 0, { end: 2000 }), 0, 0, 1);
+assert.deepEqual(words(sylTimed.lines[0]), [['a', 1000, 1250], ['bcd', 1250, 2000]], 'a timed word shares its time by letters');
+for (const t of [100, 400, 700]) syl = S.tapWord(syl, 0, t).project;
+const sylOut = S.lyricsFromProject(syl)[0].syllables;
+assert.deepEqual(sylOut.map((x) => [x.text, x.isPartOfWord]), [['say ', false], ['some', true], ['thing', false]]);
+assert.match(S.lyricsFromProject(syl).length ? lyricsToTtml({ lyrics: S.lyricsFromProject(syl), title: 't', artist: 'a', preserveOriginal: false }) : '', />some<\/span><span[^>]*>thing</, 'no space inside the word in TTML');
+assert.equal(S.unitSeparator(S.projectFromPlainText('夜空', meta).lines[0], 0), '', 'no dots between CJK characters');
+
+// Tap keys: F starts, G commits (ends and starts the next), H ends (leaving a gap).
+let keys = S.projectFromPlainText('one two three', meta);
+keys = S.tapWord(keys, 0, 1000).project;                  // F: one starts
+assert.equal(S.openUnit(keys.lines[0]), 0);
+let hEnd = S.tapEnd(keys, 0, 1400);                      // H: one ends
+assert.deepEqual([hEnd.ended, hEnd.finished], [true, false]);
+keys = hEnd.project;
+assert.equal(S.openUnit(keys.lines[0]), -1);
+keys = S.tapWord(keys, 0, 2000).project;                  // F after a gap: two starts
+keys = S.tapWord(keys, 0, 2500).project;                  // G: two ends, three starts
+assert.deepEqual(words(keys.lines[0]), [['one', 1000, 1400], ['two', 2000, 2500], ['three', 2500, null]], 'the gap after H is kept');
+assert.equal(S.tapEnd(S.projectFromPlainText('x', meta), 0, 10).ended, false, 'H with nothing open does nothing here');
+const lastEnd = S.tapEnd(S.tapWord(S.tapWord(S.projectFromPlainText('a b', meta), 0, 100).project, 0, 300).project, 0, 900);
+assert.deepEqual([lastEnd.ended, lastEnd.finished, lastEnd.project.lines[0].end], [true, true, 900], 'H on the last unit finishes the line');
+
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');

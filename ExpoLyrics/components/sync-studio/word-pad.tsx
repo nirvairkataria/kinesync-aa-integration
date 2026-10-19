@@ -2,13 +2,16 @@ import { memo, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Design } from '@/constants/design';
-import { nextUntimedWord, type StudioLine } from '@/lib/sync-studio/engine';
+import { nextUntimedWord, openUnit, unitSeparator, type StudioLine } from '@/lib/sync-studio/engine';
 import { barPosition, characters, freeZoneFraction, highlightedCharacters, lineComplete, lineProgress, reachedWord, scrubPlan } from '@/lib/sync-studio/swipe';
 
 type Props = {
   line: StudioLine;
   method: 'tap' | 'swipe';
-  onTap: () => void;
+  /** Tap keys, as in Spicy Lyrics' TTML tool: F starts a unit, G ends it and starts the next, H ends it. */
+  onStart: () => void;
+  onCommit: () => void;
+  onEnd: () => void;
   /** Slide: the finger went down on the bar (a new pass for this line). */
   onSwipeBegin: () => void;
   /** Slide: the highlighter reached `wordIndex`; `fromIndex` is the word reached before (-1 at first). */
@@ -23,12 +26,20 @@ type Props = {
 
 const THUMB = 46;
 
+const KEYS = [
+  { key: 'F', label: 'Start', hint: 'Start the next word' },
+  { key: 'G', label: 'Commit', hint: 'End this word and start the next one' },
+  { key: 'H', label: 'End', hint: 'End this word' },
+] as const;
+
 /**
- * The current line, big. Tap mode: tap as each word starts. Slide mode: hold
- * the bar and slide right; the highlighter lights the line letter by letter
- * and each word is synced as its last letter lights up.
+ * The current line, big, with each unit (word or syllable, shown as some·thing)
+ * green once synced and blue while it is being synced. Tap mode: three keys,
+ * Start, Commit and End. Slide mode: hold the bar and slide right; the
+ * highlighter lights the line letter by letter and each unit is synced as its
+ * last letter lights up.
  */
-export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
+export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
   const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text)), [line.words]);
   const chars = useMemo(() => line.words.map((word) => characters(word.text)), [line.words]);
   const [lit, setLit] = useState<number | null>(null);
@@ -36,6 +47,7 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
   const width = useRef(0);
   const pass = useRef({ startX: 0, last: -1, completed: false, moved: false });
   const next = nextUntimedWord(line);
+  const open = openUnit(line);
   const done = line.words.length > 0 && next < 0 && line.words.at(-1)?.end != null;
   const fontSize = line.background ? 22 : 28;
 
@@ -68,19 +80,23 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
       onSwipeEnd({ completed, moved });
     }), [onSwipeBegin, onSwipeComplete, onSwipeEnd, onSwipeEnter, onSwipeRetreat, plan]);
 
-  // Characters lit per word: live during a pass, otherwise from the saved timing.
+  // Characters lit per unit: live during a pass, otherwise from the saved timing.
   const litFor = (index: number) => lit != null
     ? Math.max(0, Math.min(chars[index].length, Math.floor(lit - plan.starts[index] + 1e-6)))
-    : line.words[index].end != null || (line.words[index].start != null && method === 'tap') ? chars[index].length : 0;
+    : line.words[index].end != null ? chars[index].length : 0;
 
   const text = <Text allowFontScaling={false} style={[styles.line, { fontSize, lineHeight: fontSize * 1.35 }, line.background && styles.adLib]}>
     {line.words.map((word, index) => {
+      // Tap mode: the unit being sung is blue; the next one to start is underlined.
+      if (method === 'tap' && lit == null && index === open) {
+        return <Text key={index}><Text style={styles.syncing}>{chars[index].join('')}</Text>{unitSeparator(line, index)}</Text>;
+      }
       const count = litFor(index);
-      const upcoming = method === 'tap' && index === next;
+      const upcoming = method === 'tap' && open < 0 && index === next;
       return <Text key={index}>
         {count ? <Text style={styles.lit}>{chars[index].slice(0, count).join('')}</Text> : null}
         <Text style={upcoming ? styles.next : undefined}>{chars[index].slice(count).join('')}</Text>
-        {index < line.words.length - 1 ? ' ' : ''}
+        {unitSeparator(line, index)}
       </Text>;
     })}
   </Text>;
@@ -93,8 +109,9 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
   const hint = method === 'swipe'
     ? lit != null ? 'Keep holding until the last word is lit, then let go.' : done ? 'Already synced. Slide to sync it again.'
       : 'Hold the bar and slide right as the words are sung. The shaded start syncs nothing; slide back to redo words; let go early to retry.'
-    : done ? 'Already synced. Tap to sync it again from the first word.'
-      : next < 0 ? 'Tap when the line ends' : `Tap when “${line.words[next].text.trim()}” starts`;
+    : done ? 'Already synced. Start or Commit syncs it again from the first word.'
+      : open >= 0 ? `Singing “${line.words[open].text.trim()}”: Commit when the next one starts, End if there is a pause.`
+        : next < 0 ? 'End when the line ends.' : `Start when “${line.words[next].text.trim()}” starts.`;
 
   return <View style={styles.pad}>
     {line.background ? <Text style={styles.badge}>AD-LIB</Text> : null}
@@ -111,8 +128,17 @@ export const WordPad = memo(function WordPad({ line, method, onTap, onSwipeBegin
           <View pointerEvents="none" style={[styles.thumb, { left: `${position * 100}%`, marginLeft: -position * THUMB }]} />
         </View>
       </GestureDetector>
-    </> : <Pressable accessibilityRole="button" accessibilityLabel={hint} onPressIn={onTap}
-      style={({ pressed }) => [styles.surface, styles.tapSurface, pressed && styles.surfacePressed]}>{text}</Pressable>}
+    </> : <>
+      <View style={styles.surface}>{text}</View>
+      <View style={styles.keys}>
+        {KEYS.map(({ key, label, hint: keyHint }) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}: ${keyHint}`}
+          onPressIn={key === 'F' ? onStart : key === 'G' ? onCommit : onEnd}
+          style={({ pressed }) => [styles.key, pressed && styles.surfacePressed]}>
+          <Text style={styles.keyLetter}>{key}</Text>
+          <Text style={styles.keyLabel}>{label}</Text>
+        </Pressable>)}
+      </View>
+    </>}
     <Text style={styles.hint}>{hint}</Text>
   </View>;
 });
@@ -123,12 +149,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(168,240,207,0.12)' },
   surface: { minHeight: 96, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 14, justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
-  tapSurface: { minHeight: 150 },
+  keys: { flexDirection: 'row', gap: 8 },
+  key: { flex: 1, height: 112, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingBottom: 10,
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
+  keyLetter: { flex: 1, textAlignVertical: 'center', paddingTop: 22, color: 'rgba(245,247,252,0.22)', fontSize: 34, fontWeight: '800' },
+  keyLabel: { color: Design.text, fontSize: 14, fontWeight: '700' },
   surfacePressed: { backgroundColor: 'rgba(168,240,207,0.14)', borderColor: Design.accent },
   line: { color: 'rgba(245,247,252,0.55)', fontWeight: '800' },
   adLib: { fontWeight: '600', fontStyle: 'italic' },
   lit: { color: Design.accent, backgroundColor: 'rgba(168,240,207,0.16)' },
   next: { color: Design.text, textDecorationLine: 'underline' },
+  syncing: { color: '#8EC5FF', backgroundColor: 'rgba(110,170,255,0.2)' },
   bar: { height: 64, borderRadius: 18, backgroundColor: '#000', justifyContent: 'center', paddingHorizontal: 0, overflow: 'hidden' },
   freeZone: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.07)' },
   dot: { position: 'absolute', top: 30, width: 4, height: 4, marginLeft: -2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },
