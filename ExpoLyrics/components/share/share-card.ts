@@ -8,7 +8,7 @@ import {
   ClipOp, Skia, TextAlign, TileMode,
   type SkCanvas, type SkImage, type SkParagraph, type SkTypefaceFontProvider,
 } from '@shopify/react-native-skia';
-import { lineGlow, scrollAt, wordProgress, type ShareLine } from '@/lib/share/share-timeline';
+import { lineGlow, wordProgress, type ShareLine } from '@/lib/share/share-timeline';
 
 export type ShareCardInput = {
   width: number;
@@ -18,7 +18,7 @@ export type ShareCardInput = {
   artist: string;
   lines: ShareLine[];
   fonts: SkTypefaceFontProvider;
-  /** 'picture': every line lit, sized to fit. 'video': lines scroll and light up word by word. */
+  /** 'picture': every line lit. 'video': the lines stay put and light up word by word, top to bottom. */
   mode: 'picture' | 'video';
 };
 
@@ -34,6 +34,8 @@ export type PreparedCard = {
 
 const FAMILY = ['SF Pro Display'];
 const DIM = 0.3;
+/** A line already sung stays half lit, so the highlight reads as moving down the card. */
+const SUNG = 0.6;
 
 function paragraph(fonts: SkTypefaceFontProvider, text: string, width: number, size: number, weight: number,
   color = 'white', { maxLines, align = TextAlign.Left }: { maxLines?: number; align?: TextAlign } = {}) {
@@ -93,7 +95,7 @@ function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, s: number) {
 
   const footer = paragraph(fonts, 'KineSync', width, 30 * s, 700, 'rgba(255,255,255,0.5)', { align: TextAlign.Center });
   footer.paint(canvas, 0, height - 110 * s);
-  return { lyricsTop: top + cover + 90 * s, lyricsBottom: height - 170 * s, pad };
+  return { lyricsTop: top + cover + 64 * s, lyricsBottom: height - 170 * s, pad };
 }
 
 function layoutLines(input: ShareCardInput, size: number, width: number, s: number) {
@@ -124,17 +126,12 @@ export function prepareCard(input: ShareCardInput): PreparedCard | null {
   const background = surface.makeImageSnapshot();
   const textWidth = width - pad * 2;
   const room = lyricsBottom - lyricsTop;
+  // Every picked line stays on the card (picture and video): shrink until they fit, right under the header.
   let items = layoutLines(input, 72 * s, textWidth, s);
-  if (input.mode === 'picture') {
-    // Shrink until every picked line fits, then center them.
-    for (let size = 68 * s; size >= 40 * s; size -= 4 * s) {
-      const last = items.at(-1);
-      if (!last || last.top + last.height <= room) break;
-      items = layoutLines(input, size, textWidth, s);
-    }
+  for (let size = 68 * s; size >= 36 * s; size -= 4 * s) {
     const last = items.at(-1);
-    const offset = last ? Math.max(0, (room - (last.top + last.height)) / 2) : 0;
-    items = items.map((item) => ({ ...item, top: item.top + offset }));
+    if (!last || last.top + last.height <= room) break;
+    items = layoutLines(input, size, textWidth, s);
   }
   return { width, height, mode: input.mode, background, area: { top: lyricsTop, bottom: lyricsBottom, left: pad }, items };
 }
@@ -173,8 +170,7 @@ function withAlpha(canvas: SkCanvas, alpha: number, draw: () => void) {
  */
 export function drawCard(canvas: SkCanvas, card: PreparedCard, time: number | null) {
   canvas.drawImage(card.background, 0, 0);
-  const { top, bottom, left } = card.area;
-  const s = card.width / 1080;
+  const { top, left } = card.area;
   if (time == null || card.mode === 'picture') {
     for (const item of card.items) {
       item.main.paint(canvas, left, top + item.top);
@@ -182,34 +178,23 @@ export function drawCard(canvas: SkCanvas, card: PreparedCard, time: number | nu
     }
     return;
   }
-  // Video: the active line sits a fifth of the way down and the list glides between lines.
-  const lines = card.items.map((item) => item.line);
-  const scroll = scrollAt(lines, time);
-  const base = Math.floor(scroll);
-  const next = Math.min(card.items.length - 1, base + 1);
-  const offset = (card.items[base]?.top ?? 0) + ((card.items[next]?.top ?? 0) - (card.items[base]?.top ?? 0)) * (scroll - base);
-  const anchor = top + (bottom - top) * 0.2;
-  const fade = 140 * s;
-  canvas.save();
-  canvas.clipRect(Skia.XYWHRect(0, top - 40 * s, card.width, bottom - top + 80 * s), ClipOp.Intersect, true);
+  // Video: the lines stay where they are; each lights up word by word as it is
+  // sung, then stays half lit, so the highlight moves down the card.
   for (const item of card.items) {
-    const y = anchor + item.top - offset;
-    if (y > bottom + 40 * s || y + item.height < top - 40 * s) continue;
-    // Lines fade out toward the edges of the lyrics area.
-    const edge = Math.max(0, Math.min(1, (y + item.height - (top - 40 * s)) / fade, (bottom + 40 * s - y) / fade));
-    const glow = lineGlow(item.line, time);
-    withAlpha(canvas, DIM * edge, () => item.main.paint(canvas, left, y));
-    if (glow > 0) {
+    const y = top + item.top;
+    const started = time >= item.line.start;
+    const lit = started ? lineGlow(item.line, time) + (1 - lineGlow(item.line, time)) * SUNG : 0;
+    withAlpha(canvas, DIM, () => item.main.paint(canvas, left, y));
+    if (lit > 0) {
       canvas.save();
       if (item.line.wordSynced) canvas.clipPath(sungPath(item, time, left, y), ClipOp.Intersect, true);
-      withAlpha(canvas, glow * edge, () => item.main.paint(canvas, left, y));
+      withAlpha(canvas, lit, () => item.main.paint(canvas, left, y));
       canvas.restore();
     }
     for (const extra of item.extras) {
-      withAlpha(canvas, (DIM + (0.7 - DIM) * glow) * edge, () => extra.paragraph.paint(canvas, left, y + extra.y));
+      withAlpha(canvas, DIM + (0.7 - DIM) * (started ? lit : 0), () => extra.paragraph.paint(canvas, left, y + extra.y));
     }
   }
-  canvas.restore();
 }
 
 /** A finished frame as an image (PNG export). */

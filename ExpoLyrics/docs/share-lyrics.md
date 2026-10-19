@@ -7,10 +7,11 @@ the share screen on the line playing now.
 - **Pick lines**: tap the first and the last line you want (four lines are
   picked to start). Translations are included when they are shown.
 - **Picture**: a 1080×1920 PNG with the blurred cover, the cover, title and
-  artist at the top, and the picked lines, sized to fit.
-- **Video** (Android): a silent 720×1280, 30 fps MP4 of the lines playing:
-  the list glides to each line as it starts and each word fills as it is
-  sung (line-synced lyrics light a whole line at once). Up to 60 seconds.
+  artist at the top, and the picked lines right under them, sized to fit.
+- **Video** (Android): a silent 720×1280, 30 fps MP4 with the same layout.
+  Every picked line stays on screen the whole time; each word fills as it is
+  sung and finished lines stay half lit, so the highlight moves down the card
+  (line-synced lyrics light a whole line at once). Up to 60 seconds.
 
 Both go out through the Android share sheet.
 

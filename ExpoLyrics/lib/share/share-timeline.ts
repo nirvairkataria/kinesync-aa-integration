@@ -26,8 +26,6 @@ export const MAX_VIDEO_MS = 60_000;
 /** The video starts a little before the first line and holds after the last. */
 export const VIDEO_LEAD_IN_MS = 700;
 export const VIDEO_TAIL_MS = 1200;
-/** How long the list takes to glide to the next line. */
-export const SCROLL_MS = 480;
 export const VIDEO_FPS = 30;
 
 const finite = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
@@ -77,19 +75,6 @@ export function activeLineAt(lines: ShareLine[], time: number) {
   let active = 0;
   lines.forEach((line, i) => { if (line.start <= time) active = i; });
   return active;
-}
-
-const easeOutCubic = (x: number) => 1 - (1 - x) ** 3;
-
-/**
- * Scroll position (in line index units) at `time`: it glides from the
- * previous line to the line that just started, over SCROLL_MS.
- */
-export function scrollAt(lines: ShareLine[], time: number) {
-  const active = activeLineAt(lines, time);
-  if (active === 0 || !lines.length) return 0;
-  const progress = Math.max(0, Math.min(1, (time - lines[active].start) / SCROLL_MS));
-  return active - 1 + easeOutCubic(progress);
 }
 
 /** How much of a word is sung at `time`, 0..1. */

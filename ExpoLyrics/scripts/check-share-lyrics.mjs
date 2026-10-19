@@ -46,11 +46,6 @@ assert.deepEqual([win.start, win.end], [1000 - T.VIDEO_LEAD_IN_MS, 5000 + T.VIDE
 assert.equal(T.frameCount(1000), T.VIDEO_FPS);
 assert.equal(T.activeLineAt(picked, 500), 0);
 assert.equal(T.activeLineAt(picked, 3200), 1);
-assert.equal(T.scrollAt(picked, 2999), 0);
-assert.equal(T.scrollAt(picked, 3000), 0, 'the glide starts as the line starts');
-assert.equal(T.scrollAt(picked, 3000 + T.SCROLL_MS), 1);
-assert.ok(T.scrollAt(picked, 3100) > 0 && T.scrollAt(picked, 3100) < 1);
-assert.equal(T.scrollAt(picked, 3100), T.scrollAt(picked, 3100), 'the same time always gives the same frame');
 assert.equal(T.wordProgress(picked[0].words[0], 1250), 0.5);
 assert.equal(T.lineGlow(picked[0], 1500), 1);
 assert.equal(T.lineGlow(picked[0], 2000 + 400), 0, 'a line fades out after it ends');
@@ -62,4 +57,13 @@ const player = readFileSync(path.join(root, 'app/(tabs)/index.tsx'), 'utf8');
 assert.match(player, /accessibilityLabel="Share lyrics"[^\n]*onPress=\{openShareLyrics\}/);
 assert.equal((player.match(/onOpenShareMenu=\{openShareLyrics\}/g) || []).length, 2);
 
-console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven scroll and word fill, share buttons.');
+// The encoder module's native code must be committed (android/ folders are ignored by default).
+const { execFileSync } = await import('node:child_process');
+for (const file of ['modules/kinesync-video-encoder/android/build.gradle',
+  'modules/kinesync-video-encoder/android/src/main/java/dev/kineticron/kinesync/videoencoder/KineSyncVideoEncoderModule.kt']) {
+  let ignored = true;
+  try { execFileSync('git', ['check-ignore', '-q', file], { cwd: root }); } catch { ignored = false; }
+  assert.equal(ignored, false, `${file} must not be git-ignored`);
+}
+
+console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven word fill, share buttons.');
