@@ -59,7 +59,17 @@ tap or slide, shows with a "·" between parts, and is exported as one word
 shares its time between the parts by letter count. "Split similar lines" gives
 every line with exactly the same words (main lines with main lines, ad-libs
 with ad-libs) the same splits; lines already split differently are left alone
-unless you tick "Include lines already split differently". Hold a row and choose "Adjust words" to fix single
+unless you tick "Include lines already split differently".
+
+"Guess this line" and "Whole song" (in the Syllables menu) split English and
+Hindi words for you, offline. English uses the US English TeX hyphenation
+patterns (the `hyphen` package, ISC) for dependable breaks, then spelling
+rules up to the syllable count from the `syllable` package (MIT), so
+"singing" becomes sing·ing and "somebody" some·bo·dy. Hindi in Devanagari
+splits between aksharas, except where the inherent "a" is not said: दिल stays
+whole, समझना becomes स·मझ·ना. Romanized Hindi ("Tum hi ho") goes through the
+English rules, so expect more fixing there. Words you already split are never
+changed, synced words keep their timing, and Undo takes a guess back. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Select
 several" picks more than one word of the line to move them together. "Hear it"

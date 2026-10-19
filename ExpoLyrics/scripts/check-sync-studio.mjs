@@ -15,6 +15,9 @@ const S = await import(`data:text/javascript;base64,${Buffer.from(bundled.output
 const swipeBundle = await build({ entryPoints: [path.join(root, 'lib/sync-studio/swipe.ts')], bundle: true, format: 'esm',
   platform: 'node', write: false, logLevel: 'silent' });
 const SW = await import(`data:text/javascript;base64,${Buffer.from(swipeBundle.outputFiles[0].text).toString('base64')}`);
+const syllableBundle = await build({ entryPoints: [path.join(root, 'lib/sync-studio/syllables.ts')], bundle: true, format: 'esm',
+  platform: 'node', write: false, logLevel: 'silent' });
+const SY = await import(`data:text/javascript;base64,${Buffer.from(syllableBundle.outputFiles[0].text).toString('base64')}`);
 const { lyricsToTtml } = require('../lib/lyrics-ttml-export.js');
 const { parseTtmlToLyrics, extractTtmlMetadata } = require('../lib/lyrics-ttml-import.js');
 
@@ -438,5 +441,22 @@ timedSplit = S.tapEnd(timedSplit, 0, 2100).project;
 const copiedSplit = S.applyTimingToMatchingLines(timedSplit, 0);
 assert.deepEqual(words(copiedSplit.project.lines[4]), [['say', 20000, 20300], ['some', 20300, 20700], ['thing', 20700, 21100]]);
 assert.equal(copiedSplit.project.lines[4].words[1].joinNext, true);
+
+// Guessed syllables: English (hyphenation patterns + spelling rules) and Hindi (aksharas, schwa deletion).
+const dotted = (text) => { const letters = SW.characters(text); let out = ''; let from = 0;
+  for (const at of SY.guessBreaks(text)) { out += `${letters.slice(from, at).join('')}·`; from = at; } return out + letters.slice(from).join(''); };
+for (const [word, expected] of [['something', 'some·thing'], ['beautiful,', 'beau·ti·ful,'], ['singing', 'sing·ing'], ['thing', 'thing'],
+  ['tonight', 'to·night'], ['somebody', 'some·bo·dy'], ['little', 'lit·tle'], ["baby's", "ba·by's"], ['love', 'love'], ['(yeah', '(yeah'],
+  ['दिल', 'दिल'], ['प्यार', 'प्यार'], ['समझना', 'स·मझ·ना'], ['जानता', 'जान·ता'], ['कहानी', 'क·हा·नी'], ['इश्क़', 'इश्क़'], ['हुए।', 'हु·ए।']]) {
+  assert.equal(dotted(word), expected, `guess for ${word}`);
+}
+let guessed = S.projectFromPlainText('Something beautiful\n(singing)\nसमझना दिल', meta);
+guessed = S.toggleSplit(guessed, 0, { from: 1, to: 1 }, 5);   // a hand-made split: beaut·iful
+const songGuess = SY.guessSongSyllables(guessed);
+assert.equal(songGuess.words, 3, 'something, singing, समझना (दिल has one syllable)');
+assert.deepEqual(songGuess.project.lines.map((row) => row.words.map((w) => w.text.trim()).join('|')),
+  ['Some|thing|beaut|iful', 'sing|ing', 'स|मझ|ना|दिल'], 'words already split are left alone');
+assert.equal(S.lineText(songGuess.project.lines[0]), 'Something beautiful', 'the text never changes');
+assert.equal(SY.guessLineSyllables(songGuess.project, 0).words, 0, 'guessing again changes nothing');
 
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');
