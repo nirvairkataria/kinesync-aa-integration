@@ -56,7 +56,10 @@ syllables"): pick a word, move the cursor with the arrows or tap a letter, and
 press "Split here" to make some·thing. Each part is then synced on its own by
 tap or slide, shows with a "·" between parts, and is exported as one word
 (Spicy's syllable spans, no space between them). Splitting a synced word
-shares its time between the parts by letter count. Hold a row and choose "Adjust words" to fix single
+shares its time between the parts by letter count. "Split similar lines" gives
+every line with exactly the same words (main lines with main lines, ad-libs
+with ad-libs) the same splits; lines already split differently are left alone
+unless you tick "Include lines already split differently". Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Select
 several" picks more than one word of the line to move them together. "Hear it"
@@ -64,7 +67,8 @@ plays exactly the picked words and pauses (no lead-in; Spotify may run a
 moment past the end because it pauses a little late).
 "Apply timing to all similar lines" copies a word-synced line's rhythm to every
 other line with exactly the same words (main lines match main lines, ad-libs
-match ad-libs); each keeps its own start. Lines already synced word by word are
+match ad-libs, however they are split); each keeps its own start and also gets
+this line's syllable splits. Lines already synced word by word are
 left alone unless you tick "Include lines that are already synced". A main line's end always covers its ad-lib, so the
 player never treats the end of the main words as an instrumental gap.
 

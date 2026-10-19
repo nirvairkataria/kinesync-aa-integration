@@ -460,25 +460,81 @@ export function shiftWords(project: StudioProject, index: number, wordIndices: n
     end: picked.has(last) && words[last].end != null ? words[last].end : target.end });
 }
 
-const sameWording = (a: StudioLine, b: StudioLine) => a.words.length === b.words.length &&
+/** The same units (and so the same syllable splits), word for word. */
+const sameSplits = (a: StudioLine, b: StudioLine) => a.words.length === b.words.length &&
   a.words.every((word, i) => word.text.trim() === b.words[i].text.trim());
 
+/** No syllable splits: the units are what the plain text would give. */
+export const isUnsplit = (lineValue: StudioLine) => sameSplits(lineValue, { ...lineValue, words: splitWords(lineText(lineValue)) });
+
 /**
- * Lines that could take this line's word timing: the exact same words, and the
- * same kind (main lines with main lines, ad-libs with ad-libs).
+ * Lines with exactly the same words as this one, however each is split into
+ * syllables, and of the same kind (main lines with main lines, ad-libs with
+ * ad-libs).
  */
 export function matchingLines(project: StudioProject, index: number) {
   const source = at(project, index);
   if (!source || source.instrumental || !source.words.length) return [];
+  const text = lineText(source);
   return project.lines.flatMap((row, i) => (i !== index && !row.instrumental && row.background === source.background &&
-    sameWording(row, source) ? [i] : []));
+    lineText(row) === text ? [i] : []));
 }
 
 /**
- * Copy this line's word-by-word rhythm to every exact match of the same kind.
- * Each match keeps its own place in the song (its first word, or its line
- * start); its words get the same spacing as this line. Matches with no timing
- * at all are skipped, since there is nowhere to put them.
+ * Re-split a line into `units` (same text, other syllable splits). Timing is
+ * kept letter by letter: a timed unit's span is shared among the letters, so
+ * a new unit starts and ends where its letters were sung.
+ */
+function resplitLine(lineValue: StudioLine, units: StudioWord[]): StudioLine {
+  const timeline: { start: number | null; end: number | null }[] = [];
+  for (const word of lineValue.words) {
+    const count = Math.max(1, characters(word.text).length);
+    for (let k = 0; k < count; k++) {
+      const span = word.start != null && word.end != null ? word.end - word.start : null;
+      timeline.push({
+        start: k === 0 ? word.start : span != null ? clampTime(word.start! + (span * k) / count) : null,
+        end: k === count - 1 ? word.end : span != null ? clampTime(word.start! + (span * (k + 1)) / count) : null,
+      });
+    }
+  }
+  let cursor = 0;
+  const words = units.map((unit) => {
+    const count = Math.max(1, characters(unit.text).length);
+    const first = timeline[cursor];
+    const last = timeline[cursor + count - 1];
+    cursor += count;
+    return { text: unit.text, start: first?.start ?? null, end: last?.end ?? null, ...(unit.joinNext ? { joinNext: true } : {}) };
+  });
+  return { ...lineValue, words };
+}
+
+/**
+ * "Split similar lines": give every match this line's syllable splits.
+ * Matches split some other way keep their splits unless `includeDifferent`.
+ */
+export function copySplitsToMatchingLines(project: StudioProject, index: number, { includeDifferent = false }: { includeDifferent?: boolean } = {}) {
+  const source = at(project, index);
+  if (!source) return { project, applied: 0, same: 0, keptDifferent: 0 };
+  let next = project;
+  let applied = 0;
+  let same = 0;
+  let keptDifferent = 0;
+  for (const i of matchingLines(project, index)) {
+    const row = next.lines[i];
+    if (sameSplits(row, source)) { same += 1; continue; }
+    if (!includeDifferent && !isUnsplit(row)) { keptDifferent += 1; continue; }
+    next = replaceLine(next, i, resplitLine(row, source.words));
+    applied += 1;
+  }
+  return { project: next, applied, same, keptDifferent };
+}
+
+/**
+ * Copy this line's word-by-word rhythm (and its syllable splits) to every
+ * exact match of the same kind. Each match keeps its own place in the song
+ * (its first word, or its line start); its words get the same spacing as this
+ * line. Matches with no timing at all are skipped, since there is nowhere to
+ * put them.
  */
 export function applyTimingToMatchingLines(project: StudioProject, index: number, { includeSynced = false }: { includeSynced?: boolean } = {}) {
   const source = at(project, index);
@@ -495,8 +551,8 @@ export function applyTimingToMatchingLines(project: StudioProject, index: number
     if (!includeSynced && isLineWordSynced(row)) { keptSynced += 1; continue; }
     const anchor = row.words[0]?.start ?? row.start;
     if (anchor == null) { skipped += 1; continue; }
-    const words = row.words.map((word, k) => ({ ...word,
-      start: clampTime(anchor + source.words[k].start! - origin), end: clampTime(anchor + source.words[k].end! - origin) }));
+    const words = source.words.map((word) => ({ text: word.text, start: clampTime(anchor + word.start! - origin),
+      end: clampTime(anchor + word.end! - origin), ...(word.joinNext ? { joinNext: true } : {}) }));
     next = replaceLine(next, i, { ...row, words, start: anchor, end: clampTime(anchor + sourceEnd - origin), flagged: false });
     applied += 1;
   }

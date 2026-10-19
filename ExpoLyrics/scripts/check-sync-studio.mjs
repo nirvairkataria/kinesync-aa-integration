@@ -413,4 +413,30 @@ assert.equal(S.tapEnd(S.projectFromPlainText('x', meta), 0, 10).ended, false, 'H
 const lastEnd = S.tapEnd(S.tapWord(S.tapWord(S.projectFromPlainText('a b', meta), 0, 100).project, 0, 300).project, 0, 900);
 assert.deepEqual([lastEnd.ended, lastEnd.finished, lastEnd.project.lines[0].end], [true, true, 900], 'H on the last unit finishes the line');
 
+// Split similar lines: same text, however split; lines split differently kept unless included.
+let sim = S.projectFromPlainText('say something\nsay something\nsay something\n(say something)\nsay something', meta);
+sim = S.toggleSplit(sim, 0, { from: 1, to: 1 }, 4);            // line 0: say some·thing
+sim = S.toggleSplit(sim, 2, { from: 1, to: 1 }, 2);            // line 2: say so·mething (different)
+for (const t of [5000, 5600, 6000]) sim = S.tapWord(sim, 1, t).project; // line 1 unsplit, word-synced (third tap ends it)
+assert.deepEqual(S.matchingLines(sim, 0), [1, 2, 4], 'split differently still matches; the ad-lib does not');
+const units = (row) => row.words.map((w) => w.text.trim()).join('|');
+const splitCopy = S.copySplitsToMatchingLines(sim, 0);
+assert.deepEqual([splitCopy.applied, splitCopy.same, splitCopy.keptDifferent], [2, 0, 1]);
+assert.equal(units(splitCopy.project.lines[1]), 'say|some|thing');
+assert.equal(units(splitCopy.project.lines[2]), 'say|so|mething', 'split differently: kept');
+assert.equal(units(splitCopy.project.lines[4]), 'say|some|thing');
+assert.deepEqual(words(splitCopy.project.lines[1]).slice(1), [['some', 5600, 5778], ['thing', 5778, 6000]], 'synced timing shared by letters (4 of 9)');
+assert.equal(S.isLineWordSynced(splitCopy.project.lines[1]), true);
+const splitAll = S.copySplitsToMatchingLines(sim, 0, { includeDifferent: true });
+assert.equal(splitAll.applied, 3);
+assert.equal(units(splitAll.project.lines[2]), 'say|some|thing', 'ticked: different splits replaced');
+assert.equal(S.copySplitsToMatchingLines(splitAll.project, 0).same, 3, 'already split this way');
+// Copying timing from a split line also copies its splits.
+let timedSplit = S.markLineStart(sim, 4, 20000);
+for (const t of [1000, 1300, 1700]) timedSplit = S.tapWord(timedSplit, 0, t).project;
+timedSplit = S.tapEnd(timedSplit, 0, 2100).project;
+const copiedSplit = S.applyTimingToMatchingLines(timedSplit, 0);
+assert.deepEqual(words(copiedSplit.project.lines[4]), [['say', 20000, 20300], ['some', 20300, 20700], ['thing', 20700, 21100]]);
+assert.equal(copiedSplit.project.lines[4].words[1].joinNext, true);
+
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');

@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  endLastWord, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  endLastWord, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { characters } from '@/lib/sync-studio/swipe';
@@ -64,7 +64,7 @@ export default function SyncStudioScreen() {
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [adLibPicker, setAdLibPicker] = useState<number | null>(null);
-  const [applySimilar, setApplySimilar] = useState<number | null>(null);
+  const [similar, setSimilar] = useState<{ index: number; kind: SimilarKind } | null>(null);
   const [wordTimer, setWordTimer] = useState<number | null>(null);
   const [lineTimer, setLineTimer] = useState<number | null>(null);
   const [syllables, setSyllables] = useState<number | null>(null);
@@ -103,6 +103,15 @@ export default function SyncStudioScreen() {
   }, [cursor, project]);
 
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
+
+  /** "Apply timing to all similar lines" / "Split similar lines": confirm first, or say there are none. */
+  const openSimilar = useCallback((index: number, kind: SimilarKind) => {
+    const current = projectRef.current;
+    const row = current?.lines[index];
+    if (!current || !row) return;
+    if (matchingLines(current, index).length) setSimilar({ index, kind });
+    else Alert.alert('No similar lines', `No other ${row.background ? 'ad-lib' : 'main line'} has exactly the same words.`);
+  }, [projectRef]);
 
   /** Back from the preview: the editor opens on the line playing now. */
   const backToEdit = useCallback(() => {
@@ -497,22 +506,27 @@ export default function SyncStudioScreen() {
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
       onWordTimes={(index) => setWordTimer(index)}
-      onApplySimilar={(index) => {
-        const row = project.lines[index];
-        if (matchingLines(project, index).length) setApplySimilar(index);
-        else Alert.alert('No similar lines', `No other ${row.background ? 'ad-lib' : 'main line'} has exactly the same words.`);
-      }}
+      onApplySimilar={(index) => openSimilar(index, 'timing')}
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
     <WordTimingModal index={wordTimer} project={project} apply={apply} onClose={() => setWordTimer(null)} />
-    <SyllableModal index={syllables} project={project} apply={apply} onClose={() => setSyllables(null)} />
+    <SyllableModal index={syllables} project={project} apply={apply} onClose={() => setSyllables(null)}
+      onSplitSimilar={(index) => { setSyllables(null); openSimilar(index, 'splits'); }} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
-    <ApplySimilarModal index={applySimilar} project={project} onClose={() => setApplySimilar(null)} onConfirm={(index, includeSynced) => {
-      let result = { applied: 0, skipped: 0, keptSynced: 0 };
-      apply((p) => { const out = applyTimingToMatchingLines(p, index, { includeSynced }); result = out; return out.project; });
-      setApplySimilar(null);
-      setNotice(`Timing applied to ${result.applied} ${result.applied === 1 ? 'line' : 'lines'}${result.skipped ? `; ${result.skipped} with no start yet skipped` : ''}.`);
+    <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)} onConfirm={({ index, kind }, include) => {
+      let applied = 0;
+      let skipped = 0;
+      apply((p) => {
+        const out = kind === 'timing' ? applyTimingToMatchingLines(p, index, { includeSynced: include })
+          : copySplitsToMatchingLines(p, index, { includeDifferent: include });
+        applied = out.applied;
+        skipped = 'skipped' in out ? out.skipped : 0;
+        return out.project;
+      });
+      setSimilar(null);
+      const lines = `${applied} ${applied === 1 ? 'line' : 'lines'}`;
+      setNotice(kind === 'timing' ? `Timing applied to ${lines}${skipped ? `; ${skipped} with no start yet skipped` : ''}.` : `Split ${lines} like this one.`);
     }} />
     <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
       onConfirm={(index, from, to) => { apply((p) => extractAdLib(p, index, from, to)); setAdLibPicker(null); setNotice('Moved to an ad-lib below the line. Timing kept.'); }} />
@@ -810,8 +824,9 @@ function WordTimingModal({ index, project, apply, onClose }: {
  * (or tap a letter) and split it there, as some·thing. Each part is synced on
  * its own and exported as one word.
  */
-function SyllableModal({ index, project, apply, onClose }: {
+function SyllableModal({ index, project, apply, onClose, onSplitSimilar }: {
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
+  onSplitSimilar: (index: number) => void;
 }) {
   const row = index != null ? project.lines[index] : null;
   const groups = useMemo(() => (row ? wordGroups(row) : []), [row]);
@@ -876,7 +891,12 @@ function SyllableModal({ index, project, apply, onClose }: {
           </Button>
         </View>
         <Text style={styles.dockHint}>Move the cursor with the arrows or tap a letter to put it after that letter. Each part is synced on its own (tap or slide) and still exported as one word. A synced word keeps its time, shared between the parts.</Text>
-        <Button style={styles.primary} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex]} onPress={() => onSplitSimilar(index)}>
+            <Ionicons name="copy-outline" size={16} color={Design.text} /><Text style={styles.buttonText}>Split similar lines</Text>
+          </Button>
+          <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+        </View>
       </Pressable>
     </Pressable>
   </Modal>;
@@ -949,40 +969,67 @@ function AdLibPicker({ index, project, onClose, onConfirm }: {
   </Modal>;
 }
 
+type SimilarKind = 'timing' | 'splits';
+
 /**
- * Confirm copying a line's word timing to every line with exactly the same
- * words. Lines already synced word by word are left alone unless ticked.
+ * Confirm copying a line's word timing ("Apply timing to all similar lines")
+ * or its syllable splits ("Split similar lines") to every line with exactly
+ * the same words. The checkbox brings in lines that already have their own:
+ * synced lines for timing, lines split differently for splits.
  */
-function ApplySimilarModal({ index, project, onClose, onConfirm }: {
-  index: number | null; project: StudioProject; onClose: () => void; onConfirm: (index: number, includeSynced: boolean) => void;
+function SimilarLinesModal({ request, project, onClose, onConfirm }: {
+  request: { index: number; kind: SimilarKind } | null; project: StudioProject; onClose: () => void;
+  onConfirm: (request: { index: number; kind: SimilarKind }, include: boolean) => void;
 }) {
-  const [includeSynced, setIncludeSynced] = useState(false);
-  useEffect(() => { if (index != null) setIncludeSynced(false); }, [index]);
-  const row = index != null ? project.lines[index] : null;
-  if (!row || index == null) return null;
-  const matches = matchingLines(project, index).map((i) => project.lines[i]);
-  const synced = matches.filter(isLineWordSynced).length;
-  const untimed = matches.filter((line) => !isLineWordSynced(line) && line.words[0]?.start == null && line.start == null).length;
-  const changing = matches.length - untimed - (includeSynced ? 0 : synced);
-  const kind = (count: number) => row.background ? (count === 1 ? 'ad-lib' : 'ad-libs') : (count === 1 ? 'line' : 'lines');
+  const [include, setInclude] = useState(false);
+  useEffect(() => { if (request) setInclude(false); }, [request]);
+  const row = request ? project.lines[request.index] : null;
+  if (!row || !request) return null;
+  const { index, kind } = request;
+  const matches = matchingLines(project, index).length;
+  const noun = (count: number) => row.background ? (count === 1 ? 'ad-lib' : 'ad-libs') : (count === 1 ? 'line' : 'lines');
+  // Dry runs give the counts for both checkbox states.
+  let changing: number;
+  let own: number;
+  let notes = '';
+  if (kind === 'timing') {
+    const base = applyTimingToMatchingLines(project, index);
+    own = base.keptSynced;
+    changing = include ? applyTimingToMatchingLines(project, index, { includeSynced: true }).applied : base.applied;
+    if (base.skipped) notes = ` ${base.skipped} with no start yet will be skipped (give them a start in the Lines stage first).`;
+  } else {
+    const base = copySplitsToMatchingLines(project, index);
+    own = base.keptDifferent;
+    changing = include ? copySplitsToMatchingLines(project, index, { includeDifferent: true }).applied : base.applied;
+    if (base.same) notes = ` ${base.same} already split this way.`;
+  }
+  const copy = kind === 'timing' ? {
+    title: 'Apply word-by-word timing to all lines with the same words',
+    summary: `${matches} other ${noun(matches)} with exactly “${lineText(row)}”. Each keeps its own start and gets this line's word rhythm and syllable splits.`,
+    check: 'Include lines that are already synced',
+    allOwn: 'every match is already synced. Tick the box to overwrite them',
+  } : {
+    title: 'Split all lines with the same words like this one',
+    summary: `${matches} other ${noun(matches)} with exactly “${lineText(row)}”. They get this line's syllable splits; synced ones keep their timing, shared between the parts.`,
+    check: 'Include lines already split differently',
+    allOwn: 'the other matches are split differently. Tick the box to replace their splits',
+  };
   return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
-        <Text style={styles.sheetTitle}>Apply word-by-word timing to all lines with the same words</Text>
-        <Text style={styles.dockHint}>{`${matches.length} other ${kind(matches.length)} with exactly “${lineText(row)}”. Each keeps its own start and gets this line's word rhythm.`}</Text>
-        <Pressable onPress={() => setIncludeSynced((value) => !value)} style={styles.checkRow}
-          accessibilityRole="checkbox" accessibilityState={{ checked: includeSynced }}>
-          <Ionicons name={includeSynced ? 'checkbox' : 'square-outline'} size={22} color={includeSynced ? Design.accent : Design.muted} />
-          <Text style={[styles.buttonText, styles.flex]}>Include lines that are already synced{synced ? ` (${synced})` : ''}</Text>
+        <Text style={styles.sheetTitle}>{copy.title}</Text>
+        <Text style={styles.dockHint}>{copy.summary}</Text>
+        <Pressable onPress={() => setInclude((value) => !value)} style={styles.checkRow}
+          accessibilityRole="checkbox" accessibilityState={{ checked: include }}>
+          <Ionicons name={include ? 'checkbox' : 'square-outline'} size={22} color={include ? Design.accent : Design.muted} />
+          <Text style={[styles.buttonText, styles.flex]}>{copy.check}{own ? ` (${own})` : ''}</Text>
         </Pressable>
-        <Text style={styles.dockHint}>{changing
-          ? `${changing} ${kind(changing)} will change.`
-          : `Nothing to change${synced && !includeSynced ? ': every match is already synced. Tick the box to overwrite them' : ''}.`}
-          {untimed ? ` ${untimed} with no start yet will be skipped (give them a start in the Lines stage first).` : ''}</Text>
+        <Text style={styles.dockHint}>{changing ? `${changing} ${noun(changing)} will change.`
+          : `Nothing to change${own && !include ? `: ${copy.allOwn}` : ''}.`}{notes}</Text>
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
           <Button style={[styles.primary, styles.flex, !changing && styles.disabled]} disabled={!changing}
-            onPress={() => onConfirm(index, includeSynced)}><Text style={styles.primaryText}>Apply</Text></Button>
+            onPress={() => onConfirm(request, include)}><Text style={styles.primaryText}>Apply</Text></Button>
         </View>
       </Pressable>
     </Pressable>
