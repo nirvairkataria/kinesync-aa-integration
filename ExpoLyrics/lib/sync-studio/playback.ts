@@ -72,6 +72,7 @@ export const songIsPlaying = () => (player ? player.playing : usePlaybackStore.g
 /** Seek the song; the clock moves at once and the source catches up. */
 export function seekSong(positionMs: number) {
   const target = Math.max(0, Math.round(positionMs));
+  stopSongRange();
   if (player) { player.currentTime = target / 1000; refreshAnchor(); return; }
   usePlaybackStore.setState({ anchorPositionMs: target, anchorTimestampMs: Date.now(), anchorMonotonicMs: monotonicNow(), playbackPosition: target });
   controls?.seekTo(target);
@@ -84,3 +85,26 @@ export function toggleSong() {
 export function playSong() { if (!songIsPlaying()) toggleSong(); }
 export function pauseSong() { if (songIsPlaying()) toggleSong(); }
 export const hasSongControls = () => player != null || controls != null;
+
+let rangeTimer: ReturnType<typeof setInterval> | null = null;
+/** Stop a "Hear it" range early (another seek or play takes over). */
+export function stopSongRange() {
+  if (rangeTimer) clearInterval(rangeTimer);
+  rangeTimer = null;
+}
+/**
+ * "Hear it": play exactly from `startMs` and pause at `endMs`, no lead-in.
+ * Spotify reacts to pause a moment late, so a little more may be heard there.
+ */
+export function playSongRange(startMs: number, endMs: number) {
+  stopSongRange();
+  seekSong(startMs);
+  playSong();
+  // Safety net when the clock never moves (the song failed to start).
+  const giveUpAt = Date.now() + Math.max(0, endMs - startMs) + 5000;
+  rangeTimer = setInterval(() => {
+    if (songPositionMs() < endMs && Date.now() < giveUpAt) return;
+    stopSongRange();
+    pauseSong();
+  }, 20);
+}

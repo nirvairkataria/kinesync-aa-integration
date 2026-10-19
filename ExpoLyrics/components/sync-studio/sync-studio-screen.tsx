@@ -18,10 +18,10 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  markLineEnd, markLineStart, nextIndexToSync, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  endLastWord, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
-import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs,
+import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, playSongRange, seekSong, setLocalRate, songIsPlaying, songPositionMs,
   toggleSong, useLocalAudio } from '@/lib/sync-studio/playback';
 import { usePlaybackStore } from '@/store/playback-store';
 
@@ -65,6 +65,7 @@ export default function SyncStudioScreen() {
   const [adLibPicker, setAdLibPicker] = useState<number | null>(null);
   const [applySimilar, setApplySimilar] = useState<number | null>(null);
   const [wordTimer, setWordTimer] = useState<number | null>(null);
+  const [lineTimer, setLineTimer] = useState<number | null>(null);
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** Row to bring into view once the list has laid it out (returning from the preview). */
   const pendingScroll = useRef<number | null>(null);
@@ -186,6 +187,12 @@ export default function SyncStudioScreen() {
   // The first tap on a line that already has timing starts it over.
   const tappingRow = useRef(-1);
   useEffect(() => { tappingRow.current = -1; }, [cursor]);
+  /** Tap mode: the line finished last, and the one whose end is still open (no end mark). */
+  const previousRow = useRef(-1);
+  const openEndRow = useRef(-1);
+  const [canMarkEnd, setCanMarkEnd] = useState(false);
+  const projectOpen = project != null;
+  useEffect(() => { previousRow.current = -1; openEndRow.current = -1; setCanMarkEnd(false); }, [projectOpen, stage, settings.wordMethod]);
   const tapNextWord = useCallback(() => {
     const current = projectRef.current;
     const row = current?.lines[cursor];
@@ -193,14 +200,41 @@ export default function SyncStudioScreen() {
     tick();
     const restart = tappingRow.current !== cursor && row.words.some((word) => word.start != null);
     tappingRow.current = cursor;
+    const time = capture();
     let finished = false;
+    let openEnd = false;
     apply((p) => {
-      const result = tapWord(restart ? clearLineWords(p, cursor) : p, cursor, capture());
+      let base = restart ? clearLineWords(p, cursor) : p;
+      // A main line's first word ends the line left open before it (unless marked already).
+      const open = openEndRow.current;
+      const lastOpen = base.lines[open]?.words.at(-1);
+      if (open >= 0 && open !== cursor && !row.background && nextUntimedWord(base.lines[cursor]) === 0
+        && lastOpen?.start != null && lastOpen.end == null && time > lastOpen.start) {
+        base = endLastWord(base, open, time);
+        openEndRow.current = -1;
+      }
+      const result = tapWord(base, cursor, time);
       finished = result.finished;
+      openEnd = Boolean(result.openEnd);
       return result.project;
     });
-    if (finished) { tappingRow.current = -1; setTimeout(advanceWords, 220); }
+    if (finished) {
+      tappingRow.current = -1;
+      previousRow.current = cursor;
+      if (openEnd) openEndRow.current = cursor;
+      setCanMarkEnd(true);
+      setTimeout(advanceWords, 220);
+    }
   }, [advanceWords, apply, capture, cursor, projectRef]);
+
+  /** Tap mode: the line just finished ends now (the singer stopped before the next line). */
+  const markEndOfPrevious = useCallback(() => {
+    const index = previousRow.current;
+    if (index < 0 || !projectRef.current?.lines[index]) return;
+    tick();
+    apply((p) => endLastWord(p, index, capture()));
+    if (openEndRow.current === index) openEndRow.current = -1;
+  }, [apply, capture, projectRef]);
 
   /** Words stage on an instrumental break: tap when it starts, then move on. */
   const tapInstrumental = useCallback(() => {
@@ -428,14 +462,21 @@ export default function SyncStudioScreen() {
         </> : current ? <>
           <WordPad line={current} method={settings.wordMethod} onTap={tapNextWord}
             onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} />
-          {settings.wordMethod === 'tap' ? <Button style={styles.secondary} onPress={restartTapLine} accessibilityLabel="Restart this line">
-            <Ionicons name="refresh" size={18} color={Design.text} /><Text style={styles.buttonText}>Restart line</Text>
-          </Button> : null}
+          {settings.wordMethod === 'tap' ? <View style={styles.row}>
+            <Button style={[styles.secondary, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
+              <Ionicons name="refresh" size={18} color={Design.text} /><Text style={styles.buttonText}>Restart line</Text>
+            </Button>
+            <Button style={[styles.secondary, styles.flex, !canMarkEnd && styles.disabled]} disabled={!canMarkEnd} onPress={markEndOfPrevious}
+              accessibilityLabel="Mark the end of the previous line now">
+              <Ionicons name="stop-circle-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Mark end of previous</Text>
+            </Button>
+          </View> : null}
         </> : null}
       </View>
     </View>}
 
-    <LineMenu index={lineMenu} project={project} onClose={() => setLineMenu(null)} apply={apply}
+    <LineMenu index={lineMenu} project={project} stage={stage} onClose={() => setLineMenu(null)} apply={apply}
+      onLineTiming={(index) => setLineTimer(index)}
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
@@ -449,6 +490,7 @@ export default function SyncStudioScreen() {
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
     <WordTimingModal index={wordTimer} project={project} apply={apply} onClose={() => setWordTimer(null)} />
+    <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
     <ApplySimilarModal index={applySimilar} project={project} onClose={() => setApplySimilar(null)} onConfirm={(index, includeSynced) => {
       let result = { applied: 0, skipped: 0, keptSynced: 0 };
       apply((p) => { const out = applyTimingToMatchingLines(p, index, { includeSynced }); result = out; return out.project; });
@@ -600,8 +642,8 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onApplySimilar }: {
-  index: number | null; project: StudioProject; onClose: () => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
+function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onApplySimilar }: {
+  index: number | null; project: StudioProject; stage: StudioStage; onClose: () => void; onLineTiming: (index: number) => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
   onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void; onApplySimilar: (index: number) => void;
 }) {
@@ -615,7 +657,9 @@ function LineMenu({ index, project, onClose, apply, onEditText, onInsert, onClea
         <MenuItem icon="create-outline" label={instrumental ? 'Turn into a lyric line' : 'Edit text'} onPress={act(() => onEditText(index))} />
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
-        {!instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
+        {stage === 'lines'
+          ? <MenuItem icon="time-outline" label="Adjust timing" onPress={act(() => onLineTiming(index))} />
+          : !instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
         {!instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
@@ -697,6 +741,9 @@ function WordTimingModal({ index, project, apply, onClose }: {
   const choose = (i: number) => setSelected((current) => !several ? [i]
     : current.includes(i) ? (current.length > 1 ? current.filter((x) => x !== i) : current) : [...current, i].sort((a, b) => a - b));
   const earliest = picked.map((i) => row.words[i].start).filter((v): v is number => v != null).sort((a, b) => a - b)[0] ?? null;
+  // Hear exactly the picked words: an open end runs to the next word's start, or the line's end.
+  const endOf = (i: number) => row.words[i].end ?? row.words[i + 1]?.start ?? row.end ?? (row.words[i].start ?? 0) + 1000;
+  const latest = picked.filter((i) => row.words[i].start != null).map(endOf).sort((a, b) => b - a)[0] ?? null;
   return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
@@ -729,7 +776,38 @@ function WordTimingModal({ index, project, apply, onClose }: {
         </> : null}
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex, earliest == null && styles.disabled]} disabled={earliest == null}
-            onPress={() => { if (earliest != null) { seekSong(Math.max(0, earliest - 1000)); playSong(); } }}>
+            onPress={() => { if (earliest != null && latest != null) playSongRange(earliest, Math.max(earliest + 100, latest)); }}>
+            <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
+          </Button>
+          <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  </Modal>;
+}
+
+/** Lines stage → "Adjust timing": type or nudge the line's start and end, and hear just that line. */
+function LineTimingModal({ index, project, apply, onClose }: {
+  index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
+}) {
+  const row = index != null ? project.lines[index] : null;
+  if (!row || index == null) return null;
+  const start = rowStart(row);
+  const end = row.end ?? row.words.at(-1)?.end ?? null;
+  const wordSynced = row.words.some((word) => word.start != null);
+  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
+      <View style={styles.sheet}>
+        <Text style={styles.sheetTitle} numberOfLines={2}>{row.instrumental ? '♪ Instrumental' : lineText(row)}</Text>
+        <TimeField key={`${index}-start`} label="Starts" value={start} onChange={(value) => apply((p) => setLineTiming(p, index, { start: value }))} />
+        {row.instrumental ? null : <TimeField key={`${index}-end`} label="Ends" value={end} onChange={(value) => apply((p) => setLineTiming(p, index, { end: value }))} />}
+        <Text style={styles.dockHint}>{wordSynced
+          ? 'This line is word-synced: a new start moves the whole line, keeping its word rhythm. Tap a time to type one (like 2:08.00).'
+          : 'Tap a time to type one (like 2:08.00), or nudge it.'}</Text>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex, start == null && styles.disabled]} disabled={start == null}
+            onPress={() => { if (start != null) playSongRange(start, end ?? start + 4000); }}>
             <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
           </Button>
           <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>

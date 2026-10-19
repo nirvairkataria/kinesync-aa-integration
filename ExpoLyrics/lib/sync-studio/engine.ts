@@ -116,8 +116,11 @@ export function projectFromLyrics(lyrics: LyricLine[], meta: StudioMeta): Studio
     const start = finite(source.lineStartTime) ? source.lineStartTime : null;
     const end = finite(source.lineEndTime) && source.lineEndTime > (start ?? -1) ? source.lineEndTime : null;
     const words = wordsFromSyllables(source.syllables || [], start, end);
-    // An empty or "♪" line is an instrumental break; so is a long gap between lines.
-    if (!words.length || isInstrumentalText(words.map((word) => word.text).join(''))) {
+    const background = source.backgroundSyllables || [];
+    const hasAdLib = background.some((syllable) => String(syllable?.text || '').trim());
+    // An empty or "♪" line is an instrumental break; so is a long gap between
+    // lines. A line with only an ad-lib (a song opening on one) is not.
+    if ((!words.length && !hasAdLib) || (words.length && isInstrumentalText(words.map((word) => word.text).join('')))) {
       if (start != null) { lines.push(instrumentalRow({ start })); coveredEnd = start; }
       continue;
     }
@@ -129,8 +132,7 @@ export function projectFromLyrics(lyrics: LyricLine[], meta: StudioMeta): Studio
       lines.push(line(words, { start, end, oppositeAligned: source.oppositeAligned || undefined,
         translatedText: source.translatedText || undefined }));
     }
-    const background = source.backgroundSyllables || [];
-    if (background.some((syllable) => String(syllable?.text || '').trim())) {
+    if (hasAdLib) {
       const bgStart = finite(background[0]?.startTime) ? background[0].startTime : null;
       const bgEnd = finite(background.at(-1)?.endTime) ? background.at(-1)!.endTime : null;
       const bgWords = wordsFromSyllables(background, bgStart, bgEnd)
@@ -167,7 +169,11 @@ export function markLineStart(project: StudioProject, index: number, time: numbe
   if (!target) return project;
   const t = clampTime(time);
   const lines = project.lines.slice();
-  lines[index] = { ...target, start: t, end: target.end != null && target.end > t ? target.end : null };
+  // A word-synced line shows its first word's time, so the whole line moves
+  // with the new start (rhythm kept); otherwise the start alone changes.
+  const anchor = target.words[0]?.start;
+  lines[index] = anchor != null ? { ...shiftLine(project, index, t - anchor).lines[index], start: t }
+    : { ...target, start: t, end: target.end != null && target.end > t ? target.end : null };
   const previous = target.background ? -1 : previousLeadIndex(project, index);
   const before = lines[previous];
   if (before && before.start != null && before.start < t && (before.end == null || before.end > t)) {
@@ -194,28 +200,66 @@ export function isLineWordSynced(lineValue: StudioLine) {
 }
 
 /**
- * Tap mode. Each tap starts the next word and ends the one before it. After the
- * last word has started, one more tap ends the line.
+ * Tap mode. Each tap starts the next word and ends the one before it. The tap
+ * on the last word finishes the line: it ends at the line's end mark (from the
+ * Lines stage) when there is one, otherwise its end stays open (`openEnd`)
+ * until "Mark end of previous" or the next line's first word closes it.
+ * A tap on a line whose words have all started ends it.
  */
-export function tapWord(project: StudioProject, index: number, time: number): { project: StudioProject; finished: boolean } {
+export function tapWord(project: StudioProject, index: number, time: number): { project: StudioProject; finished: boolean; openEnd?: boolean } {
   const target = at(project, index);
   if (!target || !target.words.length) return { project, finished: false };
   const t = clampTime(time);
   const words = target.words.slice();
   const next = nextUntimedWord(target);
+  const last = words.length - 1;
   if (next < 0) {
-    const last = words.length - 1;
     if (words[last].end != null) return { project, finished: true };
-    const end = Math.max((words[last].start ?? t) + MIN_WORD_MS, t);
-    words[last] = { ...words[last], end };
-    return { project: replaceLine(project, index, { ...target, words, end: Math.max(end, target.end ?? 0), flagged: false }), finished: true };
+    return { project: endLastWord(project, index, t), finished: true };
   }
   const previousStart = next > 0 ? words[next - 1].start ?? 0 : -Infinity;
   const start = Math.max(t, previousStart + MIN_WORD_MS);
-  words[next] = { ...words[next], start, end: null };
+  const endMark = next === last && target.end != null && target.end >= start + MIN_WORD_MS ? target.end : null;
+  words[next] = { ...words[next], start, end: endMark };
   if (next > 0) words[next - 1] = { ...words[next - 1], end: start };
   // The first word's tap is more precise than a line-stage tap: it becomes the line start.
-  return { project: replaceLine(project, index, { ...target, words, start: next === 0 ? start : target.start ?? start }), finished: false };
+  const updated = { ...target, words, start: next === 0 ? start : target.start ?? start, ...(endMark != null ? { flagged: false } : {}) };
+  return { project: replaceLine(project, index, updated), finished: next === last, ...(next === last && endMark == null ? { openEnd: true } : {}) };
+}
+
+/** The line's last word (and so the line) ends here: "Mark end of previous", or the next line starting. */
+export function endLastWord(project: StudioProject, index: number, time: number) {
+  const target = at(project, index);
+  const lastWord = target?.words.at(-1);
+  if (!target || !lastWord || lastWord.start == null) return project;
+  const end = Math.max(lastWord.start + MIN_WORD_MS, clampTime(time));
+  const words = target.words.slice();
+  words[words.length - 1] = { ...lastWord, end };
+  return replaceLine(project, index, { ...target, words, end, flagged: false });
+}
+
+/** Lines stage "Adjust timing": set a line's start and end by hand. */
+export function setLineTiming(project: StudioProject, index: number, timing: { start?: number | null; end?: number | null }) {
+  const target = at(project, index);
+  if (!target) return project;
+  if ('start' in timing && timing.start != null && Number.isFinite(timing.start)) {
+    const t = clampTime(timing.start);
+    // Word-synced: the whole line moves (rhythm and end too), like re-tapping its start.
+    const anchor = target.words[0]?.start;
+    if (anchor != null) return replaceLine(project, index, { ...shiftLine(project, index, t - anchor).lines[index], start: t });
+    return replaceLine(project, index, { ...target, start: t, end: target.end != null && target.end >= t + MIN_WORD_MS ? target.end : null });
+  }
+  if ('end' in timing) {
+    const start = rowStart(target);
+    if (timing.end == null || !Number.isFinite(timing.end)) return replaceLine(project, index, { ...target, end: null });
+    if (start == null) return project;
+    const lastWord = target.words.at(-1);
+    const floor = Math.max(start, lastWord?.start ?? start) + MIN_WORD_MS;
+    const end = Math.max(floor, clampTime(timing.end));
+    const words = lastWord?.end != null ? [...target.words.slice(0, -1), { ...lastWord, end }] : target.words;
+    return replaceLine(project, index, { ...target, words, end });
+  }
+  return project;
 }
 
 /** Swipe mode: forget the line's word timings before a new pass. */
@@ -648,6 +692,8 @@ export function lyricsFromProject(project: StudioProject): LyricLine[] {
     // A line lasts until its ad-lib ends (as in Apple/Spicy TTML); otherwise the
     // player sees a gap after the main words and skips ahead to "…" mid-ad-lib.
     target.lineEndTime = Math.max(target.lineEndTime, ...syllables.map((syllable) => syllable.endTime));
+    // An ad-lib before the first line (a song opening on one) starts that line early.
+    target.lineStartTime = Math.min(target.lineStartTime, ...syllables.map((syllable) => syllable.startTime));
   });
   return output;
 }

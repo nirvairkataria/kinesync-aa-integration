@@ -13,9 +13,13 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    Gaps of 3 s or more and empty/`♪` lines in existing lyrics show as
    instrumental rows too.
 2. **Lines**: tap the pad as each line starts. "Singing stops" marks a pause.
-   Ad-lib rows are skipped here.
+   Ad-lib rows are skipped here. Hold a row and choose "Adjust timing" to
+   type or nudge its start and end; "Hear it" plays exactly that span and
+   pauses (no lead-in). A new start on a word-synced line moves the whole line.
 3. **Words**: *Tap*, where each tap starts the next word and ends the one
-   before it, and one more tap ends the line. Or *Slide* (like Musixmatch),
+   before it. The tap on the last word finishes the line and moves on: it ends
+   at the line's end mark from the Lines stage, or stays open until you press
+   "Mark end of previous" or tap the next line's first word. Or *Slide* (like Musixmatch),
    where you hold the bar under the line and slide right. A highlighter
    lights the line letter by letter, and each word is synced the moment its
    last letter lights. The whole bar always spans the whole line, measured
@@ -43,10 +47,13 @@ In the preview, the line playing can be nudged ±50 ms, its first word alone
 red in the editor until they are synced again.
 
 Tap mode has a "Restart line" button that clears the line and replays it
-from 0.5 s before. Hold a row and choose "Adjust words" to fix single
+from 0.5 s before, and "Mark end of previous", which ends the line just
+finished at that moment. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Select
-several" picks more than one word of the line to move them together.
+several" picks more than one word of the line to move them together. "Hear it"
+plays exactly the picked words and pauses (no lead-in; Spotify may run a
+moment past the end because it pauses a little late).
 "Apply timing to all similar lines" copies a word-synced line's rhythm to every
 other line with exactly the same words (main lines match main lines, ad-libs
 match ad-libs); each keeps its own start. Lines already synced word by word are
@@ -73,7 +80,8 @@ played with `expo-video`, which KineSync already ships.
 An instrumental row is not a lyric line: it ends the line before it at its
 start, which leaves the gap the player shows as "…" (3 s or longer).
 Ad-lib rows become the background vocals (`ttm:role="x-bg"`) of the main
-line above them, so they may overlap it. The TTML has word spans
+line above them, so they may overlap it. An ad-lib that opens the song belongs
+to the first line, which then starts when the ad-lib does. The TTML has word spans
 (`itunes:timing="Word"`), title, artist, and `<amll:meta key="spotifyId">`
 when the Spotify track ID is known. Rows that were never synced are left out.
 

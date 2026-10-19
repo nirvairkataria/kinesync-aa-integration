@@ -36,19 +36,35 @@ assert.equal(p.lines[1].start, null, 'ad-libs are skipped by the lines stage');
 p = S.markLineEnd(p, 2, 9000);
 assert.equal(S.nextIndexToSync(p, 0, 'lines'), -1, 'all lead lines have a start');
 
-// Tap mode: each tap starts the next word and ends the one before; one more tap ends the line.
+// Tap mode: each tap starts the next word and ends the one before. The tap on
+// the last word finishes the line at its Lines-stage end mark.
 let r = S.tapWord(p, 0, 1100);
 r = S.tapWord(r.project, 0, 1600);
 assert.deepEqual(words(r.project.lines[0]).slice(0, 2), [['Hold', 1100, 1600], ['me', 1600, null]], 'a tap ends the previous word');
 assert.equal(r.project.lines[0].start, 1100, 'the first word sets the line start');
-r = S.tapWord(r.project, 0, 2000);
 assert.equal(r.finished, false);
-r = S.tapWord(r.project, 0, 3200);
-assert.equal(r.finished, true, 'the extra tap ends the line');
-assert.deepEqual(words(r.project.lines[0]), [['Hold', 1100, 1600], ['me', 1600, 2000], ['close', 2000, 3200]]);
-assert.equal(r.project.lines[0].end >= 3200, true);
+r = S.tapWord(r.project, 0, 2000);
+assert.equal(r.finished, true, 'the last word finishes the line');
+assert.equal(r.openEnd, undefined, 'the end mark closes it');
+assert.deepEqual(words(r.project.lines[0]), [['Hold', 1100, 1600], ['me', 1600, 2000], ['close', 2000, 5000]]);
 assert.equal(S.isLineWordSynced(r.project.lines[0]), true);
 p = r.project;
+
+// No end mark: the last word leaves the end open until marked (or the next line starts).
+let open = S.projectFromPlainText('one two\nthree', meta);
+open = S.tapWord(open, 0, 1000).project;
+const lastTap = S.tapWord(open, 0, 1500);
+assert.equal(lastTap.finished, true);
+assert.equal(lastTap.openEnd, true);
+assert.equal(S.isLineWordSynced(lastTap.project.lines[0]), false);
+open = S.endLastWord(lastTap.project, 0, 2300);
+assert.deepEqual(words(open.lines[0]), [['one', 1000, 1500], ['two', 1500, 2300]], 'Mark end of previous');
+assert.equal(open.lines[0].end, 2300);
+assert.equal(S.isLineWordSynced(open.lines[0]), true);
+// A tap on a line whose words all started (an open end) ends it.
+const closing = S.tapWord(lastTap.project, 0, 2600);
+assert.equal(closing.finished, true);
+assert.equal(closing.project.lines[0].words[1].end, 2600);
 
 // Double taps never collapse a word to zero length.
 let quick = S.tapWord(S.tapWord(S.projectFromPlainText('a b', meta), 0, 500).project, 0, 500).project;
@@ -75,7 +91,7 @@ p = r.project;
 // Output for the vault/preview: ad-libs become the lead line's background vocals.
 const lyrics = S.lyricsFromProject(p);
 assert.equal(lyrics.length, 2);
-assert.deepEqual(lyrics[0].syllables.map((s) => [s.text, s.startTime, s.endTime]), [['Hold ', 1100, 1600], ['me ', 1600, 2000], ['close', 2000, 3200]]);
+assert.deepEqual(lyrics[0].syllables.map((s) => [s.text, s.startTime, s.endTime]), [['Hold ', 1100, 1600], ['me ', 1600, 2000], ['close', 2000, 5000]]);
 assert.deepEqual(lyrics[0].backgroundSyllables.map((s) => [s.text, s.startTime, s.endTime]), [['hold ', 2400, 2700], ['me', 2700, 3400]]);
 assert.equal(lyrics[1].lineStartTime, 5100);
 
@@ -321,5 +337,47 @@ assert.equal(kept.project, resynced);
 const included = S.applyTimingToMatchingLines(resynced, 0, { includeSynced: true });
 assert.equal(included.applied, 2);
 assert.deepEqual(words(included.project.lines[5]), [['Hold', 60000, 60400], ['on', 60400, 61000], ['tight', 61000, 62000]], 'included lines get the copied rhythm');
+
+// Songs that open on an ad-lib: a line with only background vocals stays an ad-lib row.
+const opener = S.projectFromLyrics([
+  { lineStartTime: 2000, lineEndTime: 3500, syllables: [], backgroundSyllables: [
+    { text: '(Ooh ', startTime: 2000, endTime: 2600 }, { text: 'yeah)', startTime: 2600, endTime: 3500 }] },
+  { lineStartTime: 6000, lineEndTime: 8000, syllables: [{ text: 'First line', startTime: 6000, endTime: 8000 }] },
+], meta);
+assert.deepEqual(opener.lines.map((row) => [S.lineText(row), row.background, Boolean(row.instrumental)]),
+  [['Ooh yeah', true, false], ['First line', false, false]], 'the opening ad-lib is kept, not turned into a break');
+const openerOut = S.lyricsFromProject(opener);
+assert.equal(openerOut.length, 1);
+assert.equal(openerOut[0].lineStartTime, 2000, 'the first line starts when its opening ad-lib does');
+assert.deepEqual(openerOut[0].backgroundSyllables.map((x) => x.startTime), [2000, 2600]);
+const openerTtml = lyricsToTtml({ lyrics: openerOut, title: 'x', artist: 'y', preserveOriginal: false });
+assert.match(openerTtml, /<p begin="00:00:02.000"/);
+const bgOnly = parseTtmlToLyrics('<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word"><body><div>'
+  + '<p begin="00:02.000" end="00:03.500"><span ttm:role="x-bg"><span begin="00:02.000" end="00:03.500">(Ooh)</span></span></p>'
+  + '<p begin="00:06.000" end="00:08.000"><span begin="00:06.000" end="00:08.000">First</span></p></div></body></tt>');
+const bgLyrics = bgOnly.lyrics ?? bgOnly;
+assert.equal(bgLyrics.length, 2, 'a paragraph with only an ad-lib is imported');
+assert.equal(S.projectFromLyrics(bgLyrics, meta).lines[0].background, true);
+
+// Lines stage: re-tapping a word-synced line moves the whole line (2:13 → 2:08).
+let moved = S.projectFromPlainText('a b', meta);
+for (const t of [133000, 133500]) moved = S.tapWord(moved, 0, t).project;
+moved = S.endLastWord(moved, 0, 134000);
+const retapped = S.markLineStart(moved, 0, 128000);
+assert.deepEqual(words(retapped.lines[0]), [['a', 128000, 128500], ['b', 128500, 129000]]);
+assert.equal(S.rowStart(retapped.lines[0]), 128000);
+assert.equal(retapped.lines[0].end, 129000);
+
+// "Adjust timing": set a line's start and end by hand.
+const typed = S.setLineTiming(moved, 0, { start: 128000 });
+assert.deepEqual(words(typed.lines[0]), words(retapped.lines[0]), 'a typed start moves a word-synced line as a whole');
+const ended = S.setLineTiming(typed, 0, { end: 130000 });
+assert.equal(ended.lines[0].end, 130000);
+assert.equal(ended.lines[0].words[1].end, 130000, 'the last word ends with the line');
+assert.equal(S.setLineTiming(typed, 0, { end: 100 }).lines[0].end, 128500 + S.MIN_WORD_MS, 'an end never falls before the last word starts');
+let plainRow = S.markLineStart(S.projectFromPlainText('x y', meta), 0, 5000);
+plainRow = S.setLineTiming(plainRow, 0, { end: 7000 });
+plainRow = S.setLineTiming(plainRow, 0, { start: 4000 });
+assert.deepEqual([plainRow.lines[0].start, plainRow.lines[0].end], [4000, 7000], 'a line-synced row keeps its end when the start moves');
 
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');
