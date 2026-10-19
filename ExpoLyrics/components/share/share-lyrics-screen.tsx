@@ -3,7 +3,7 @@ import { Canvas, Picture, Skia, useImage } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
 import { shareAsync } from 'expo-sharing';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-fonts';
 import { drawCard, prepareCard, type PreparedCard } from '@/components/share/share-card';
@@ -16,14 +16,15 @@ import { canMakeVideo } from '@/lib/share/video-encoder';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type Mode = 'picture' | 'video';
-/** Story-shaped: 1080×1920 pictures, 720×1280 videos (smaller files, quick to make). */
-const SIZES = { picture: { width: 1080, height: 1920 }, video: { width: 720, height: 1280 } } as const;
-const PREVIEW = { width: 540, height: 960 };
+/** Up to story-shaped: 1080 wide pictures, 720 wide videos (smaller files, quick to make). The height follows the lyrics. */
+const SIZES = { picture: { width: 1080, maxHeight: 1920 }, video: { width: 720, maxHeight: 1280 } } as const;
+const PREVIEW = { width: 540, maxHeight: 960 };
+const LOGO = require('@/assets/images/share-logo.png');
 const DEFAULT_LINES = 4;
 
 /**
  * Share lyrics as a picture or a silent video: pick the lines (tap the first
- * and the last), see the card, then share it through Android's share sheet.
+ * and the last), see the card, then share it through the system share sheet.
  */
 export default function ShareLyricsScreen() {
   const params = useLocalSearchParams<{ line?: string; art?: string }>();
@@ -32,8 +33,11 @@ export default function ShareLyricsScreen() {
   const translated = usePlaybackStore((state) => state.showTranslatedText);
   const fonts = useNativeLyricsFonts();
   const art = useImage(params.art || track?.artworkUrl || null);
+  const logo = useImage(LOGO);
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [mode, setMode] = useState<Mode>('picture');
+  /** Video: words move like the player's Spicy lyrics (lift, glow) instead of a plain highlight. */
+  const [animated, setAnimated] = useState(true);
   const [range, setRange] = useState(() => {
     const from = Math.max(0, Math.min(lyrics.length - 1, Number(params.line) || 0));
     return { from, to: Math.min(lyrics.length - 1, from + DEFAULT_LINES - 1) };
@@ -48,9 +52,9 @@ export default function ShareLyricsScreen() {
 
   // The preview is a half-size card; exports are made at full size when asked.
   const preview = useMemo(() => fonts && lines.length
-    ? prepareCard({ ...PREVIEW, art, ...meta, lines, fonts, mode }) : null,
+    ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated }) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [fonts, lines, art, mode, meta.title, meta.artist]);
+  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist]);
 
   // Video preview: loop the clip in real time.
   const [clock, setClock] = useState(0);
@@ -61,8 +65,10 @@ export default function ShareLyricsScreen() {
     return () => clearInterval(timer);
   }, [mode, lines.length, clip.durationMs, busy]);
 
-  const previewHeight = Math.min(screenHeight * 0.48, ((screenWidth - 32) * 16) / 9);
-  const previewWidth = (previewHeight * 9) / 16;
+  // The preview keeps the card's own shape (as tall as its lyrics, up to 9:16).
+  const aspect = preview ? preview.height / preview.width : 16 / 9;
+  const previewWidth = Math.min(screenWidth - 32, (screenHeight * 0.46) / aspect);
+  const previewHeight = previewWidth * aspect;
   const picture = useMemo(() => {
     if (!preview) return null;
     const recorder = Skia.PictureRecorder();
@@ -72,7 +78,7 @@ export default function ShareLyricsScreen() {
     return recorder.finishRecordingAsPicture();
   }, [preview, previewWidth, previewHeight, mode, clip.start, clock]);
 
-  const fullCard = (): PreparedCard | null => fonts ? prepareCard({ ...SIZES[mode], art, ...meta, lines, fonts, mode }) : null;
+  const fullCard = (): PreparedCard | null => fonts ? prepareCard({ ...SIZES[mode], art, logo, ...meta, lines, fonts, mode, animated }) : null;
 
   const share = async () => {
     if (!lines.length || busy) return;
@@ -108,7 +114,7 @@ export default function ShareLyricsScreen() {
   const blocked = !lines.length || (mode === 'video' && (tooLong || videoUnavailable));
   const hint = !lines.length ? 'Pick at least one line with words.'
     : mode === 'picture' ? `${lines.length} ${lines.length === 1 ? 'line' : 'lines'}. Tap the first and last line you want.`
-      : videoUnavailable ? 'Video sharing is available on Android for now.'
+      : videoUnavailable ? 'Video sharing needs the latest app build on this phone.'
         : tooLong ? `That is ${(clip.durationMs / 1000).toFixed(0)} s. Videos can be up to ${MAX_VIDEO_MS / 1000} s: pick fewer lines.`
           : `${(clip.durationMs / 1000).toFixed(1)} s video, no sound. Tap the first and last line you want.`;
 
@@ -133,6 +139,10 @@ export default function ShareLyricsScreen() {
         </View>
       </View>
       <Text style={styles.hint}>{hint}</Text>
+      {mode === 'video' ? <View style={styles.option}>
+        <Text style={[styles.optionText, styles.flex]}>Animated words (like the player)</Text>
+        <Switch value={animated} onValueChange={setAnimated} disabled={busy != null} accessibilityLabel="Animated words" />
+      </View> : null}
       <View style={styles.actions}>
         <Button style={[styles.primary, styles.flex, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null} onPress={() => void share()}>
           <Ionicons name="share-outline" size={18} color={Design.accentInk} />
@@ -180,6 +190,8 @@ const styles = StyleSheet.create({
   previewWrap: { alignItems: 'center', paddingVertical: 8 },
   preview: { borderRadius: 18, overflow: 'hidden', backgroundColor: Design.surface, alignItems: 'center', justifyContent: 'center' },
   hint: { color: Design.muted, fontSize: 13, textAlign: 'center', paddingHorizontal: 16 },
+  option: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 8 },
+  optionText: { color: Design.text, fontSize: 14, fontWeight: '600' },
   actions: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 10 },
   primary: { minHeight: 48, paddingHorizontal: 14, borderRadius: 16, backgroundColor: Design.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   primaryText: { color: Design.accentInk, fontSize: 14, fontWeight: '700' },

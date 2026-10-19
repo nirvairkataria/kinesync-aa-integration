@@ -5,7 +5,7 @@ import { AlphaType, ColorType, ImageFormat, Skia } from '@shopify/react-native-s
 import { File, Paths } from 'expo-file-system';
 import { drawCard, renderCardImage, type PreparedCard } from '@/components/share/share-card';
 import { frameCount, VIDEO_FPS, videoWindow, type ShareLine } from '@/lib/share/share-timeline';
-import { addVideoFrame, cancelVideo, finishVideo, startVideo } from '@/lib/share/video-encoder';
+import { addVideoFrame, cancelVideo, finishVideo, startVideo, videoFrameOrder } from '@/lib/share/video-encoder';
 
 const stamp = () => new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
 
@@ -31,7 +31,9 @@ export async function makeVideo(card: PreparedCard, lines: ShareLine[], onProgre
   const surface = Skia.Surface.Make(card.width, card.height);
   if (!surface) throw new Error('Could not draw the video.');
   const canvas = surface.getCanvas();
-  const info = { width: card.width, height: card.height, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Unpremul };
+  // Each encoder takes its own byte order (RGBA on Android, BGRA on iOS); Skia reads either.
+  const colorType = videoFrameOrder === 'bgra' ? ColorType.BGRA_8888 : ColorType.RGBA_8888;
+  const info = { width: card.width, height: card.height, colorType, alphaType: AlphaType.Unpremul };
   startVideo(pathOf(file.uri), card.width, card.height, VIDEO_FPS, 6_000_000);
   try {
     for (let frame = 0; frame < frames; frame++) {

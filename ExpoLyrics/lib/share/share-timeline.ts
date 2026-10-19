@@ -5,7 +5,7 @@
  * same.
  */
 import { lyricTextWithRanges } from '@/lib/active-lyric-line';
-import type { LyricLine } from '@/types/bridge';
+import type { LyricLine, LyricSyllable } from '@/types/bridge';
 
 export type ShareWord = { start: number; end: number; from: number; to: number };
 export type ShareLine = {
@@ -19,6 +19,9 @@ export type ShareLine = {
   /** The ad-lib (background vocals), shown smaller under the line. */
   adLib?: string;
   translation?: string;
+  /** The source timing, for the Spicy-style animated words. */
+  syllables: LyricSyllable[];
+  adLibSyllables?: LyricSyllable[];
 };
 
 /** The longest video the share sheet makes. */
@@ -43,7 +46,8 @@ export function shareLineFrom(line: LyricLine, { translation = false }: { transl
   return {
     text, words, start, end,
     wordSynced: words.length > 1,
-    ...(adLib ? { adLib: `(${adLib})` } : {}),
+    syllables: line.syllables || [],
+    ...(adLib ? { adLib: `(${adLib})`, adLibSyllables: line.backgroundSyllables } : {}),
     ...(translation && line.translatedText?.trim() ? { translation: line.translatedText.trim() } : {}),
   };
 }

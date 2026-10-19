@@ -8,8 +8,10 @@ declare class VideoEncoderModule extends NativeModule {
   cancel(): void;
 }
 
-/** Android's MediaCodec encoder (modules/kinesync-video-encoder); not on iOS yet. */
-const native = Platform.OS === 'android' ? requireOptionalNativeModule<VideoEncoderModule>('KineSyncVideoEncoder') : null;
+/** modules/kinesync-video-encoder: MediaCodec on Android, AVAssetWriter on iOS. */
+const native = Platform.OS === 'android' || Platform.OS === 'ios' ? requireOptionalNativeModule<VideoEncoderModule>('KineSyncVideoEncoder') : null;
+/** Byte order the encoder takes frames in (Skia reads either directly). */
+export const videoFrameOrder = Platform.OS === 'ios' ? 'bgra' : 'rgba';
 
 export const canMakeVideo = () => native != null;
 
