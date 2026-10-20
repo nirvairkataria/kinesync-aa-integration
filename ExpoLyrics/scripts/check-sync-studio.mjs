@@ -457,6 +457,17 @@ assert.equal(duetOut[0].oppositeAligned, true);
 assert.equal(duetOut[1].oppositeAligned, undefined);
 assert.match(lyricsToTtml({ lyrics: duetOut, title: 't', artist: 'a', preserveOriginal: false }), /ttm:agent="v2"/);
 
+// Spelling fixes can reach every line with exactly the same text, keeping timing.
+let spell = S.projectFromPlainText('I love yuo\n(I love yuo)\nSomething else\nI love yuo', meta);
+spell = S.toggleSplit(spell, 3, { from: 1, to: 1 }, 2);   // line 3 split differently: I lo·ve yuo
+for (const t of [1000, 1300, 1700]) spell = S.tapWord(spell, 0, t).project;
+assert.deepEqual(S.sameTextLines(spell, 0), [1, 3]);
+const fixedOne = S.setWordTextEverywhere(spell, 0, 2, 'you');
+assert.deepEqual(fixedOne.lines.map((row) => S.lineText(row)), ['I love you', 'I love yuo', 'Something else', 'I love yuo'], 'only this line');
+const fixedAll = S.setWordTextEverywhere(spell, 0, 2, 'you', S.sameTextLines(spell, 0));
+assert.deepEqual(fixedAll.lines.map((row) => S.lineText(row)), ['I love you', 'I love you', 'Something else', 'I love you']);
+assert.deepEqual(words(fixedAll.lines[0]).at(-1), ['you', 1700, null], 'timing kept');
+
 // Split similar lines: same text, however split; lines split differently kept unless included.
 let sim = S.projectFromPlainText('say something\nsay something\nsay something\n(say something)\nsay something', meta);
 sim = S.toggleSplit(sim, 0, { from: 1, to: 1 }, 4);            // line 0: say some·thing

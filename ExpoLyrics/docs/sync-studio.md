@@ -85,7 +85,9 @@ Romanized lyrics (Hindi or Punjabi written in English letters) are Latin
 script, so pick the language whose rules fit best and expect some fixing.
 Words you already split are never changed, synced words keep their timing,
 and Undo takes a guess back. Hold a row and choose "Adjust words" to fix single
-words: tap a word, correct its spelling (timing kept), nudge its start or end
+words: tap a word, correct its spelling (timing kept; saved on Enter, on
+leaving the field, or with Done; if the same line appears elsewhere you are
+asked whether to fix it in all of them), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Select
 several" picks more than one word of the line to move them together. "Hear it"
 plays exactly the picked words and pauses (no lead-in; Spotify may run a

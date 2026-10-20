@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  canBeDuet, endLastWord, endUnit, joinWordGroup, restartUnit, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  canBeDuet, endLastWord, endUnit, joinWordGroup, restartUnit, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -940,12 +940,13 @@ function NudgeChips({ value, steps, onChange }: { value: number | null; steps: n
 }
 
 /** Fix one word's spelling; saved when you press done on the keyboard or leave the field. */
-function SpellingField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+/** Fix one word's spelling: saved on Enter, on leaving the field, or with the sheet's Done (via `onDraft`). */
+function SpellingField({ value, onChange, onDraft }: { value: string; onChange: (value: string) => void; onDraft: (value: string) => void }) {
   const [text, setText] = useState(value);
-  const commit = () => { if (text.trim() && text.trim() !== value) onChange(text); else setText(value); };
+  const commit = () => { if (text.trim()) onChange(text); else setText(value); };
   return <View style={styles.timeField}>
     <Text style={styles.timeLabel}>Word</Text>
-    <TextInput value={text} onChangeText={setText} onSubmitEditing={commit} onBlur={commit} returnKeyType="done"
+    <TextInput value={text} onChangeText={(next) => { setText(next); onDraft(next); }} onSubmitEditing={commit} onBlur={commit} returnKeyType="done"
       autoCapitalize="none" autoCorrect={false} style={styles.input} accessibilityLabel="Word spelling" />
   </View>;
 }
@@ -958,19 +959,59 @@ function WordTimingModal({ index, project, apply, onClose }: {
   const [selected, setSelected] = useState<number[]>([0]);
   const [several, setSeveral] = useState(false);
   useEffect(() => { setSelected([0]); setSeveral(false); }, [index]);
+  /** A typed spelling not saved yet, the question being asked, and whether to close once it is answered. */
+  const draft = useRef<{ unit: number; text: string } | null>(null);
+  const asking = useRef<string | null>(null);
+  const closeAfter = useRef(false);
   if (!row || index == null) return null;
+  const finish = () => {
+    asking.current = null;
+    if (closeAfter.current) { closeAfter.current = false; onClose(); }
+  };
+  /**
+   * Save a spelling fix. When the same line appears elsewhere, ask whether to
+   * fix it there too (the same word in each, timing kept).
+   */
+  const saveSpelling = (unit: number, text: string) => {
+    const current = row.words[unit];
+    const clean = text.replace(/\s+/g, ' ').trim();
+    draft.current = null;
+    if (!current || !clean || clean === current.text.trim()) { if (!asking.current) finish(); return; }
+    const key = `${unit}:${clean}`;
+    if (asking.current === key) return;
+    const others = sameTextLines(project, index);
+    if (!others.length) { apply((p) => setWordTextEverywhere(p, index, unit, clean)); finish(); return; }
+    asking.current = key;
+    Alert.alert('Fix it in the matching lines too?',
+      `“${current.text.trim()}” → “${clean}”. This line appears ${others.length} more ${others.length === 1 ? 'time' : 'times'}.`,
+      [{ text: 'Only this line', onPress: () => { apply((p) => setWordTextEverywhere(p, index, unit, clean)); finish(); } },
+        { text: `All ${others.length + 1} lines`, onPress: () => { apply((p) => setWordTextEverywhere(p, index, unit, clean, others)); finish(); } }],
+      { cancelable: false });
+  };
+  /** Done, back or tapping outside: save a spelling still being typed first. */
+  const done = () => {
+    closeAfter.current = true;
+    if (asking.current) return;
+    const pending = draft.current;
+    if (pending) saveSpelling(pending.unit, pending.text); else finish();
+  };
   const picked = selected.filter((i) => i < row.words.length);
   const wordIndex = picked[0] ?? 0;
   const word = row.words[wordIndex];
-  const choose = (i: number) => setSelected((current) => !several ? [i]
+  const choose = (i: number) => {
+    // Picking another word saves a spelling still being typed.
+    if (draft.current) saveSpelling(draft.current.unit, draft.current.text);
+    pickUnit(i);
+  };
+  const pickUnit = (i: number) => setSelected((current) => !several ? [i]
     : current.includes(i) ? (current.length > 1 ? current.filter((x) => x !== i) : current) : [...current, i].sort((a, b) => a - b));
   const earliest = picked.map((i) => row.words[i].start).filter((v): v is number => v != null).sort((a, b) => a - b)[0] ?? null;
   // Hear exactly the picked words: an open end runs to the next word's start, or the line's end.
   const endOf = (i: number) => row.words[i].end ?? row.words[i + 1]?.start ?? row.end ?? (row.words[i].start ?? 0) + 1000;
   const latest = picked.filter((i) => row.words[i].start != null).map(endOf).sort((a, b) => b - a)[0] ?? null;
-  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+  return <Modal visible transparent animationType="fade" onRequestClose={done}>
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
+      <Pressable style={StyleSheet.absoluteFill} onPress={done} accessibilityLabel="Close" />
       <View style={styles.sheet}>
         <View style={styles.sheetHeader}>
           <Text style={[styles.sheetTitle, styles.flex]}>Adjust words</Text>
@@ -1004,7 +1045,8 @@ function WordTimingModal({ index, project, apply, onClose }: {
           </View>
           <Text style={styles.dockHint}>Each selected word&apos;s start and end move by the same amount. Other words stay put.</Text>
         </> : word ? <>
-          <SpellingField key={`${wordIndex}-text`} value={word.text.trim()} onChange={(text) => apply((p) => setWordText(p, index, wordIndex, text))} />
+          <SpellingField key={`${wordIndex}-text`} value={word.text.trim()} onChange={(text) => saveSpelling(wordIndex, text)}
+            onDraft={(text) => { draft.current = { unit: wordIndex, text }; }} />
           <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => setWordTiming(p, index, wordIndex, { start }))} />
           <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => setWordTiming(p, index, wordIndex, { end }))} />
           <Text style={styles.dockHint}>Only this word changes. Tap a time to type one (like 1:23.45). Fixing the spelling keeps its timing. Use “Select several” to move a group of words.</Text>
@@ -1014,7 +1056,7 @@ function WordTimingModal({ index, project, apply, onClose }: {
             onPress={() => { if (earliest != null && latest != null) playSongRange(earliest, Math.max(earliest + 100, latest)); }}>
             <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
           </Button>
-          <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
+          <Button style={[styles.primary, styles.flex]} onPress={done}><Text style={styles.primaryText}>Done</Text></Button>
         </View>
       </View>
     </KeyboardAvoidingView>

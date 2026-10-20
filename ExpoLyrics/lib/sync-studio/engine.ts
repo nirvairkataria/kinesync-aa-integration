@@ -495,6 +495,35 @@ export function setWordText(project: StudioProject, index: number, wordIndex: nu
   return replaceLine(project, index, { ...target, words });
 }
 
+/** Other lines with exactly this line's text (main lines and ad-libs alike): where a spelling fix may also apply. */
+export function sameTextLines(project: StudioProject, index: number) {
+  const source = at(project, index);
+  if (!source || source.instrumental || !source.words.length) return [];
+  const text = lineText(source);
+  return project.lines.flatMap((row, i) => (i !== index && !row.instrumental && lineText(row) === text ? [i] : []));
+}
+
+/**
+ * Fix one unit's spelling here and, with `alsoIn`, in the same place of those
+ * lines (found by its position in the text, so lines split differently still
+ * match). Timing is kept everywhere.
+ */
+export function setWordTextEverywhere(project: StudioProject, index: number, wordIndex: number, text: string, alsoIn: number[] = []) {
+  const source = at(project, index);
+  const word = source?.words[wordIndex];
+  if (!source || !word) return project;
+  const offset = source.words.slice(0, wordIndex).reduce((sum, unit) => sum + unit.text.length, 0);
+  let next = setWordText(project, index, wordIndex, text);
+  for (const i of alsoIn) {
+    const row = next.lines[i];
+    if (!row) continue;
+    let at = 0;
+    const unit = row.words.findIndex((candidate) => { const here = at === offset && candidate.text.trim() === word.text.trim(); at += candidate.text.length; return here; });
+    if (unit >= 0) next = setWordText(next, i, unit, text);
+  }
+  return next;
+}
+
 /** Move several words of one line together (start and end), e.g. to fix a phrase sung early. */
 export function shiftWords(project: StudioProject, index: number, wordIndices: number[], deltaMs: number) {
   const target = at(project, index);
