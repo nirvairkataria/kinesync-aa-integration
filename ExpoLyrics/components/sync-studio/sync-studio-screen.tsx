@@ -264,11 +264,13 @@ export default function SyncStudioScreen() {
       const next = nextWordRow(current, cursor);
       const target = next >= 0 ? current.lines[next] : null;
       const carry = target != null && target.words.length > 0 && !target.instrumental;
-      apply((p) => {
-        let out = tapWord(p, cursor, time).project;
-        if (carry) out = tapWord(target.words.some((word) => word.start != null) ? clearLineWords(out, next) : out, next, time).project;
-        return out;
-      });
+      // Two undo steps: ending this line, then starting the next one. An
+      // accidental Commit onto a synced line is undone by one Undo, which
+      // brings that line's sync back and keeps this line finished.
+      apply((p) => tapWord(p, cursor, time).project);
+      const resyncing = carry && target.words.some((word) => word.start != null);
+      if (carry) apply((p) => tapWord(resyncing ? clearLineWords(p, next) : p, next, time).project);
+      if (resyncing) setNotice('Syncing this line again. Undo brings back its old timing.');
       previousRow.current = cursor;
       // Carrying on: the song keeps playing (no rewind) and the next line's taps continue it.
       advanceWords({ seek: !carry });
@@ -276,6 +278,7 @@ export default function SyncStudioScreen() {
       return;
     }
     apply((p) => tapWord(restart ? clearLineWords(p, cursor) : p, cursor, time).project);
+    if (restart) setNotice('Syncing this line again. Undo brings back its old timing.');
   }, [advanceWords, apply, capture, dropFocus, projectRef]);
   const tapStartKey = useCallback(() => tapNextWord('start'), [tapNextWord]);
   const tapCommitKey = useCallback(() => tapNextWord('commit'), [tapNextWord]);

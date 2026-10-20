@@ -22,7 +22,9 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    leaving a gap before the next one. The line above the keys shows synced
    words green and the word being sung blue. The last word stays blue until
    you end it: Commit (or Start) ends it and starts the next line's first word
-   at the same moment, so one tap per word carries through a verse; End ends
+   at the same moment, so one tap per word carries through a verse; if that
+   next line was already synced, one Undo brings its old timing back and keeps
+   the line you just finished; End ends
    it and moves on when there is a pause (with nothing started on the new
    line, End re-ends the line before). To fix one word, tap it in the line
    above the keys (it turns gold): Start re-times its start, then Commit or End

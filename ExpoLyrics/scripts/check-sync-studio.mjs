@@ -559,6 +559,8 @@ assert.equal(SY.guessLineSyllables(songGuess.project, 0).words, 0, 'guessing aga
 const screenSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
 assert.ok(!/setTimeout\(advanceWords/.test(screenSource), 'no delayed move to the next line');
 assert.match(screenSource, /const cursor = cursorRef\.current;/);
+// Commit onto the next line is two undo steps, so Undo restores that line's old sync and keeps this one finished.
+assert.match(screenSource, /apply\(\(p\) => tapWord\(p, cursor, time\)\.project\);\n\s+const resyncing/);
 // The tapped-row marker resets the moment the cursor moves, never in an effect after the render:
 // a quick Start then Commit on a new line would otherwise restart it (the blue word lagged by one).
 assert.ok(!/useEffect\(\(\) => \{ tappingRow\.current = -1; \}, \[cursor\]\)/.test(screenSource));
