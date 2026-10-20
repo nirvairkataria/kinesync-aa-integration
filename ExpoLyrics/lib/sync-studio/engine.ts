@@ -538,6 +538,32 @@ export function shiftWords(project: StudioProject, index: number, wordIndices: n
 }
 
 /** The same units (and so the same syllable splits), word for word. */
+/**
+ * Move only the starts or only the ends of several units (the link in Adjust
+ * words is off). Each unit keeps at least MIN_WORD_MS; the line start/end
+ * follow the first/last unit.
+ */
+export function shiftWordEdges(project: StudioProject, index: number, wordIndices: number[], deltaMs: number, edge: 'start' | 'end') {
+  const target = at(project, index);
+  if (!target || !wordIndices.length || !deltaMs) return project;
+  const picked = new Set(wordIndices);
+  const words = target.words.map((word, i) => {
+    if (!picked.has(i)) return word;
+    if (edge === 'start' && word.start != null) {
+      const start = clampTime(Math.min(word.start + deltaMs, word.end != null ? word.end - MIN_WORD_MS : Infinity));
+      return { ...word, start };
+    }
+    if (edge === 'end' && word.end != null) {
+      return { ...word, end: Math.max(clampTime(word.end + deltaMs), (word.start ?? 0) + MIN_WORD_MS) };
+    }
+    return word;
+  });
+  const last = words.length - 1;
+  return replaceLine(project, index, { ...target, words,
+    start: edge === 'start' && picked.has(0) && words[0].start != null ? words[0].start : target.start,
+    end: edge === 'end' && picked.has(last) && words[last].end != null ? words[last].end : target.end });
+}
+
 const sameSplits = (a: StudioLine, b: StudioLine) => a.words.length === b.words.length &&
   a.words.every((word, i) => word.text.trim() === b.words[i].text.trim());
 

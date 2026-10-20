@@ -468,6 +468,17 @@ const fixedAll = S.setWordTextEverywhere(spell, 0, 2, 'you', S.sameTextLines(spe
 assert.deepEqual(fixedAll.lines.map((row) => S.lineText(row)), ['I love you', 'I love you', 'Something else', 'I love you']);
 assert.deepEqual(words(fixedAll.lines[0]).at(-1), ['you', 1700, null], 'timing kept');
 
+// Unlinked edges: only starts or only ends move, never past each other.
+let edges = S.projectFromPlainText('one two three', meta);
+for (const t of [1000, 2000, 3000]) edges = S.tapWord(edges, 0, t).project;
+edges = S.tapWord(edges, 0, 4000).project;
+const startsLater = S.shiftWordEdges(edges, 0, [0, 1], 250, 'start');
+assert.deepEqual(words(startsLater.lines[0]), [['one', 1250, 2000], ['two', 2250, 3000], ['three', 3000, 4000]]);
+assert.equal(startsLater.lines[0].start, 1250, 'the line start follows the first word');
+const endsEarlier = S.shiftWordEdges(edges, 0, [2], -5000, 'end');
+assert.deepEqual(words(endsEarlier.lines[0]).at(-1), ['three', 3000, 3000 + S.MIN_WORD_MS], 'an end never passes its start');
+assert.deepEqual(words(S.shiftWords(edges, 0, [1], 100).lines[0])[1], ['two', 2100, 3100], 'linked: both move');
+
 // Split similar lines: same text, however split; lines split differently kept unless included.
 let sim = S.projectFromPlainText('say something\nsay something\nsay something\n(say something)\nsay something', meta);
 sim = S.toggleSplit(sim, 0, { from: 1, to: 1 }, 4);            // line 0: say some·thing

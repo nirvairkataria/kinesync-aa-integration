@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  canBeDuet, endLastWord, endUnit, joinWordGroup, restartUnit, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  canBeDuet, endLastWord, endUnit, joinWordGroup, restartUnit, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -903,6 +903,8 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
 }
 
 const WORD_NUDGE_MS = 250;
+/** The Adjust words link toggle, remembered between words and lines while the app is open. */
+let wordTimingLinked = false;
 const WORD_FINE_NUDGE_MS = 100;
 
 /** One time: −0.25 s, the time (tap it to type a value), +0.25 s. */
@@ -958,6 +960,8 @@ function WordTimingModal({ index, project, apply, onClose }: {
   const row = index != null ? project.lines[index] : null;
   const [selected, setSelected] = useState<number[]>([0]);
   const [several, setSeveral] = useState(false);
+  /** Linked: moving a start moves the end by the same amount, and the other way round. Kept while the app is open. */
+  const [linked, setLinked] = useState(wordTimingLinked);
   useEffect(() => { setSelected([0]); setSeveral(false); }, [index]);
   /** A typed spelling not saved yet, the question being asked, and whether to close once it is answered. */
   const draft = useRef<{ unit: number; text: string } | null>(null);
@@ -1019,6 +1023,11 @@ function WordTimingModal({ index, project, apply, onClose }: {
             accessibilityRole="switch" accessibilityState={{ checked: several }}>
             <Text style={styles.chipText}>{several ? 'Selecting several' : 'Select several'}</Text>
           </Button>
+          <Button style={[styles.chip, styles.linkChip, linked && styles.chipActive]} onPress={() => { wordTimingLinked = !linked; setLinked(!linked); }}
+            accessibilityRole="switch" accessibilityState={{ checked: linked }}
+            accessibilityLabel={linked ? 'Start and end move together' : 'Start and end move separately'}>
+            <Ionicons name={linked ? 'link' : 'unlink-outline'} size={16} color={Design.text} />
+          </Button>
         </View>
         <View style={styles.pickWords}>
           {/* One pill per word; a split word shows its syllables inside it, each still picked on its own. */}
@@ -1037,19 +1046,31 @@ function WordTimingModal({ index, project, apply, onClose }: {
             })}
           </View>)}
         </View>
-        {picked.length > 1 ? <>
+        {picked.length > 1 ? linked ? <>
           <Text style={styles.timeLabel}>{picked.length} words selected: move them together</Text>
           <View style={styles.timeRow}>
             {[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS, WORD_FINE_NUDGE_MS, WORD_NUDGE_MS].map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, styles.flex]}
               onPress={() => apply((p) => shiftWords(p, index, picked, step))}><Text style={styles.chipText}>{nudgeLabel(step)} s</Text></Button>)}
           </View>
-          <Text style={styles.dockHint}>Each selected word&apos;s start and end move by the same amount. Other words stay put.</Text>
+          <Text style={styles.dockHint}>Linked: each selected word&apos;s start and end move by the same amount. Other words stay put.</Text>
+        </> : <>
+          {(['start', 'end'] as const).map((edge) => <View key={edge}>
+            <Text style={styles.timeLabel}>{picked.length} words: {edge === 'start' ? 'starts' : 'ends'}</Text>
+            <View style={styles.timeRow}>
+              {[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS, WORD_FINE_NUDGE_MS, WORD_NUDGE_MS].map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, styles.flex]}
+                onPress={() => apply((p) => shiftWordEdges(p, index, picked, step, edge))}><Text style={styles.chipText}>{nudgeLabel(step)} s</Text></Button>)}
+            </View>
+          </View>)}
+          <Text style={styles.dockHint}>Unlinked: move just the starts or just the ends of the selected words.</Text>
         </> : word ? <>
           <SpellingField key={`${wordIndex}-text`} value={word.text.trim()} onChange={(text) => saveSpelling(wordIndex, text)}
             onDraft={(text) => { draft.current = { unit: wordIndex, text }; }} />
-          <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => setWordTiming(p, index, wordIndex, { start }))} />
-          <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => setWordTiming(p, index, wordIndex, { end }))} />
-          <Text style={styles.dockHint}>Only this word changes. Tap a time to type one (like 1:23.45). Fixing the spelling keeps its timing. Use “Select several” to move a group of words.</Text>
+          {/* Linked: a new start or end moves the whole word by the difference. */}
+          <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => linked && start != null && word.start != null
+            ? shiftWords(p, index, [wordIndex], start - word.start) : setWordTiming(p, index, wordIndex, { start }))} />
+          <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => linked && end != null && word.end != null
+            ? shiftWords(p, index, [wordIndex], end - word.end) : setWordTiming(p, index, wordIndex, { end }))} />
+          <Text style={styles.dockHint}>{linked ? 'Linked: start and end move together, so the word keeps its length.' : 'Only this word changes.'} Tap a time to type one (like 1:23.45). Fixing the spelling keeps its timing.</Text>
         </> : null}
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex, earliest == null && styles.disabled]} disabled={earliest == null}
@@ -1485,6 +1506,7 @@ const styles = StyleSheet.create({
   subMenu: { marginLeft: 26, paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: Design.border },
   selectMany: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
+  linkChip: { paddingHorizontal: 10 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   nudgeChip: { paddingHorizontal: 8, alignItems: 'center' },
   timeField: { gap: 6, paddingVertical: 4 },

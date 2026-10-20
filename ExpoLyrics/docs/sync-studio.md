@@ -89,7 +89,10 @@ words: tap a word, correct its spelling (timing kept; saved on Enter, on
 leaving the field, or with Done; if the same line appears elsewhere you are
 asked whether to fix it in all of them), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Select
-several" picks more than one word of the line to move them together. "Hear it"
+several" picks more than one word of the line to move them together. The link
+button next to it ties a word's start and end: on, changing either moves the
+whole word (it keeps its length); off, they move separately (with several
+words picked, separate Starts and Ends rows move just those edges). "Hear it"
 plays exactly the picked words and pauses (no lead-in; Spotify may run a
 moment past the end because it pauses a little late).
 "Apply timing to all similar lines" copies a word-synced line's rhythm to every
