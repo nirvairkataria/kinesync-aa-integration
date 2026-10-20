@@ -24,6 +24,7 @@ export type StudioLine = {
   instrumental?: boolean;
   /** Marked "to fix" from the preview; cleared when the line is synced again. */
   flagged?: boolean;
+  /** Duet: sung by the other singer (TTML agent v2), shown on the other side. Main lines only; ad-libs follow their line. */
   oppositeAligned?: boolean;
   translatedText?: string;
 };
@@ -657,6 +658,21 @@ export function setBackground(project: StudioProject, index: number, background:
   return target ? replaceLine(project, index, { ...target, background }) : project;
 }
 
+/** Lines that can be a duet line: main lyric lines (ad-libs follow the line they belong to). */
+export const canBeDuet = (lineValue: StudioLine | undefined) => Boolean(lineValue && !lineValue.background && !lineValue.instrumental);
+
+/** Mark lines as sung by the other singer (duet) or back to the main singer. */
+export function setDuet(project: StudioProject, indices: number[], duet: boolean) {
+  let changed = false;
+  const lines = project.lines.map((row, i) => {
+    if (!indices.includes(i) || !canBeDuet(row) || Boolean(row.oppositeAligned) === duet) return row;
+    changed = true;
+    const { oppositeAligned: _previous, ...rest } = row;
+    return duet ? { ...rest, oppositeAligned: true } : rest;
+  });
+  return changed ? touch(project, lines) : project;
+}
+
 export function deleteLine(project: StudioProject, index: number) {
   return at(project, index) ? touch(project, project.lines.filter((_, i) => i !== index)) : project;
 }
@@ -666,7 +682,10 @@ export function insertLineAfter(project: StudioProject, index: number, text: str
   const words = splitWords(parseAdLib(text).text);
   if (!words.length) return project;
   const lines = project.lines.slice();
-  lines.splice(index + 1, 0, line(words, { background: background || parseAdLib(text).background }));
+  const adLib = background || parseAdLib(text).background;
+  // A new main line below a duet line is sung by the same singer.
+  const duet = !adLib && project.lines[previousLeadIndex(project, index + 1)]?.oppositeAligned;
+  lines.splice(index + 1, 0, line(words, { background: adLib, ...(duet ? { oppositeAligned: true } : {}) }));
   return touch(project, lines);
 }
 

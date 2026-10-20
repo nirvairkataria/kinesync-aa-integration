@@ -140,6 +140,7 @@ export const punjabiBreaks = (word: string) => aksharaBreaks(word, GURMUKHI);
 
 type Hyphenate = (text: string, options?: { hyphenChar?: string; minWordLength?: number }) => string;
 /** Loaded on first use, so unused languages cost nothing at startup. */
+/* eslint-disable @typescript-eslint/no-require-imports -- inline requires keep each language lazy */
 const PATTERNS = {
   es: () => require('hyphen/es').hyphenateSync as Hyphenate,
   pt: () => require('hyphen/pt').hyphenateSync as Hyphenate,
@@ -151,6 +152,7 @@ const PATTERNS = {
   pl: () => require('hyphen/pl').hyphenateSync as Hyphenate,
   ru: () => require('hyphen/ru').hyphenateSync as Hyphenate,
 };
+/* eslint-enable @typescript-eslint/no-require-imports */
 type PatternLanguage = keyof typeof PATTERNS;
 const VOWELS = /[aeiouyáéíóúýàèìòùâêîôûãõäëïöüÿæœąęаеёиоуыэюяі]/iu;
 

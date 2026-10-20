@@ -97,6 +97,13 @@ at once. Each still only reaches lines of its own kind, main lines or
 ad-libs, and picked lines are never overwritten. Back cancels picking. A main line's end always covers its ad-lib, so the
 player never treats the end of the main words as an instrumental gap.
 
+Duets: hold a main line and choose "Duet: sung by the other singer" (or
+"Back to the main singer"); "Mark several lines as duet…" picks lines right in
+the list (tap each, or hold a line to pick every line from the last one picked
+to it), then Duet or Main singer. Duet lines show "DUET" and sit on the right;
+their ad-libs go with them, a line added below a duet line is sung by the
+same singer, and the TTML marks them as the second singer (`ttm:agent="v2"`).
+
 Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into an ad-lib (tap the
 first and last word; bracketed words are pre-selected; every word keeps its

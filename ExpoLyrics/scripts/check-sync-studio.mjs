@@ -434,6 +434,22 @@ assert.equal(batched.skipped, 0);
 const guarded = S.applyTimingFromLines(batched.project, [0, 3], { includeSynced: true });
 assert.deepEqual(words(guarded.project.lines[3]), words(batched.project.lines[3]), 'a picked line is never overwritten by another picked line');
 
+// Duet: main lines can be the other singer; ad-libs and instrumentals stay with their line; exported as agent v2.
+let duet = S.projectFromPlainText('One line\n(echo)\nTwo line\n#INSTRUMENTAL\nThree line', meta);
+duet = S.setDuet(duet, [0, 1, 3, 4], true);
+assert.deepEqual(duet.lines.map((row) => Boolean(row.oppositeAligned)), [true, false, false, false, true], 'ad-lib and instrumental rows are not marked');
+assert.equal(S.setDuet(duet, [0], true), duet, 'already a duet: nothing changes');
+duet = S.setDuet(duet, [4], false);
+assert.equal(duet.lines[4].oppositeAligned, undefined, 'back to the main singer');
+assert.equal(S.insertLineAfter(duet, 0, 'New one').lines[1].oppositeAligned, true, 'a line added below a duet line keeps the singer');
+assert.equal(S.insertLineAfter(duet, 0, 'echo', true).lines[1].oppositeAligned, undefined);
+for (const [i, t] of [[0, 1000], [0, 1400], [0, 1800]]) duet = S.tapWord(duet, i, t).project;
+duet = S.markLineStart(duet, 2, 3000);
+const duetOut = S.lyricsFromProject(duet);
+assert.equal(duetOut[0].oppositeAligned, true);
+assert.equal(duetOut[1].oppositeAligned, undefined);
+assert.match(lyricsToTtml({ lyrics: duetOut, title: 't', artist: 'a', preserveOriginal: false }), /ttm:agent="v2"/);
+
 // Split similar lines: same text, however split; lines split differently kept unless included.
 let sim = S.projectFromPlainText('say something\nsay something\nsay something\n(say something)\nsay something', meta);
 sim = S.toggleSplit(sim, 0, { from: 1, to: 1 }, 4);            // line 0: say some·thing

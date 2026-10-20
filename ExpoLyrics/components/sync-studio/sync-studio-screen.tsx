@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  endLastWord, joinWordGroup, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  canBeDuet, endLastWord, joinWordGroup, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -339,18 +339,28 @@ export default function SyncStudioScreen() {
    * Batch "Apply timing to all similar lines": lines are picked right in the
    * lyrics list. Only word-synced lines with a match can be picked.
    */
-  const [batch, setBatch] = useState<{ picked: number[]; include: boolean } | null>(null);
+  const [batch, setBatch] = useState<{ mode: 'timing' | 'duet'; picked: number[]; include: boolean; anchor: number } | null>(null);
   const batchRef = useRef(batch);
   batchRef.current = batch;
-  const pickable = useMemo(() => new Set(batch && project ? project.lines.flatMap((line, i) =>
-    !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length ? [i] : []) : []), [batch, project]);
-  const batchPreview = useMemo(() => batch && project
+  const batchMode = batch?.mode;
+  // Timing: word-synced lines with a match can lend their timing. Duet: any main lyric line.
+  const pickable = useMemo(() => new Set(batchMode && project ? project.lines.flatMap((line, i) =>
+    (batchMode === 'duet' ? canBeDuet(line) : !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length) ? [i] : []) : []),
+  [batchMode, project]);
+  const batchPreview = useMemo(() => batch?.mode === 'timing' && project
     ? { off: applyTimingFromLines(project, batch.picked), on: applyTimingFromLines(project, batch.picked, { includeSynced: true }) } : null, [batch, project]);
-  const openLineMenu = useCallback((index: number) => { if (!batch) setLineMenu(index); }, [batch]);
+  /** Picking: hold a line to pick every line from the last one picked to it (a whole verse in two touches). */
+  const openLineMenu = useCallback((index: number) => {
+    if (!batch) { setLineMenu(index); return; }
+    if (!pickable.has(index)) return;
+    const [from, to] = [Math.min(batch.anchor, index), Math.max(batch.anchor, index)];
+    setBatch((current) => current && ({ ...current, anchor: index, picked: Array.from(new Set([...current.picked,
+      ...[...pickable].filter((i) => i >= from && i <= to)])).sort((a, b) => a - b) }));
+  }, [batch, pickable, setBatch]);
   const pressRow = useCallback((index: number) => {
     if (!batch) { goTo(index, true); return; }
     if (!pickable.has(index)) return;
-    setBatch((current) => current && ({ ...current, picked: current.picked.includes(index)
+    setBatch((current) => current && ({ ...current, anchor: index, picked: current.picked.includes(index)
       ? current.picked.filter((i) => i !== index) : [...current.picked, index].sort((a, b) => a - b) }));
   }, [batch, goTo, pickable, setBatch]);
   const measureRow = useCallback((index: number, y: number) => {
@@ -493,9 +503,23 @@ export default function SyncStudioScreen() {
         <Text style={styles.listHint}>Tap a line to jump there. Hold a line to edit it, make it an ad-lib or add one.</Text>
       </ScrollView>
 
-      {batch && batchPreview ? <View style={styles.dock}>
+      {batch?.mode === 'duet' ? <View style={styles.dock}>
+        <Text style={styles.sheetTitle}>{batch.picked.length} {batch.picked.length === 1 ? 'line' : 'lines'} picked</Text>
+        <Text style={styles.dockHint}>Tap lines to pick them; hold a line to pick every line from the last one picked to it. Ad-libs follow their line.</Text>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.slim]} onPress={() => setBatch(null)}><Text style={styles.buttonText}>Cancel</Text></Button>
+          <Button style={[styles.secondary, styles.slim, styles.flex, !batch.picked.length && styles.disabled]} disabled={!batch.picked.length}
+            onPress={() => { apply((p) => setDuet(p, batch.picked, false)); setBatch(null); setNotice('Back to the main singer.'); }}>
+            <Ionicons name="person-outline" size={16} color={Design.text} /><Text style={styles.buttonText}>Main singer</Text>
+          </Button>
+          <Button style={[styles.primary, styles.slim, styles.flex, !batch.picked.length && styles.disabled]} disabled={!batch.picked.length}
+            onPress={() => { apply((p) => setDuet(p, batch.picked, true)); setBatch(null); setNotice('Marked as duet: the other singer.'); }}>
+            <Ionicons name="people" size={16} color={Design.accentInk} /><Text style={styles.primaryText}>Duet</Text>
+          </Button>
+        </View>
+      </View> : batch && batchPreview ? <View style={styles.dock}>
         <Text style={styles.sheetTitle}>Copy timing from {batch.picked.length} {batch.picked.length === 1 ? 'line' : 'lines'}</Text>
-        <Text style={styles.dockHint}>Tap synced lines above to pick them. Each copies its rhythm to the lines with exactly its words: main lines to main lines, ad-libs to ad-libs.</Text>
+        <Text style={styles.dockHint}>Tap synced lines above to pick them (hold one to pick a run). Each copies its rhythm to the lines with exactly its words: main lines to main lines, ad-libs to ad-libs.</Text>
         <Pressable onPress={() => setBatch((current) => current && ({ ...current, include: !current.include }))} style={styles.checkRow}
           accessibilityRole="checkbox" accessibilityState={{ checked: batch.include }}>
           <Ionicons name={batch.include ? 'checkbox' : 'square-outline'} size={22} color={batch.include ? Design.accent : Design.muted} />
@@ -570,6 +594,7 @@ export default function SyncStudioScreen() {
 
     <LineMenu index={lineMenu} project={project} stage={stage} onClose={() => setLineMenu(null)} apply={apply}
       onLineTiming={(index) => setLineTimer(index)}
+      onPickDuet={(index) => setBatch({ mode: 'duet', picked: [index], include: false, anchor: index })}
       onSyllables={(index) => setSyllables(index)}
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
@@ -596,7 +621,7 @@ export default function SyncStudioScreen() {
       }} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
     <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)}
-      onPickInList={(index) => { setSimilar(null); setBatch({ picked: [index], include: false }); }}
+      onPickInList={(index) => { setSimilar(null); setBatch({ mode: 'timing', picked: [index], include: false, anchor: index }); }}
       onConfirm={({ index, kind }, include) => {
       let applied = 0;
       let skipped = 0;
@@ -651,7 +676,7 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, pick, onPr
     style={[styles.rowItem, row.background && styles.rowAdLib, active && styles.rowActive, row.flagged && styles.rowFlagged,
       pick === 'picked' && styles.rowActive, pick === 'off' && styles.rowUnpickable]}
     accessibilityState={pick ? { checked: pick === 'picked', disabled: pick === 'off' } : undefined}>
-    <View style={styles.rowMain}>
+    <View style={[styles.rowMain, row.oppositeAligned && styles.rowDuet]}>
       {row.instrumental ? <Text style={textStyle}>♪  Instrumental  · · ·</Text>
         : <Text style={textStyle}>
           {row.background ? '(' : ''}
@@ -662,7 +687,7 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, pick, onPr
           })}
           {row.background ? ')' : ''}
         </Text>}
-      <Text style={styles.rowTime}>{formatTime(start)}{row.end != null ? ` → ${formatTime(row.end)}` : ''}{row.flagged ? '  ·  marked to fix' : ''}</Text>
+      <Text style={styles.rowTime}>{row.oppositeAligned ? 'DUET  ·  ' : ''}{formatTime(start)}{row.end != null ? ` → ${formatTime(row.end)}` : ''}{row.flagged ? '  ·  marked to fix' : ''}</Text>
     </View>
     {pick && pick !== 'off' ? <Ionicons name={pick === 'picked' ? 'checkbox' : 'square-outline'} size={20} color={pick === 'picked' ? Design.accent : Design.muted} />
       : <Ionicons name={row.flagged ? 'flag' : synced ? 'checkmark-circle' : start != null ? 'time-outline' : 'ellipse-outline'} size={18}
@@ -794,11 +819,13 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onApplySimilar }: {
+function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onApplySimilar, onPickDuet }: {
   index: number | null; project: StudioProject; stage: StudioStage; onClose: () => void; onLineTiming: (index: number) => void;
   onSyllables: (index: number) => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
   onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void; onApplySimilar: (index: number) => void;
+  /** Mark several lines as duet at once, picked in the lyrics list. */
+  onPickDuet: (index: number) => void;
 }) {
   const instrumental = index != null && Boolean(project.lines[index]?.instrumental);
   const row = index != null ? project.lines[index] : null;
@@ -815,6 +842,10 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
           <Chip label="Line +50 ms" onPress={() => apply((p) => shiftLine(p, index, 50))} />
         </View>
         <MenuItem icon="create-outline" label={instrumental ? 'Turn into a lyric line' : 'Edit text'} onPress={act(() => onEditText(index))} />
+        {canBeDuet(row) ? <MenuItem icon={row.oppositeAligned ? 'person-outline' : 'people-outline'}
+          label={row.oppositeAligned ? 'Back to the main singer' : 'Duet: sung by the other singer'}
+          onPress={act(() => apply((p) => setDuet(p, [index], !row.oppositeAligned)))} /> : null}
+        {canBeDuet(row) ? <MenuItem icon="list-outline" label="Mark several lines as duet…" onPress={act(() => onPickDuet(index))} /> : null}
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
         {stage === 'lines'
@@ -1315,6 +1346,8 @@ const styles = StyleSheet.create({
   rowItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, borderWidth: 1, borderColor: 'transparent' },
   rowAdLib: { marginLeft: 22, paddingVertical: 6 },
   rowUnpickable: { opacity: 0.35 },
+  /** Duet lines sit on the other side, like the player shows them. */
+  rowDuet: { alignItems: 'flex-end' },
   rowActive: { backgroundColor: 'rgba(168,240,207,0.09)', borderColor: 'rgba(168,240,207,0.45)' },
   rowMain: { flex: 1, minWidth: 0, gap: 2 },
   rowText: { color: Design.text, fontSize: 17, fontWeight: '700' },
