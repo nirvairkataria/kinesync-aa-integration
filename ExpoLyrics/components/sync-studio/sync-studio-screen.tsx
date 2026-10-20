@@ -60,6 +60,9 @@ export default function SyncStudioScreen() {
   const { project, projectRef, apply, replace, commit, checkpoint, revertToCheckpoint, settings, close: closeProject } = studio;
   const [stage, setStage] = useState<StudioStage>('lines');
   const [cursor, setCursor] = useState(0);
+  /** The cursor right now, even before React re-renders: quick taps after a line finishes go to the next line. */
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
   const [lineMenu, setLineMenu] = useState<number | null>(null);
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
@@ -160,19 +163,20 @@ export default function SyncStudioScreen() {
     const current = projectRef.current;
     if (!current) return;
     // Always the very next line, synced or not: syncing it again overwrites it.
-    const next = nextWordRow(current, cursor);
+    const next = nextWordRow(current, cursorRef.current);
     if (next < 0) {
       const left = nextIndexToSync(current, -1, 'words');
       setNotice(left < 0 ? 'Every line is word-synced. Open the preview to check it.' : 'That was the last line. Some lines above still need words.');
       return;
     }
+    cursorRef.current = next;
     setCursor(next);
     const row = current.lines[next];
     if (settings.autoRewind && (rowStart(row) != null || row.background)) {
       seekSong(leadInPosition(current, next, NEXT_LINE_LEAD_IN_MS));
       playSong();
     }
-  }, [cursor, projectRef, settings.autoRewind]);
+  }, [projectRef, settings.autoRewind]);
 
   // ---- Lines stage ----
   const tapLineStart = useCallback(() => {
@@ -206,6 +210,7 @@ export default function SyncStudioScreen() {
   useEffect(() => { previousRow.current = -1; openEndRow.current = -1; }, [projectOpen, stage, settings.wordMethod]);
   const tapNextWord = useCallback(() => {
     const current = projectRef.current;
+    const cursor = cursorRef.current;
     const row = current?.lines[cursor];
     if (!row || !row.words.length) return;
     tick();
@@ -233,9 +238,11 @@ export default function SyncStudioScreen() {
       tappingRow.current = -1;
       previousRow.current = cursor;
       if (openEnd) openEndRow.current = cursor;
-      setTimeout(advanceWords, 220);
+      // Move on at once: a quick next tap (Commit on the last word) must land on
+      // the next line, never restart this one.
+      advanceWords();
     }
-  }, [advanceWords, apply, capture, cursor, projectRef]);
+  }, [advanceWords, apply, capture, projectRef]);
 
   /**
    * Tap mode "End" (H): the unit being sung ends now. With nothing started on
@@ -244,6 +251,7 @@ export default function SyncStudioScreen() {
    */
   const tapEndKey = useCallback(() => {
     const current = projectRef.current;
+    const cursor = cursorRef.current;
     const row = current?.lines[cursor];
     if (!row) return;
     const time = capture();
@@ -252,7 +260,7 @@ export default function SyncStudioScreen() {
       tappingRow.current = cursor;
       let finished = false;
       apply((p) => { const result = tapEnd(p, cursor, time); finished = result.finished; return result.project; });
-      if (finished) { tappingRow.current = -1; previousRow.current = cursor; openEndRow.current = -1; setTimeout(advanceWords, 220); }
+      if (finished) { tappingRow.current = -1; previousRow.current = cursor; openEndRow.current = -1; advanceWords(); }
       return;
     }
     const previous = previousRow.current;
@@ -260,16 +268,17 @@ export default function SyncStudioScreen() {
     tick();
     apply((p) => endLastWord(p, previous, time));
     if (openEndRow.current === previous) openEndRow.current = -1;
-  }, [advanceWords, apply, capture, cursor, projectRef]);
+  }, [advanceWords, apply, capture, projectRef]);
 
   /** Words stage on an instrumental break: tap when it starts, then move on. */
   const tapInstrumental = useCallback(() => {
     const current = projectRef.current;
+    const cursor = cursorRef.current;
     if (!current?.lines[cursor]?.instrumental) return;
     tick();
     apply((p) => markLineStart(p, cursor, capture()));
-    setTimeout(advanceWords, 220);
-  }, [advanceWords, apply, capture, cursor, projectRef]);
+    advanceWords();
+  }, [advanceWords, apply, capture, projectRef]);
 
   /** Tap mode: start this line over from its first word, playing from just before it. */
   const restartTapLine = useCallback(() => {
@@ -461,9 +470,8 @@ export default function SyncStudioScreen() {
         {local ? <View style={styles.row}>
           <Ionicons name="musical-note" size={14} color={Design.muted} />
           <Text style={[styles.dockLabel, styles.flex]} numberOfLines={1}>{local.name}</Text>
-          {[0.5, 0.75, 1].map((rate) => <Button key={rate} onPress={() => setLocalRate(rate)}
-            style={[styles.chip, local.rate === rate && styles.chipActive]}><Text style={styles.chipText}>{rate}×</Text></Button>)}
         </View> : null}
+        {local ? <RateSlider value={local.rate} onChange={setLocalRate} /> : null}
         {stage === 'lines' ? <>
           <Pressable onPressIn={tapLineStart} disabled={!current || current.background}
             style={({ pressed }) => [styles.bigPad, pressed && styles.bigPadPressed]} accessibilityRole="button"
@@ -589,6 +597,39 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, onPress, o
       color={row.flagged ? '#FF8A8A' : synced ? Design.accent : start != null ? Design.muted : 'rgba(255,255,255,0.25)'} />
   </Pressable>;
 });
+
+const RATE_MIN = 0.25;
+const RATE_MAX = 1.5;
+const RATE_STEP = 0.05;
+
+/** Local file speed, 0.25×–1.5× in 0.05 steps; tap 1× to go back to normal. */
+function RateSlider({ value, onChange }: { value: number; onChange: (rate: number) => void }) {
+  const width = useRef(0);
+  const pick = (x: number) => {
+    const fraction = Math.max(0, Math.min(1, x / Math.max(1, width.current)));
+    const rate = Math.round((RATE_MIN + fraction * (RATE_MAX - RATE_MIN)) / RATE_STEP) * RATE_STEP;
+    const next = Number(Math.max(RATE_MIN, Math.min(RATE_MAX, rate)).toFixed(2));
+    if (next !== value) onChange(next);
+  };
+  const fraction = (value - RATE_MIN) / (RATE_MAX - RATE_MIN);
+  return <View style={styles.row}>
+    <Text style={[styles.dockLabel, styles.rateValue]}>{value.toFixed(2)}×</Text>
+    <View style={[styles.slider, styles.flex]} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
+      onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true} onResponderTerminationRequest={() => false}
+      onResponderGrant={(event) => pick(event.nativeEvent.locationX)} onResponderMove={(event) => pick(event.nativeEvent.locationX)}
+      accessibilityRole="adjustable" accessibilityLabel={`Speed ${value.toFixed(2)} times`}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(event) => onChange(Number(Math.max(RATE_MIN, Math.min(RATE_MAX,
+        value + (event.nativeEvent.actionName === 'increment' ? RATE_STEP : -RATE_STEP))).toFixed(2)))}>
+      <View pointerEvents="none" style={styles.sliderTrack} />
+      <View pointerEvents="none" style={[styles.sliderFill, { width: `${fraction * 100}%` }]} />
+      <View pointerEvents="none" style={[styles.sliderThumb, { left: `${fraction * 100}%` }]} />
+    </View>
+    <Button style={[styles.chip, value === 1 && styles.chipActive]} onPress={() => onChange(1)} accessibilityLabel="Normal speed">
+      <Text style={styles.chipText}>1×</Text>
+    </Button>
+  </View>;
+}
 
 const LEAD_IN_MAX_MS = 2000;
 const LEAD_IN_STEP_MS = 250;
@@ -1169,6 +1210,7 @@ const styles = StyleSheet.create({
   fixBox: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.04)' },
   chipFlagged: { backgroundColor: 'rgba(255,90,90,0.22)' },
   slider: { height: 44, justifyContent: 'center', marginHorizontal: 10 },
+  rateValue: { minWidth: 46, fontVariant: ['tabular-nums'] },
   sliderTrack: { position: 'absolute', left: 0, right: 0, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' },
   sliderFill: { position: 'absolute', left: 0, height: 6, borderRadius: 3, backgroundColor: Design.accent },
   sliderTick: { position: 'absolute', width: 4, height: 4, marginLeft: -2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)' },

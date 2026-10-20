@@ -459,4 +459,9 @@ assert.deepEqual(songGuess.project.lines.map((row) => row.words.map((w) => w.tex
 assert.equal(S.lineText(songGuess.project.lines[0]), 'Something beautiful', 'the text never changes');
 assert.equal(SY.guessLineSyllables(songGuess.project, 0).words, 0, 'guessing again changes nothing');
 
+// A finished line moves on at once; a delayed move let a quick Commit restart the finished line later in time.
+const screenSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
+assert.ok(!/setTimeout\(advanceWords/.test(screenSource), 'no delayed move to the next line');
+assert.match(screenSource, /const cursor = cursorRef\.current;/);
+
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');
