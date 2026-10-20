@@ -96,6 +96,7 @@ export default function SyncStudioScreen() {
   const [notice, setNotice] = useState('');
   const { position, isPlaying } = useSongClock(songPositionMs, songIsPlaying);
   const local = useLocalAudio((state) => state.local);
+  const tapKeys = stage === 'words' && settings.wordMethod === 'tap';
   const spotifyMatch = useSongMatch(project);
   const match = local ? { ok: true, playing: local.name } : spotifyMatch;
   // A local file only plays while Sync Studio is open.
@@ -250,7 +251,9 @@ export default function SyncStudioScreen() {
    * Tap mode Start (F) and Commit (G). Each starts the next unit and ends the
    * one before. On the last unit they end the line and go straight on into the
    * next line's first unit at the same moment, so one tap per word carries
-   * through a whole verse. With a unit picked in the pad, they resync just it.
+   * through a whole verse. With "Last G: End" on, Commit on the last unit
+   * acts as End instead and the next line waits for its own first tap.
+   * With a unit picked in the pad, they resync just it.
    */
   const tapNextWord = useCallback((key: 'start' | 'commit') => {
     const current = projectRef.current;
@@ -275,6 +278,12 @@ export default function SyncStudioScreen() {
     const restart = timed && (tappingRow.current !== cursor || complete);
     tappingRow.current = cursor;
     if (!restart && openUnit(row) === row.words.length - 1) {
+      if (key === 'commit' && settings.lastCommitEnds) {
+        apply((p) => tapEnd(p, cursor, time).project);
+        previousRow.current = cursor;
+        advanceWords();
+        return;
+      }
       const next = nextWordRow(current, cursor);
       const target = next >= 0 ? current.lines[next] : null;
       const carry = target != null && target.words.length > 0 && !target.instrumental;
@@ -293,7 +302,7 @@ export default function SyncStudioScreen() {
     }
     apply((p) => tapWord(restart ? clearLineWords(p, cursor) : p, cursor, time).project);
     if (restart) setNotice('Syncing this line again. Undo brings back its old timing.');
-  }, [advanceWords, apply, capture, dropFocus, projectRef]);
+  }, [advanceWords, apply, capture, dropFocus, projectRef, settings.lastCommitEnds]);
   const tapStartKey = useCallback(() => tapNextWord('start'), [tapNextWord]);
   const tapCommitKey = useCallback(() => tapNextWord('commit'), [tapNextWord]);
 
@@ -596,15 +605,24 @@ export default function SyncStudioScreen() {
       </View> : <View style={styles.dock}>
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
         <Transport position={position} isPlaying={isPlaying} onReplay={() => goTo(cursor, true)} />
-        {local ? <View style={styles.row}>
-          <Ionicons name="musical-note" size={14} color={Design.muted} />
-          <Text style={[styles.dockLabel, styles.flex]} numberOfLines={1}>{local.name}</Text>
-          <Button style={[styles.chip, styles.speedChip, speedOpen && styles.chipActive]} onPress={() => setSpeedOpen((open) => !open)}
+        {local || tapKeys ? <View style={styles.row}>
+          {local ? <>
+            <Ionicons name="musical-note" size={14} color={Design.muted} />
+            <Text style={[styles.dockLabel, styles.flex]} numberOfLines={1}>{local.name}</Text>
+          </> : <View style={styles.flex} />}
+          {tapKeys ? <Button style={[styles.chip, styles.speedChip, settings.lastCommitEnds && styles.chipActive]}
+            onPress={() => studio.updateSettings({ lastCommitEnds: !settings.lastCommitEnds })}
+            accessibilityRole="switch" accessibilityState={{ checked: settings.lastCommitEnds }}
+            accessibilityLabel={settings.lastCommitEnds ? 'Commit on the last word ends the line' : 'Commit on the last word carries into the next line'}>
+            <Ionicons name={settings.lastCommitEnds ? 'stop-circle-outline' : 'return-down-forward'} size={14} color={Design.text} />
+            <Text style={styles.chipText}>Last G: {settings.lastCommitEnds ? 'End' : 'Carry'}</Text>
+          </Button> : null}
+          {local ? <Button style={[styles.chip, styles.speedChip, speedOpen && styles.chipActive]} onPress={() => setSpeedOpen((open) => !open)}
             accessibilityRole="button" accessibilityState={{ expanded: speedOpen }} accessibilityLabel={`Speed ${local.rate.toFixed(2)} times. ${speedOpen ? 'Hide' : 'Show'} the speed slider`}>
             <Ionicons name="speedometer-outline" size={14} color={Design.text} />
             <Text style={styles.chipText}>{local.rate.toFixed(2)}×</Text>
             <Ionicons name={speedOpen ? 'chevron-down' : 'chevron-up'} size={13} color={Design.muted} />
-          </Button>
+          </Button> : null}
         </View> : null}
         {local && speedOpen ? <RateSlider value={local.rate} onChange={setLocalRate} /> : null}
         {stage === 'lines' ? <>

@@ -559,6 +559,8 @@ assert.equal(SY.guessLineSyllables(songGuess.project, 0).words, 0, 'guessing aga
 const screenSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
 assert.ok(!/setTimeout\(advanceWords/.test(screenSource), 'no delayed move to the next line');
 assert.match(screenSource, /const cursor = cursorRef\.current;/);
+// "Last G: End": Commit on the last word ends the line like End instead of carrying on.
+assert.match(screenSource, /if \(key === 'commit' && settings\.lastCommitEnds\) \{\n\s+apply\(\(p\) => tapEnd\(p, cursor, time\)\.project\);/);
 // Leaving on purpose asks before keeping changes (back arrow and Android back); saving to the vault resets that.
 assert.equal((screenSource.match(/else leaveProject\(\)/g) || []).length, 2);
 assert.match(screenSource, /saveMobileVaultLyrics\([^)]*\);\n\s+\/\/ What is in the vault[^\n]*\n\s+studio\.markSaved\(\);/);

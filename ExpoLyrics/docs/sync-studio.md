@@ -24,7 +24,9 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    you end it: Commit (or Start) ends it and starts the next line's first word
    at the same moment, so one tap per word carries through a verse. If that
    next line was already synced, one Undo brings its old timing back and keeps
-   the line you just finished. End ends
+   the line you just finished. The "Last G" chip above the keys switches this:
+on "End", Commit on the last word acts as End and the next line waits for
+its own first tap (Start still carries on). End ends
    it and moves on when there is a pause (with nothing started on the new
    line, End re-ends the line before). To fix one word, tap it in the line
    above the keys (it turns gold): Start re-times its start, then Commit or End

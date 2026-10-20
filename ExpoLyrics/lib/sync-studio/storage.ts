@@ -19,8 +19,10 @@ export type SyncStudioSettings = {
   autoRewind: boolean;
   /** The language "Guess syllables" uses, remembered between songs. */
   syllableLanguage: SyllableLanguage;
+  /** Tap mode: Commit (G) on a line's last word ends the line, like End, instead of carrying into the next one. */
+  lastCommitEnds: boolean;
 };
-export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en' };
+export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en', lastCommitEnds: false };
 
 async function readJson<T>(key: string): Promise<T | null> {
   try {
@@ -87,6 +89,7 @@ export async function loadSyncStudioSettings(): Promise<SyncStudioSettings> {
   // The lead-in slider runs 0–2 s in 0.25 s steps.
   settings.leadInMs = Math.min(2000, Math.max(0, Math.round(Number(settings.leadInMs) / 250) * 250 || 0));
   if (!SYLLABLE_LANGUAGES.some((entry) => entry.id === settings.syllableLanguage)) settings.syllableLanguage = 'en';
+  settings.lastCommitEnds = settings.lastCommitEnds === true;
   return settings;
 }
 export function saveSyncStudioSettings(settings: SyncStudioSettings) {
