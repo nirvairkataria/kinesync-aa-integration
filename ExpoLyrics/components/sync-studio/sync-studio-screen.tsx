@@ -143,16 +143,30 @@ export default function SyncStudioScreen() {
     setMode('edit');
   }, [moveCursor, projectRef]);
 
+  /**
+   * Leaving the editor on purpose: with changes since the song was opened (or
+   * last saved to the vault), ask whether to keep them. A crash or restart
+   * never asks; edits are saved as they happen.
+   */
+  const leaveProject = useCallback(() => {
+    if (!studio.isDirty()) { closeProject(); return; }
+    Alert.alert('Keep your changes?',
+      'You changed this sync since you opened it (or last saved it to the vault). Discard puts it back the way it was.',
+      [{ text: 'Cancel', style: 'cancel' },
+        { text: 'Discard', style: 'destructive', onPress: () => closeProject({ keep: false }) },
+        { text: 'Keep', onPress: () => closeProject() }]);
+  }, [closeProject, studio]);
+
   // Android back: preview → editor → song picker → leave. Edits are already saved.
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!projectRef.current) return false;
       if (batchRef.current) setBatch(null);
-      else if (mode === 'preview') backToEdit(); else closeProject();
+      else if (mode === 'preview') backToEdit(); else leaveProject();
       return true;
     });
     return () => subscription.remove();
-  }, [backToEdit, closeProject, mode, projectRef]);
+  }, [backToEdit, leaveProject, mode, projectRef]);
 
   const capture = useCallback(() => songPositionMs() - settings.tapOffsetMs, [settings.tapOffsetMs]);
 
@@ -416,10 +430,12 @@ export default function SyncStudioScreen() {
     const track = { id: current.trackId || `sync-studio:${current.title}:${current.artist}`.toLowerCase(), title: current.title || 'Untitled',
       artist: current.artist, album: current.album, durationMs: current.durationMs ?? 0, spotifyTrackId: current.spotifyTrackId };
     await saveMobileVaultLyrics({ track, lyrics: output, originalSource: 'sync-studio' });
+    // What is in the vault is now the version leaving can go back to.
+    studio.markSaved();
     // Switch the player to this sync only if Spotify is playing this very song.
     if (playing && spotifyMatch.ok) void selectLyricsSourceForCurrentTrack('local-vault');
     setNotice(playing && spotifyMatch.ok ? 'Saved to your vault. KineSync now plays your sync for this song.' : 'Saved to your vault.');
-  }, [projectRef, spotifyMatch.ok]);
+  }, [projectRef, spotifyMatch.ok, studio]);
 
   const exportTtml = useCallback(async () => {
     const current = projectRef.current;
@@ -450,7 +466,7 @@ export default function SyncStudioScreen() {
   const unsynced = project.lines.filter((row) => rowStart(row) == null).length;
 
   return <View style={styles.screen}><SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
-    <Header title={project.title || 'Untitled'} subtitle={project.artist} onBack={() => { if (mode === 'preview') backToEdit(); else closeProject(); }}
+    <Header title={project.title || 'Untitled'} subtitle={project.artist} onBack={() => { if (mode === 'preview') backToEdit(); else leaveProject(); }}
       actions={<>
         <IconButton icon="arrow-undo" label="Undo" disabled={!studio.canUndo} onPress={studio.undo} />
         <IconButton icon="arrow-redo" label="Redo" disabled={!studio.canRedo} onPress={studio.redo} />

@@ -559,6 +559,11 @@ assert.equal(SY.guessLineSyllables(songGuess.project, 0).words, 0, 'guessing aga
 const screenSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
 assert.ok(!/setTimeout\(advanceWords/.test(screenSource), 'no delayed move to the next line');
 assert.match(screenSource, /const cursor = cursorRef\.current;/);
+// Leaving on purpose asks before keeping changes (back arrow and Android back); saving to the vault resets that.
+assert.equal((screenSource.match(/else leaveProject\(\)/g) || []).length, 2);
+assert.match(screenSource, /saveMobileVaultLyrics\([^)]*\);\n\s+\/\/ What is in the vault[^\n]*\n\s+studio\.markSaved\(\);/);
+const hookSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/use-sync-studio.ts'), 'utf8');
+assert.match(hookSource, /else if \(current && original\?\.wasDraft\) remember\(original\.project\);/, 'discard puts the opened version back');
 // Commit onto the next line is two undo steps, so Undo restores that line's old sync and keeps this one finished.
 assert.match(screenSource, /apply\(\(p\) => tapWord\(p, cursor, time\)\.project\);\n\s+const resyncing/);
 // The tapped-row marker resets the moment the cursor moves, never in an effect after the render:

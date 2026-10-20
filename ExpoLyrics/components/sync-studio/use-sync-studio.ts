@@ -20,7 +20,15 @@ export function useSyncStudio() {
   const [settings, setSettings] = useState<SyncStudioSettings>(DEFAULT_SYNC_STUDIO_SETTINGS);
   /** Songs in progress for "Continue", newest first (up to five). */
   const [drafts, setDrafts] = useState<StudioProject[]>([]);
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   const remember = useCallback((project: StudioProject) => { void saveSyncStudioDraft(project).then(setDrafts); }, []);
+  /**
+   * The project as it was when opened, or when last saved to the vault, and
+   * whether it was already a draft then. Leaving on purpose can go back to it;
+   * edits are still saved as they happen, so a crash or restart keeps them.
+   */
+  const baseline = useRef<{ project: StudioProject; wasDraft: boolean } | null>(null);
 
   useEffect(() => {
     void loadSyncStudioSettings().then(setSettings);
@@ -91,14 +99,31 @@ export function useSyncStudio() {
   const open = useCallback((opened: StudioProject) => {
     // Each project keeps its draft id, so its edits update one "Continue" entry.
     const project = withDraftId(opened);
+    baseline.current = { project, wasDraft: draftsRef.current.some((draft) => draft.id === project.id) };
     projectRef.current = project;
     transient.current = false;
     setHistory({ project, past: [], future: [] });
   }, []);
 
-  const close = useCallback(() => {
-    if (projectRef.current) remember(projectRef.current);
+  /** Changed since it was opened or last saved to the vault (undoing back to it counts as unchanged). */
+  const isDirty = useCallback(() => projectRef.current != null && projectRef.current !== baseline.current?.project, []);
+  /** Saved to the vault: that version is the one "Discard" goes back to. */
+  const markSaved = useCallback(() => {
+    if (projectRef.current) baseline.current = { project: projectRef.current, wasDraft: true };
+  }, []);
+
+  /**
+   * Leave the project. `keep: false` (chosen on leaving) puts back the version
+   * it was opened with, or removes a new project from "Continue".
+   */
+  const close = useCallback(({ keep = true }: { keep?: boolean } = {}) => {
+    const current = projectRef.current;
+    const original = baseline.current;
+    if (current && keep) remember(current);
+    else if (current && original?.wasDraft) remember(original.project);
+    else if (current?.id) void discardSyncStudioDraft(current.id).then(setDrafts);
     projectRef.current = null;
+    baseline.current = null;
     setHistory({ project: null, past: [], future: [] });
   }, [remember]);
 
@@ -129,7 +154,7 @@ export function useSyncStudio() {
   }, []);
 
   return { project: history.project, projectRef, canUndo: history.past.length > 0, canRedo: history.future.length > 0,
-    apply, replace, commit, checkpoint, revertToCheckpoint, open, close, undo, redo, drafts, discardDraft, settings, updateSettings };
+    apply, replace, commit, checkpoint, revertToCheckpoint, open, close, isDirty, markSaved, undo, redo, drafts, discardDraft, settings, updateSettings };
 }
 
 /** The song position and play state, refreshed ten times a second while the screen is open. */

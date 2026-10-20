@@ -44,7 +44,12 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    then **Save** (KineSync plays your sync for that song from then on) or
    **Export** a TTML.
 
-Each finished edit (a synced line, a nudge, a menu action, undo) is saved on
+Leaving the editor on purpose (the back arrow or Android back) with changes
+since you opened the song, or since you last saved it to the vault, asks
+"Keep your changes?": Keep, Discard (back to the version you opened, or the
+one in the vault; a new song leaves "Continue") or Cancel. So you can try
+buttons without changing your sync. If the app is closed or restarted any
+other way, nothing is lost: each finished edit (a synced line, a nudge, a menu action, undo) is saved on
 the device straight away; nothing is written during a slide. Backing out
 never loses work: "Continue" lists up to five songs in progress (newest first, each with its progress and when it was last edited) and reopens the latest version of any of them; a sixth song replaces the oldest. Back from the preview returns to
 the editor, scrolled to the line playing. While the song plays, the editor
