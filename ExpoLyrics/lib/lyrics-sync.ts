@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { clearMobileLyricsCache, fetchMobileLyricsForTrack } from "@/lib/mobile-lyrics-client";
 import { saveMobileVaultLyrics } from "@/lib/mobile-lyrics-vault";
 import { bridgeClient } from "@/lib/bridge-client";
@@ -39,9 +40,26 @@ function isCurrentTrackRequest(requestId: number, trackId: string) {
   );
 }
 
-// A source the user picked from the lyrics menu sticks for that song:
-// automatic refreshes (enrichment, detector re-emits) reuse it.
+// A source chosen for one song (the lyrics menu, or Sync Studio's saved sync)
+// sticks for it: automatic refreshes (enrichment, detector re-emits) reuse it.
 let manualSource: { trackId: string; source: LyricsSourcePreference } | null = null;
+// A source picked from the lyrics menu also carries on to the next songs
+// (and app restarts) until Auto is picked. A song it has nothing for falls
+// back to Auto, and that song's later refreshes stay on Auto until a Spotify
+// ID turns up, which can give the picked source a match after all.
+const PICKED_SOURCE_KEY = "kinesync_lyrics_source_pick_v1";
+let pickedSource: LyricsSourcePreference = "auto";
+let pickMissedFor = "";
+void AsyncStorage.getItem(PICKED_SOURCE_KEY).then((value) => {
+  if (value && pickedSource === "auto") pickedSource = value as LyricsSourcePreference;
+}).catch(() => {});
+
+const pickKey = (track: Track) => `${track.id}\u0000${String(track.spotifyTrackId || "").trim()}`;
+
+/** The source picked from the lyrics menu, or Auto. */
+export function getPickedLyricsSource() {
+  return pickedSource;
+}
 // Spotify IDs often arrive after the first lookup; Spicy needs one.
 let spotifyIdRetryFor = "";
 export type LyricsSourcePreference =
@@ -104,7 +122,15 @@ function inferCurrentSourcePreference(
   return "auto";
 }
 
-/** The user picked a source (or Auto) from the lyrics menu for this song. */
+/** The user picked a source (or Auto) from the lyrics menu: this song and the next ones. */
+export function pickLyricsSource(source: LyricsSourcePreference) {
+  pickedSource = source;
+  pickMissedFor = "";
+  void AsyncStorage.setItem(PICKED_SOURCE_KEY, source).catch(() => {});
+  return selectLyricsSourceForCurrentTrack(source);
+}
+
+/** Use this source (or Auto) for the current song only. */
 export function selectLyricsSourceForCurrentTrack(source: LyricsSourcePreference) {
   const trackId = usePlaybackStore.getState().currentTrack?.id ?? "";
   manualSource = source === "auto" || !trackId ? null : { trackId, source };
@@ -141,8 +167,13 @@ export async function refreshLyricsForCurrentTrack(
     clearLyrics();
     return;
   }
+  let carried = false;
   if (preferredSource === "auto" && manualSource?.trackId === currentTrack.id) {
     preferredSource = manualSource.source;
+  } else if (preferredSource === "auto" && pickedSource !== "auto" &&
+    connectionStatus !== "connected" && pickMissedFor !== pickKey(currentTrack)) {
+    preferredSource = pickedSource;
+    carried = true;
   }
 
   const sourceLabel =
@@ -181,13 +212,19 @@ export async function refreshLyricsForCurrentTrack(
   try {
     const packet = await fetchMobileLyricsForTrack(currentTrack, {
       preferredSource,
+      // Lyrics you saved to the vault (Sync Studio, imports) beat a carried-on pick.
+      vaultFirst: carried,
       onSyncedLyrics: (progressPacket) => {
-        if (isCurrentTrackRequest(requestId, currentTrack.id)) {
+        if (isCurrentTrackRequest(requestId, currentTrack.id) && (!carried || progressPacket.lyrics?.length)) {
           applyMobileLyricsPacket(progressPacket);
         }
       },
     });
     if (isCurrentTrackRequest(requestId, currentTrack.id)) {
+      if (carried && !packet.lyrics?.length) {
+        fallBackToAuto(currentTrack);
+        return;
+      }
       applyMobileLyricsPacket(packet);
       retryWhenSpotifyIdArrived(currentTrack, preferredSource, packet.source);
     }
@@ -195,10 +232,20 @@ export async function refreshLyricsForCurrentTrack(
     if (!isCurrentTrackRequest(requestId, currentTrack.id)) {
       return;
     }
+    if (carried) {
+      fallBackToAuto(currentTrack);
+      return;
+    }
     setLyricsStatusMessage(
       error instanceof Error ? error.message : String(error),
     );
   }
+}
+
+/** The picked source has nothing for this song: use Auto for it. */
+function fallBackToAuto(track: Track) {
+  pickMissedFor = pickKey(track);
+  void refreshLyricsForCurrentTrack("auto");
 }
 
 export function refetchCachedLyrics() {

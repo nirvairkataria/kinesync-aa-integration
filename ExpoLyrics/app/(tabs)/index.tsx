@@ -82,7 +82,8 @@ import { registerSyncStudioPlaybackControls } from "@/lib/sync-studio/playback";
 import { isFollowingSpotifyApp, spotifyAppControls, usePhonePlaybackSource } from "@/lib/spotify-app";
 import {
   refreshLyricsForCurrentTrack,
-  selectLyricsSourceForCurrentTrack,
+  pickLyricsSource,
+  getPickedLyricsSource,
   requestImmediateTranslationForCurrentSource,
 } from "@/lib/lyrics-sync";
 import { detectLyricsTimingMode } from "@/lib/lyrics-timing";
@@ -1536,9 +1537,10 @@ export default function HomeScreen() {
           setMenuOpen(false);
           void refreshLyricsForCurrentTrack("auto");
         }}
+        pickedSource={menuOpen ? getPickedLyricsSource() : "auto"}
         onRefetchLyricsFromSource={(source) => {
           setMenuOpen(false);
-          void selectLyricsSourceForCurrentTrack(source);
+          void pickLyricsSource(source);
         }}
         onOpenBridgeSettings={() => {
           setMenuOpen(false);

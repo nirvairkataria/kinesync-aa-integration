@@ -56,6 +56,8 @@ type SettingsMenuProps = {
   onReconnectBridge: () => void;
   onRefetchLyrics: () => void;
   onRefetchLyricsFromSource: (source: LyricsSourcePreference) => void;
+  /** The source picked from this menu, which carries on to the next songs. */
+  pickedSource?: LyricsSourcePreference;
   onOpenBridgeSettings: () => void;
   onOpenButtonTutorial: () => void;
   lyricsStyle: LyricsStyle;
@@ -393,6 +395,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   onReconnectBridge,
   onRefetchLyrics,
   onRefetchLyricsFromSource,
+  pickedSource = "auto",
   onOpenBridgeSettings,
   onOpenButtonTutorial,
   lyricsStyle,
@@ -412,9 +415,11 @@ export const SettingsMenu = memo(function SettingsMenu({
   );
   const latencyMs = usePlaybackStore((state) => open ? Math.max(0, state.driftOffset) : 0);
   const bridgeTiming = usePlaybackStore((state) => open ? state.bridgeTiming : EMPTY_TIMING);
+  // A picked source stays lit (it carries on to the next songs). On Auto,
+  // the source in use is lit.
   const activeSource = useMemo(
-    () => inferActiveSource(lyricsSource),
-    [lyricsSource],
+    () => pickedSource !== "auto" ? pickedSource : inferActiveSource(lyricsSource),
+    [lyricsSource, pickedSource],
   );
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanError, setScanError] = useState("");

@@ -193,10 +193,13 @@ export async function fetchMobileLyricsForTrack(
   {
     preferredSource = "auto",
     immediateTranslation = false,
+    vaultFirst = false,
     onSyncedLyrics,
   }: {
     preferredSource?: LyricsSourcePreference;
     immediateTranslation?: boolean;
+    /** A song saved to the vault keeps its saved lyrics even with another source preferred. */
+    vaultFirst?: boolean;
     onSyncedLyrics?: (packet: LyricsPacket) => void;
   } = {},
 ): Promise<LyricsPacket> {
@@ -217,7 +220,7 @@ export async function fetchMobileLyricsForTrack(
     return toActiveLyricsPacket(track, translated);
   }
   const vaultPacket = await lookupMobileVaultLyrics(track);
-  if (vaultPacket && (preferredSource === "auto" || preferredSource === "local-vault")) {
+  if (vaultPacket && (vaultFirst || preferredSource === "auto" || preferredSource === "local-vault")) {
     const packet = { type: "lyrics" as const, ...vaultPacket };
     onSyncedLyrics?.(packet);
     return packet;
