@@ -49,7 +49,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
   const next = nextUntimedWord(line);
   const open = openUnit(line);
   const done = line.words.length > 0 && next < 0 && line.words.at(-1)?.end != null;
-  const fontSize = line.background ? 22 : 28;
+  const fontSize = line.background ? 19 : 24;
 
   const slide = useMemo(() => Gesture.Pan().runOnJS(true).minDistance(0).shouldCancelWhenOutside(false)
     .onBegin((event) => {
@@ -106,9 +106,9 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
   // Between passes the puck waits at the start, ready for the next try.
   const position = lit != null ? puck.position : 0;
   const lineAt = (fraction: number) => free + (1 - free) * fraction;
+  // Spoken by screen readers only; the pad itself is self-explanatory.
   const hint = method === 'swipe'
-    ? lit != null ? 'Keep holding until the last word is lit, then let go.' : done ? 'Already synced. Slide to sync it again.'
-      : 'Hold the bar and slide right as the words are sung. The shaded start syncs nothing; slide back to redo words; let go early to retry.'
+    ? 'Hold the bar and slide right as the words are sung. The shaded start syncs nothing; slide back to redo words; let go early to retry.'
     : done ? 'Already synced. Start or Commit syncs it again from the first word.'
       : open >= 0 ? `Singing “${line.words[open].text.trim()}”: Commit when the next one starts, End if there is a pause.`
         : next < 0 ? 'End when the line ends.' : `Start when “${line.words[next].text.trim()}” starts.`;
@@ -116,7 +116,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
   return <View style={styles.pad}>
     {line.background ? <Text style={styles.badge}>AD-LIB</Text> : null}
     {method === 'swipe' ? <>
-      <View style={styles.surface}>{text}</View>
+      <View style={styles.surface} accessible accessibilityLabel={hint}>{text}</View>
       <GestureDetector gesture={slide}>
         <View collapsable={false} style={styles.bar} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
           accessibilityRole="adjustable" accessibilityLabel="Slide to sync this line">
@@ -129,7 +129,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
         </View>
       </GestureDetector>
     </> : <>
-      <View style={styles.surface}>{text}</View>
+      <View style={styles.surface} accessible accessibilityLabel={hint}>{text}</View>
       <View style={styles.keys}>
         {KEYS.map(({ key, label, hint: keyHint }) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}: ${keyHint}`}
           onPressIn={key === 'F' ? onStart : key === 'G' ? onCommit : onEnd}
@@ -139,31 +139,29 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
         </Pressable>)}
       </View>
     </>}
-    <Text style={styles.hint}>{hint}</Text>
   </View>;
 });
 
 const styles = StyleSheet.create({
-  pad: { gap: 10 },
+  pad: { gap: 8 },
   badge: { alignSelf: 'flex-start', color: Design.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.2,
     paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(168,240,207,0.12)' },
-  surface: { minHeight: 96, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 14, justifyContent: 'center',
+  surface: { minHeight: 64, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
   keys: { flexDirection: 'row', gap: 8 },
-  key: { flex: 1, height: 112, borderRadius: 20, alignItems: 'center', justifyContent: 'center', paddingBottom: 10,
+  key: { flex: 1, height: 66, borderRadius: 16, alignItems: 'center', justifyContent: 'center', paddingBottom: 6,
     backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
-  keyLetter: { flex: 1, textAlignVertical: 'center', paddingTop: 22, color: 'rgba(245,247,252,0.22)', fontSize: 34, fontWeight: '800' },
-  keyLabel: { color: Design.text, fontSize: 14, fontWeight: '700' },
+  keyLetter: { flex: 1, textAlignVertical: 'center', paddingTop: 6, color: 'rgba(245,247,252,0.22)', fontSize: 22, fontWeight: '800' },
+  keyLabel: { color: Design.text, fontSize: 13, fontWeight: '700' },
   surfacePressed: { backgroundColor: 'rgba(168,240,207,0.14)', borderColor: Design.accent },
   line: { color: 'rgba(245,247,252,0.55)', fontWeight: '800' },
   adLib: { fontWeight: '600', fontStyle: 'italic' },
   lit: { color: Design.accent, backgroundColor: 'rgba(168,240,207,0.16)' },
   next: { color: Design.text, textDecorationLine: 'underline' },
   syncing: { color: '#8EC5FF', backgroundColor: 'rgba(110,170,255,0.2)' },
-  bar: { height: 64, borderRadius: 18, backgroundColor: '#000', justifyContent: 'center', paddingHorizontal: 0, overflow: 'hidden' },
+  bar: { height: 52, borderRadius: 16, backgroundColor: '#000', justifyContent: 'center', paddingHorizontal: 0, overflow: 'hidden' },
   freeZone: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.07)' },
-  dot: { position: 'absolute', top: 30, width: 4, height: 4, marginLeft: -2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },
+  dot: { position: 'absolute', top: 24, width: 4, height: 4, marginLeft: -2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },
   dotLit: { backgroundColor: Design.accent },
-  thumb: { position: 'absolute', top: 20, width: THUMB, height: 24, borderRadius: 12, backgroundColor: Design.accent },
-  hint: { color: Design.muted, fontSize: 13, textAlign: 'center' },
+  thumb: { position: 'absolute', top: 14, width: THUMB, height: 24, borderRadius: 12, backgroundColor: Design.accent },
 });

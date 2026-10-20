@@ -143,7 +143,8 @@ export default function SyncStudioScreen() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!projectRef.current) return false;
-      if (mode === 'preview') backToEdit(); else closeProject();
+      if (batchRef.current) setBatch(null);
+      else if (mode === 'preview') backToEdit(); else closeProject();
       return true;
     });
     return () => subscription.remove();
@@ -334,8 +335,24 @@ export default function SyncStudioScreen() {
   // ---- Output ----
   const lyrics = useMemo(() => (project ? lyricsFromProject(project) : []), [project]);
   const windows = useMemo(() => (project ? rowWindows(project) : []), [project]);
-  const openLineMenu = useCallback((index: number) => setLineMenu(index), []);
-  const pressRow = useCallback((index: number) => goTo(index, true), [goTo]);
+  /**
+   * Batch "Apply timing to all similar lines": lines are picked right in the
+   * lyrics list. Only word-synced lines with a match can be picked.
+   */
+  const [batch, setBatch] = useState<{ picked: number[]; include: boolean } | null>(null);
+  const batchRef = useRef(batch);
+  batchRef.current = batch;
+  const pickable = useMemo(() => new Set(batch && project ? project.lines.flatMap((line, i) =>
+    !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length ? [i] : []) : []), [batch, project]);
+  const batchPreview = useMemo(() => batch && project
+    ? { off: applyTimingFromLines(project, batch.picked), on: applyTimingFromLines(project, batch.picked, { includeSynced: true }) } : null, [batch, project]);
+  const openLineMenu = useCallback((index: number) => { if (!batch) setLineMenu(index); }, [batch]);
+  const pressRow = useCallback((index: number) => {
+    if (!batch) { goTo(index, true); return; }
+    if (!pickable.has(index)) return;
+    setBatch((current) => current && ({ ...current, picked: current.picked.includes(index)
+      ? current.picked.filter((i) => i !== index) : [...current.picked, index].sort((a, b) => a - b) }));
+  }, [batch, goTo, pickable, setBatch]);
   const measureRow = useCallback((index: number, y: number) => {
     rowY.current[index] = y;
     if (pendingScroll.current === index) {
@@ -469,13 +486,39 @@ export default function SyncStudioScreen() {
           const window = windows[index];
           // Only rows being sung get the live position, so the rest skip re-rendering.
           const live = window && position >= window.start && position < window.end ? position : null;
-          return <StudioRow key={row.id} row={row} index={index} active={index === cursor} live={live}
+          return <StudioRow key={row.id} row={row} index={index} active={!batch && index === cursor} live={live}
+            pick={batch ? pickable.has(index) ? batch.picked.includes(index) ? 'picked' : 'open' : 'off' : undefined}
             onPress={pressRow} onLongPress={openLineMenu} onMeasure={measureRow} />;
         })}
         <Text style={styles.listHint}>Tap a line to jump there. Hold a line to edit it, make it an ad-lib or add one.</Text>
       </ScrollView>
 
-      <View style={styles.dock}>
+      {batch && batchPreview ? <View style={styles.dock}>
+        <Text style={styles.sheetTitle}>Copy timing from {batch.picked.length} {batch.picked.length === 1 ? 'line' : 'lines'}</Text>
+        <Text style={styles.dockHint}>Tap synced lines above to pick them. Each copies its rhythm to the lines with exactly its words: main lines to main lines, ad-libs to ad-libs.</Text>
+        <Pressable onPress={() => setBatch((current) => current && ({ ...current, include: !current.include }))} style={styles.checkRow}
+          accessibilityRole="checkbox" accessibilityState={{ checked: batch.include }}>
+          <Ionicons name={batch.include ? 'checkbox' : 'square-outline'} size={22} color={batch.include ? Design.accent : Design.muted} />
+          <Text style={[styles.buttonText, styles.flex]}>Include lines that are already synced{batchPreview.off.keptSynced ? ` (${batchPreview.off.keptSynced})` : ''}</Text>
+        </Pressable>
+        {(() => {
+          const result = batch.include ? batchPreview.on : batchPreview.off;
+          return <>
+            <Text style={styles.dockHint}>{result.applied ? `${result.applied} ${result.applied === 1 ? 'line' : 'lines'} will change.` : 'Nothing to change yet.'}
+              {batchPreview.off.skipped ? ` ${batchPreview.off.skipped} with no start yet will be skipped.` : ''}</Text>
+            <View style={styles.row}>
+              <Button style={[styles.secondary, styles.slim, styles.flex]} onPress={() => setBatch(null)}><Text style={styles.buttonText}>Cancel</Text></Button>
+              <Button style={[styles.primary, styles.slim, styles.flex, !result.applied && styles.disabled]} disabled={!result.applied}
+                onPress={() => {
+                  let applied = 0;
+                  apply((p) => { const out = applyTimingFromLines(p, batch.picked, { includeSynced: batch.include }); applied = out.applied; return out.project; });
+                  setBatch(null);
+                  setNotice(`Timing applied to ${applied} ${applied === 1 ? 'line' : 'lines'}.`);
+                }}><Text style={styles.primaryText}>Apply</Text></Button>
+            </View>
+          </>;
+        })()}
+      </View> : <View style={styles.dock}>
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
         <Transport position={position} isPlaying={isPlaying} onReplay={() => goTo(cursor, true)} />
         {local ? <View style={styles.row}>
@@ -514,15 +557,15 @@ export default function SyncStudioScreen() {
           <WordPad line={current} method={settings.wordMethod} onStart={tapNextWord} onCommit={tapNextWord} onEnd={tapEndKey}
             onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} />
           <View style={styles.row}>
-            {settings.wordMethod === 'tap' ? <Button style={[styles.secondary, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
+            {settings.wordMethod === 'tap' ? <Button style={[styles.secondary, styles.slim, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
               <Ionicons name="refresh" size={18} color={Design.text} /><Text style={styles.buttonText}>Restart line</Text>
             </Button> : null}
-            <Button style={[styles.secondary, styles.flex]} onPress={() => setSyllables(cursor)} accessibilityLabel="Split words of this line into syllables">
+            <Button style={[styles.secondary, styles.slim, styles.flex]} onPress={() => setSyllables(cursor)} accessibilityLabel="Split words of this line into syllables">
               <Ionicons name="cut-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Syllables</Text>
             </Button>
           </View>
         </> : null}
-      </View>
+      </View>}
     </View>}
 
     <LineMenu index={lineMenu} project={project} stage={stage} onClose={() => setLineMenu(null)} apply={apply}
@@ -552,12 +595,13 @@ export default function SyncStudioScreen() {
           } }]);
       }} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
-    <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)} onConfirm={({ index, kind }, include, sources) => {
+    <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)}
+      onPickInList={(index) => { setSimilar(null); setBatch({ picked: [index], include: false }); }}
+      onConfirm={({ index, kind }, include) => {
       let applied = 0;
       let skipped = 0;
       apply((p) => {
-        const out = kind === 'timing'
-          ? sources.length > 1 ? applyTimingFromLines(p, sources, { includeSynced: include }) : applyTimingToMatchingLines(p, index, { includeSynced: include })
+        const out = kind === 'timing' ? applyTimingToMatchingLines(p, index, { includeSynced: include })
           : copySplitsToMatchingLines(p, index, { includeDifferent: include });
         applied = out.applied;
         skipped = 'skipped' in out ? out.skipped : 0;
@@ -591,8 +635,10 @@ export default function SyncStudioScreen() {
  * One row in the editor list. While its line is being sung it gets the live
  * position and lights each word (main lines and ad-libs) as it is sung.
  */
-const StudioRow = memo(function StudioRow({ row, index, active, live, onPress, onLongPress, onMeasure }: {
+const StudioRow = memo(function StudioRow({ row, index, active, live, pick, onPress, onLongPress, onMeasure }: {
   row: StudioLine; index: number; active: boolean; live: number | null;
+  /** Picking lines for a batch timing copy: 'picked', 'open' (can be picked) or 'off' (cannot). */
+  pick?: 'picked' | 'open' | 'off';
   onPress: (index: number) => void; onLongPress: (index: number) => void; onMeasure: (index: number, y: number) => void;
 }) {
   const synced = isLineWordSynced(row);
@@ -602,7 +648,9 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, onPress, o
     live != null && (!wordTimed || row.instrumental) && styles.rowPlaying];
   return <Pressable onLayout={(event) => onMeasure(index, event.nativeEvent.layout.y)}
     onPress={() => onPress(index)} onLongPress={() => onLongPress(index)} delayLongPress={350}
-    style={[styles.rowItem, row.background && styles.rowAdLib, active && styles.rowActive, row.flagged && styles.rowFlagged]}>
+    style={[styles.rowItem, row.background && styles.rowAdLib, active && styles.rowActive, row.flagged && styles.rowFlagged,
+      pick === 'picked' && styles.rowActive, pick === 'off' && styles.rowUnpickable]}
+    accessibilityState={pick ? { checked: pick === 'picked', disabled: pick === 'off' } : undefined}>
     <View style={styles.rowMain}>
       {row.instrumental ? <Text style={textStyle}>♪  Instrumental  · · ·</Text>
         : <Text style={textStyle}>
@@ -616,8 +664,9 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, onPress, o
         </Text>}
       <Text style={styles.rowTime}>{formatTime(start)}{row.end != null ? ` → ${formatTime(row.end)}` : ''}{row.flagged ? '  ·  marked to fix' : ''}</Text>
     </View>
-    <Ionicons name={row.flagged ? 'flag' : synced ? 'checkmark-circle' : start != null ? 'time-outline' : 'ellipse-outline'} size={18}
-      color={row.flagged ? '#FF8A8A' : synced ? Design.accent : start != null ? Design.muted : 'rgba(255,255,255,0.25)'} />
+    {pick && pick !== 'off' ? <Ionicons name={pick === 'picked' ? 'checkbox' : 'square-outline'} size={20} color={pick === 'picked' ? Design.accent : Design.muted} />
+      : <Ionicons name={row.flagged ? 'flag' : synced ? 'checkmark-circle' : start != null ? 'time-outline' : 'ellipse-outline'} size={18}
+        color={row.flagged ? '#FF8A8A' : synced ? Design.accent : start != null ? Design.muted : 'rgba(255,255,255,0.25)'} />}
   </Pressable>;
 });
 
@@ -867,10 +916,21 @@ function WordTimingModal({ index, project, apply, onClose }: {
           </Button>
         </View>
         <View style={styles.pickWords}>
-          {row.words.map((entry, i) => <Pressable key={i} onPress={() => choose(i)}
-            style={[styles.pickWord, picked.includes(i) && styles.pickWordSelected]} accessibilityRole="button" accessibilityState={{ selected: picked.includes(i) }}>
-            <Text style={[styles.pickWordText, picked.includes(i) && styles.pickWordTextSelected, entry.start == null && styles.untimedWord]}>{entry.text.trim()}</Text>
-          </Pressable>)}
+          {/* One pill per word; a split word shows its syllables inside it, each still picked on its own. */}
+          {wordGroups(row).map((group) => <View key={group.from} style={[styles.pickWord, styles.wordPill]}>
+            {row.words.slice(group.from, group.to + 1).map((entry, k) => {
+              const i = group.from + k;
+              return <View key={i} style={styles.syllableCell}>
+                {k > 0 ? <Text style={styles.syllableDot}>·</Text> : null}
+                <Pressable onPress={() => choose(i)} hitSlop={4}
+                  style={[styles.syllablePick, picked.includes(i) && styles.pickWordSelected]} accessibilityRole="button"
+                  accessibilityLabel={group.to > group.from ? `${entry.text.trim()}, syllable ${k + 1} of ${lineText({ words: row.words.slice(group.from, group.to + 1) })}` : entry.text.trim()}
+                  accessibilityState={{ selected: picked.includes(i) }}>
+                  <Text style={[styles.pickWordText, picked.includes(i) && styles.pickWordTextSelected, entry.start == null && styles.untimedWord]}>{entry.text.trim()}</Text>
+                </Pressable>
+              </View>;
+            })}
+          </View>)}
         </View>
         {picked.length > 1 ? <>
           <Text style={styles.timeLabel}>{picked.length} words selected: move them together</Text>
@@ -1084,35 +1144,24 @@ type SimilarKind = 'timing' | 'splits';
  * the same words. The checkbox brings in lines that already have their own:
  * synced lines for timing, lines split differently for splits.
  */
-function SimilarLinesModal({ request, project, onClose, onConfirm }: {
+function SimilarLinesModal({ request, project, onClose, onConfirm, onPickInList }: {
   request: { index: number; kind: SimilarKind } | null; project: StudioProject; onClose: () => void;
-  onConfirm: (request: { index: number; kind: SimilarKind }, include: boolean, sources: number[]) => void;
+  onConfirm: (request: { index: number; kind: SimilarKind }, include: boolean) => void;
+  /** Timing only: pick several lines right in the lyrics list instead. */
+  onPickInList: (index: number) => void;
 }) {
   const [include, setInclude] = useState(false);
-  /** Timing only: copy several lines' timing at once (each to its own kind of line). */
-  const [multi, setMulti] = useState(false);
-  const [picked, setPicked] = useState<number[]>([]);
-  useEffect(() => { if (request) { setInclude(false); setMulti(false); setPicked([request.index]); } }, [request]);
-  // Lines that can lend their timing: word-synced, with at least one match.
-  const candidates = useMemo(() => project.lines.flatMap((line, i) =>
-    !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length ? [i] : []), [project]);
+  useEffect(() => { if (request) setInclude(false); }, [request]);
   const row = request ? project.lines[request.index] : null;
   if (!row || !request) return null;
   const { index, kind } = request;
-  const batch = kind === 'timing' && multi;
-  const sources = batch ? picked : [index];
   const matches = matchingLines(project, index).length;
   const noun = (count: number) => row.background ? (count === 1 ? 'ad-lib' : 'ad-libs') : (count === 1 ? 'line' : 'lines');
   // Dry runs give the counts for both checkbox states.
   let changing: number;
   let own: number;
   let notes = '';
-  if (batch) {
-    const base = applyTimingFromLines(project, sources);
-    own = base.keptSynced;
-    changing = include ? applyTimingFromLines(project, sources, { includeSynced: true }).applied : base.applied;
-    if (base.skipped) notes = ` ${base.skipped} with no start yet will be skipped (give them a start in the Lines stage first).`;
-  } else if (kind === 'timing') {
+  if (kind === 'timing') {
     const base = applyTimingToMatchingLines(project, index);
     own = base.keptSynced;
     changing = include ? applyTimingToMatchingLines(project, index, { includeSynced: true }).applied : base.applied;
@@ -1138,38 +1187,22 @@ function SimilarLinesModal({ request, project, onClose, onConfirm }: {
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>{copy.title}</Text>
-        <Text style={styles.dockHint}>{batch
-          ? 'Pick the synced lines to copy from. Each copies its rhythm and splits to the lines with exactly its words: main lines only to main lines, ad-libs only to ad-libs. Picked lines are never overwritten.'
-          : copy.summary}</Text>
-        {kind === 'timing' ? <Button style={[styles.chip, styles.selectMany, multi && styles.chipActive]} onPress={() => setMulti((value) => !value)}
-          accessibilityRole="switch" accessibilityState={{ checked: multi }}>
-          <Ionicons name={multi ? 'checkbox-outline' : 'list-outline'} size={15} color={Design.text} />
-          <Text style={styles.chipText}>{multi ? `Selecting lines (${picked.length})` : 'Select multiple lines'}</Text>
+        <Text style={styles.dockHint}>{copy.summary}</Text>
+        {kind === 'timing' ? <Button style={[styles.chip, styles.selectMany]} onPress={() => onPickInList(index)}>
+          <Ionicons name="list-outline" size={15} color={Design.text} />
+          <Text style={styles.chipText}>Select multiple lines</Text>
         </Button> : null}
-        {batch ? <ScrollView style={styles.pickList} nestedScrollEnabled>
-          {candidates.map((i) => {
-            const on = picked.includes(i);
-            const line = project.lines[i];
-            return <Pressable key={i} style={[styles.pickRow, on && styles.languageItemActive]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}
-              onPress={() => setPicked((current) => on ? current.filter((x) => x !== i) : [...current, i].sort((a, b) => a - b))}>
-              <Ionicons name={on ? 'checkbox' : 'square-outline'} size={20} color={on ? Design.accent : Design.muted} />
-              {line.background ? <Text style={styles.adLibTag}>AD-LIB</Text> : null}
-              <Text style={[styles.buttonText, styles.flex]} numberOfLines={1}>{lineText(line)}</Text>
-              <Text style={styles.dockHint}>+{matchingLines(project, i).length}</Text>
-            </Pressable>;
-          })}
-        </ScrollView> : null}
         <Pressable onPress={() => setInclude((value) => !value)} style={styles.checkRow}
           accessibilityRole="checkbox" accessibilityState={{ checked: include }}>
           <Ionicons name={include ? 'checkbox' : 'square-outline'} size={22} color={include ? Design.accent : Design.muted} />
           <Text style={[styles.buttonText, styles.flex]}>{copy.check}{own ? ` (${own})` : ''}</Text>
         </Pressable>
-        <Text style={styles.dockHint}>{changing ? `${changing} ${batch ? (changing === 1 ? 'line' : 'lines') : noun(changing)} will change.`
+        <Text style={styles.dockHint}>{changing ? `${changing} ${noun(changing)} will change.`
           : `Nothing to change${own && !include ? `: ${copy.allOwn}` : ''}.`}{notes}</Text>
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
           <Button style={[styles.primary, styles.flex, !changing && styles.disabled]} disabled={!changing}
-            onPress={() => onConfirm(request, include, sources)}><Text style={styles.primaryText}>Apply</Text></Button>
+            onPress={() => onConfirm(request, include)}><Text style={styles.primaryText}>Apply</Text></Button>
         </View>
       </Pressable>
     </Pressable>
@@ -1281,6 +1314,7 @@ const styles = StyleSheet.create({
   listHint: { color: 'rgba(255,255,255,0.4)', fontSize: 12, textAlign: 'center', paddingTop: 12 },
   rowItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, borderWidth: 1, borderColor: 'transparent' },
   rowAdLib: { marginLeft: 22, paddingVertical: 6 },
+  rowUnpickable: { opacity: 0.35 },
   rowActive: { backgroundColor: 'rgba(168,240,207,0.09)', borderColor: 'rgba(168,240,207,0.45)' },
   rowMain: { flex: 1, minWidth: 0, gap: 2 },
   rowText: { color: Design.text, fontSize: 17, fontWeight: '700' },
@@ -1304,7 +1338,8 @@ const styles = StyleSheet.create({
   rowInstrumental: { fontSize: 14, fontWeight: '600', fontStyle: 'italic', color: Design.muted },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rowTime: { color: Design.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
-  dock: { gap: 10, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, borderTopWidth: 1, borderColor: Design.border, backgroundColor: 'rgba(9,12,19,0.96)' },
+  slim: { minHeight: 38, borderRadius: 13 },
+  dock: { gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, borderTopWidth: 1, borderColor: Design.border, backgroundColor: 'rgba(9,12,19,0.96)' },
   dockHint: { color: Design.muted, fontSize: 12, lineHeight: 17 },
   dockLabel: { color: Design.muted, fontSize: 12, alignSelf: 'center' },
   notice: { color: Design.accent, fontSize: 13, textAlign: 'center' },
@@ -1341,9 +1376,6 @@ const styles = StyleSheet.create({
   splitLetter: { color: Design.text, fontSize: 34, fontWeight: '800', paddingHorizontal: 2 },
   subMenu: { marginLeft: 26, paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: Design.border },
   selectMany: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
-  pickList: { maxHeight: 260, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.04)' },
-  pickRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9 },
-  adLibTag: { color: Design.accent, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   nudgeChip: { paddingHorizontal: 8, alignItems: 'center' },
@@ -1356,6 +1388,10 @@ const styles = StyleSheet.create({
   untimedWord: { opacity: 0.5 },
   pickWords: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingVertical: 8 },
   pickWord: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.07)' },
+  wordPill: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, paddingVertical: 4 },
+  syllableCell: { flexDirection: 'row', alignItems: 'center' },
+  syllableDot: { color: Design.muted, fontSize: 16, fontWeight: '800', marginHorizontal: 1 },
+  syllablePick: { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 9 },
   pickWordSelected: { backgroundColor: 'rgba(168,240,207,0.22)' },
   pickWordText: { color: Design.text, fontSize: 16, fontWeight: '600' },
   pickWordTextSelected: { color: Design.accent, fontStyle: 'italic' },

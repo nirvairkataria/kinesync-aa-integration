@@ -90,9 +90,11 @@ moment past the end because it pauses a little late).
 other line with exactly the same words (main lines match main lines, ad-libs
 match ad-libs, however they are split); each keeps its own start and also gets
 this line's syllable splits. Lines already synced word by word are
-left alone unless you tick "Include lines that are already synced". "Select multiple lines" copies several synced lines at once (pick them in
-the list); each still only reaches lines of its own kind, main lines or
-ad-libs, and picked lines are never overwritten. A main line's end always covers its ad-lib, so the
+left alone unless you tick "Include lines that are already synced". "Select multiple lines" closes the sheet and lets you pick synced lines
+right in the lyrics list (tap to tick; lines that cannot lend timing are
+dimmed); the bar at the bottom shows what will change and applies them all
+at once. Each still only reaches lines of its own kind, main lines or
+ad-libs, and picked lines are never overwritten. Back cancels picking. A main line's end always covers its ad-lib, so the
 player never treats the end of the main words as an instrumental gap.
 
 Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
