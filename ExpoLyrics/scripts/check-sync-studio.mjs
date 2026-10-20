@@ -450,6 +450,19 @@ for (const [word, expected] of [['something', 'some·thing'], ['beautiful,', 'be
   ['दिल', 'दिल'], ['प्यार', 'प्यार'], ['समझना', 'स·मझ·ना'], ['जानता', 'जान·ता'], ['कहानी', 'क·हा·नी'], ['इश्क़', 'इश्क़'], ['हुए।', 'हु·ए।']]) {
   assert.equal(dotted(word), expected, `guess for ${word}`);
 }
+// "Remove all splits": a word becomes one unit again, first start to last end.
+let joinAll = S.projectFromPlainText('say beautiful', meta);
+joinAll = S.toggleSplit(joinAll, 0, { from: 1, to: 1 }, 4);
+joinAll = S.toggleSplit(joinAll, 0, { from: 1, to: 2 }, 6);
+assert.deepEqual(joinAll.lines[0].words.map((w) => w.text.trim()), ['say', 'beau', 'ti', 'ful']);
+for (const t of [100, 400, 700, 900]) joinAll = S.tapWord(joinAll, 0, t).project;
+joinAll = S.tapEnd(joinAll, 0, 1300).project;
+const joined = S.joinWordGroup(joinAll, 0, { from: 1, to: 3 });
+assert.deepEqual(words(joined.lines[0]), [['say', 100, 400], ['beautiful', 400, 1300]]);
+assert.equal(joined.lines[0].words[1].joinNext, undefined);
+assert.equal(S.lineText(joined.lines[0]), 'say beautiful');
+assert.equal(S.joinWordGroup(joined, 0, { from: 0, to: 0 }), joined, 'an unsplit word is left as it is');
+
 // Other languages: each guesses only its own script, so a mixed song is done language by language.
 const dottedIn = (language, text) => { const letters = SW.characters(text); let out = ''; let from = 0;
   for (const at of SY.guessBreaks(text, language)) { out += `${letters.slice(from, at).join('')}·`; from = at; } return out + letters.slice(from).join(''); };

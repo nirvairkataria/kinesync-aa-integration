@@ -309,6 +309,16 @@ export function joinUnits(project: StudioProject, index: number, unitIndex: numb
 }
 
 /**
+ * "Remove all splits" for one word: its syllables become one unit again,
+ * from the first syllable's start to the last one's end.
+ */
+export function joinWordGroup(project: StudioProject, index: number, group: { from: number; to: number }) {
+  let next = project;
+  for (let u = group.to - 1; u >= group.from; u--) next = joinUnits(next, index, u);
+  return next;
+}
+
+/**
  * The syllable menu: toggle a split `caret` letters into word group `group`.
  * On an existing split it joins the syllables; inside a syllable it splits it.
  */

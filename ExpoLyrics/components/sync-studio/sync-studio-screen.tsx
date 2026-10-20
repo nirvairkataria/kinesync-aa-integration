@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  endLastWord, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  endLastWord, joinWordGroup, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -946,6 +946,11 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
             <Ionicons name="chevron-forward" size={20} color={Design.text} />
           </Button>
         </View>
+        <Button style={[styles.secondary, group.to === group.from && styles.disabled]} disabled={group.to === group.from}
+          onPress={() => { apply((p) => joinWordGroup(p, index, group)); setCaret(1); }} accessibilityLabel="Remove all splits from this word">
+          <Ionicons name="close-circle-outline" size={17} color={Design.text} />
+          <Text style={styles.buttonText}>Remove all splits{group.to > group.from ? ` (${group.to - group.from})` : ''}</Text>
+        </Button>
         <Text style={styles.dockHint}>Move the cursor with the arrows or tap a letter to put it after that letter. Each part is synced on its own (tap or slide) and still exported as one word. A synced word keeps its time, shared between the parts.</Text>
         <Pressable onPress={() => setPicking((open) => !open)} style={styles.languagePicker} accessibilityRole="button"
           accessibilityLabel={`Guess syllables in ${syllableLanguageLabel(language)}. Change language`} accessibilityState={{ expanded: picking }}>

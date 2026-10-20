@@ -53,7 +53,8 @@ red in the editor until they are synced again.
 Tap mode has a "Restart line" button that clears the line and replays it
 from 0.5 s before, and "Syllables" (also in the line menu as "Split
 syllables"): pick a word, move the cursor with the arrows or tap a letter, and
-press "Split here" to make some·thing. Each part is then synced on its own by
+press "Split here" to make some·thing. "Remove all splits" makes the picked word whole again (from its first
+syllable's start to its last one's end), to undo a guess or start that word over. Each part is then synced on its own by
 tap or slide, shows with a "·" between parts, and is exported as one word
 (Spicy's syllable spans, no space between them). Splitting a synced word
 shares its time between the parts by letter count. "Split similar lines" gives
