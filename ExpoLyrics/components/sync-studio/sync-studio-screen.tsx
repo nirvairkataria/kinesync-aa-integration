@@ -71,6 +71,8 @@ export default function SyncStudioScreen() {
   const [similar, setSimilar] = useState<{ index: number; kind: SimilarKind } | null>(null);
   const [wordTimer, setWordTimer] = useState<number | null>(null);
   const [lineTimer, setLineTimer] = useState<number | null>(null);
+  /** The local file speed slider stays folded away until asked for. */
+  const [speedOpen, setSpeedOpen] = useState(false);
   const [syllables, setSyllables] = useState<number | null>(null);
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** Row to bring into view once the list has laid it out (returning from the preview). */
@@ -470,8 +472,14 @@ export default function SyncStudioScreen() {
         {local ? <View style={styles.row}>
           <Ionicons name="musical-note" size={14} color={Design.muted} />
           <Text style={[styles.dockLabel, styles.flex]} numberOfLines={1}>{local.name}</Text>
+          <Button style={[styles.chip, styles.speedChip, speedOpen && styles.chipActive]} onPress={() => setSpeedOpen((open) => !open)}
+            accessibilityRole="button" accessibilityState={{ expanded: speedOpen }} accessibilityLabel={`Speed ${local.rate.toFixed(2)} times. ${speedOpen ? 'Hide' : 'Show'} the speed slider`}>
+            <Ionicons name="speedometer-outline" size={14} color={Design.text} />
+            <Text style={styles.chipText}>{local.rate.toFixed(2)}×</Text>
+            <Ionicons name={speedOpen ? 'chevron-down' : 'chevron-up'} size={13} color={Design.muted} />
+          </Button>
         </View> : null}
-        {local ? <RateSlider value={local.rate} onChange={setLocalRate} /> : null}
+        {local && speedOpen ? <RateSlider value={local.rate} onChange={setLocalRate} /> : null}
         {stage === 'lines' ? <>
           <Pressable onPressIn={tapLineStart} disabled={!current || current.background}
             style={({ pressed }) => [styles.bigPad, pressed && styles.bigPadPressed]} accessibilityRole="button"
@@ -1235,6 +1243,7 @@ const styles = StyleSheet.create({
   fixBox: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.04)' },
   chipFlagged: { backgroundColor: 'rgba(255,90,90,0.22)' },
   slider: { height: 44, justifyContent: 'center', marginHorizontal: 10 },
+  speedChip: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   rateValue: { minWidth: 46, fontVariant: ['tabular-nums'] },
   sliderTrack: { position: 'absolute', left: 0, right: 0, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)' },
   sliderFill: { position: 'absolute', left: 0, height: 6, borderRadius: 3, backgroundColor: Design.accent },

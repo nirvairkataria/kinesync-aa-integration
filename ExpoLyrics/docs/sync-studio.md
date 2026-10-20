@@ -105,7 +105,7 @@ is kept on the device.
 Taps use the song position KineSync follows (Spotify via the detector or
 notification access, or the desktop bridge). Settings has a tap delay
 correction, the rewind length, and an option to play an audio file of the
-song instead, which gives exact positions and a speed slider from 0.25× to 1.5× (0.05 steps; 1× resets). The file is
+song instead, which gives exact positions and a speed setting from 0.25× to 1.5× (tap the speed button by the file name to show or hide the slider; 0.05 steps; 1× resets). The file is
 played with `expo-video`, which KineSync already ships.
 
 ## Output
