@@ -416,6 +416,24 @@ assert.equal(S.tapEnd(S.projectFromPlainText('x', meta), 0, 10).ended, false, 'H
 const lastEnd = S.tapEnd(S.tapWord(S.tapWord(S.projectFromPlainText('a b', meta), 0, 100).project, 0, 300).project, 0, 900);
 assert.deepEqual([lastEnd.ended, lastEnd.finished, lastEnd.project.lines[0].end], [true, true, 900], 'H on the last unit finishes the line');
 
+// Batch: several picked lines (main lines and ad-libs) each copy to their own kind; picked lines are never overwritten.
+let batch = S.projectFromPlainText('A b c\n(x y)\nD e\nA b c\n(x y)\nD e\nx y', meta);
+for (const t of [1000, 1200, 1400]) batch = S.tapWord(batch, 0, t).project;
+batch = S.tapEnd(batch, 0, 1800).project;
+for (const t of [1500, 1700]) batch = S.tapWord(batch, 1, t).project;
+batch = S.tapEnd(batch, 1, 2000).project;
+batch = S.markLineStart(batch, 3, 10000);
+batch = S.markLineStart(batch, 6, 30000);
+batch = S.tapWord(batch, 4, 11000).project;
+const batched = S.applyTimingFromLines(batch, [0, 1]);
+assert.deepEqual(words(batched.project.lines[3]), [['A', 10000, 10200], ['b', 10200, 10400], ['c', 10400, 10800]], 'main line from the main source');
+assert.deepEqual(words(batched.project.lines[4]), [['x', 11000, 11200], ['y', 11200, 11500]], 'ad-lib from the ad-lib source');
+assert.equal(batched.project.lines[6], batch.lines[6], 'a main line with the ad-lib\'s words is not touched');
+assert.equal(batched.applied, 2);
+assert.equal(batched.skipped, 0);
+const guarded = S.applyTimingFromLines(batched.project, [0, 3], { includeSynced: true });
+assert.deepEqual(words(guarded.project.lines[3]), words(batched.project.lines[3]), 'a picked line is never overwritten by another picked line');
+
 // Split similar lines: same text, however split; lines split differently kept unless included.
 let sim = S.projectFromPlainText('say something\nsay something\nsay something\n(say something)\nsay something', meta);
 sim = S.toggleSplit(sim, 0, { from: 1, to: 1 }, 4);            // line 0: say some·thing
@@ -496,5 +514,10 @@ assert.equal(SY.guessLineSyllables(songGuess.project, 0).words, 0, 'guessing aga
 const screenSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
 assert.ok(!/setTimeout\(advanceWords/.test(screenSource), 'no delayed move to the next line');
 assert.match(screenSource, /const cursor = cursorRef\.current;/);
+// The tapped-row marker resets the moment the cursor moves, never in an effect after the render:
+// a quick Start then Commit on a new line would otherwise restart it (the blue word lagged by one).
+assert.ok(!/useEffect\(\(\) => \{ tappingRow\.current = -1; \}, \[cursor\]\)/.test(screenSource));
+assert.match(screenSource, /if \(index !== cursorRef\.current\) tappingRow\.current = -1;/);
+assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor, setCursor] = useState(0);', '')), 'every move goes through moveCursor');
 
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');

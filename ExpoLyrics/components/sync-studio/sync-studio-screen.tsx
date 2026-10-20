@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  endLastWord, joinWordGroup, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  endLastWord, joinWordGroup, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -63,6 +63,18 @@ export default function SyncStudioScreen() {
   /** The cursor right now, even before React re-renders: quick taps after a line finishes go to the next line. */
   const cursorRef = useRef(cursor);
   cursorRef.current = cursor;
+  /**
+   * Tap mode: the row the taps since arriving belong to. The first tap on a row
+   * with timing starts it over; later taps continue it. Reset the moment the
+   * cursor moves (not after the next render, or a quick second tap would
+   * restart the row and lag the highlight by a word).
+   */
+  const tappingRow = useRef(-1);
+  const moveCursor = useCallback((index: number) => {
+    if (index !== cursorRef.current) tappingRow.current = -1;
+    cursorRef.current = index;
+    setCursor(index);
+  }, []);
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
   const [lineMenu, setLineMenu] = useState<number | null>(null);
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
@@ -92,7 +104,7 @@ export default function SyncStudioScreen() {
     studio.open(next);
     const needsLines = next.lines.some((row) => !row.background && row.start == null);
     setStage(needsLines ? 'lines' : 'words');
-    setCursor(Math.max(0, needsLines ? next.lines.findIndex((row) => !row.background && row.start == null) : nextIndexToSync(next, -1, 'words')));
+    moveCursor(Math.max(0, needsLines ? next.lines.findIndex((row) => !row.background && row.start == null) : nextIndexToSync(next, -1, 'words')));
     setMode('edit');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studio.open]);
@@ -105,8 +117,8 @@ export default function SyncStudioScreen() {
 
   // Keep the cursor on a real row after lines are deleted.
   useEffect(() => {
-    if (project && cursor >= project.lines.length) setCursor(Math.max(0, project.lines.length - 1));
-  }, [cursor, project]);
+    if (project && cursor >= project.lines.length) moveCursor(Math.max(0, project.lines.length - 1));
+  }, [cursor, moveCursor, project]);
 
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
 
@@ -123,9 +135,9 @@ export default function SyncStudioScreen() {
   const backToEdit = useCallback(() => {
     const current = projectRef.current;
     const playing = current ? lineAtTime(current, songPositionMs()) : -1;
-    if (playing >= 0) { setCursor(playing); pendingScroll.current = playing; }
+    if (playing >= 0) { moveCursor(playing); pendingScroll.current = playing; }
     setMode('edit');
-  }, [projectRef]);
+  }, [moveCursor, projectRef]);
 
   // Android back: preview → editor → song picker → leave. Edits are already saved.
   useEffect(() => {
@@ -143,7 +155,7 @@ export default function SyncStudioScreen() {
   const goTo = useCallback((index: number, forceSeek = false) => {
     const current = projectRef.current;
     if (!current || index < 0) return;
-    setCursor(index);
+    moveCursor(index);
     const target = leadInPosition(current, index, settings.leadInMs);
     const start = rowStart(current.lines[index]);
     const passed = (start ?? target + settings.leadInMs) < songPositionMs() - 250;
@@ -154,7 +166,7 @@ export default function SyncStudioScreen() {
       seekSong(target);
       playSong();
     }
-  }, [projectRef, settings.autoRewind, settings.leadInMs]);
+  }, [moveCursor, projectRef, settings.autoRewind, settings.leadInMs]);
 
   /**
    * After a line: move to the next one. With "Rewind" on, the song jumps to
@@ -172,13 +184,13 @@ export default function SyncStudioScreen() {
       return;
     }
     cursorRef.current = next;
-    setCursor(next);
+    moveCursor(next);
     const row = current.lines[next];
     if (settings.autoRewind && (rowStart(row) != null || row.background)) {
       seekSong(leadInPosition(current, next, NEXT_LINE_LEAD_IN_MS));
       playSong();
     }
-  }, [projectRef, settings.autoRewind]);
+  }, [moveCursor, projectRef, settings.autoRewind]);
 
   // ---- Lines stage ----
   const tapLineStart = useCallback(() => {
@@ -187,9 +199,9 @@ export default function SyncStudioScreen() {
     tick();
     const next = apply((p) => markLineStart(p, cursor, capture()));
     const after = next ? nextLeadAfter(next, cursor) : -1;
-    if (after >= 0) setCursor(after);
+    if (after >= 0) moveCursor(after);
     else setNotice('All lines have a start. Next: sync the words.');
-  }, [apply, capture, cursor, projectRef]);
+  }, [apply, capture, cursor, moveCursor, projectRef]);
 
   const tapPause = useCallback(() => {
     const current = projectRef.current;
@@ -202,9 +214,6 @@ export default function SyncStudioScreen() {
   }, [apply, capture, cursor, projectRef]);
 
   // ---- Words stage ----
-  // The first tap on a line that already has timing starts it over.
-  const tappingRow = useRef(-1);
-  useEffect(() => { tappingRow.current = -1; }, [cursor]);
   /** Tap mode: the line finished last, and the one whose end is still open (no end mark). */
   const previousRow = useRef(-1);
   const openEndRow = useRef(-1);
@@ -436,7 +445,7 @@ export default function SyncStudioScreen() {
         <Segmented value={stage} options={[['lines', '1 · Lines'], ['words', '2 · Words']]} onChange={(next) => {
           setStage(next);
           const target = next === 'lines' ? project.lines.findIndex((row) => !row.background && row.start == null) : nextIndexToSync(project, -1, 'words');
-          if (target >= 0) setCursor(target);
+          if (target >= 0) moveCursor(target);
         }} />
         {stage === 'words' ? <Segmented value={settings.wordMethod} options={[['tap', 'Tap'], ['swipe', 'Slide']]} onChange={(wordMethod) => studio.updateSettings({ wordMethod })} /> : null}
         {stage === 'words' ? <Button style={[styles.chip, styles.toggle, settings.autoRewind && styles.chipActive]} onPress={() => studio.updateSettings({ autoRewind: !settings.autoRewind })}
@@ -543,11 +552,12 @@ export default function SyncStudioScreen() {
           } }]);
       }} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
-    <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)} onConfirm={({ index, kind }, include) => {
+    <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)} onConfirm={({ index, kind }, include, sources) => {
       let applied = 0;
       let skipped = 0;
       apply((p) => {
-        const out = kind === 'timing' ? applyTimingToMatchingLines(p, index, { includeSynced: include })
+        const out = kind === 'timing'
+          ? sources.length > 1 ? applyTimingFromLines(p, sources, { includeSynced: include }) : applyTimingToMatchingLines(p, index, { includeSynced: include })
           : copySplitsToMatchingLines(p, index, { includeDifferent: include });
         applied = out.applied;
         skipped = 'skipped' in out ? out.skipped : 0;
@@ -744,10 +754,17 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
   const instrumental = index != null && Boolean(project.lines[index]?.instrumental);
   const row = index != null ? project.lines[index] : null;
   const act = (work: () => void) => () => { onClose(); work(); };
+  /** "Add below…" opens its three choices in place. */
+  const [adding, setAdding] = useState(false);
+  useEffect(() => { setAdding(false); }, [index]);
   return <Modal visible={row != null} transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       {row && index != null ? <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle} numberOfLines={2}>{instrumental ? '♪ Instrumental' : lineText(row)}</Text>
+        <View style={styles.row}>
+          <Chip label="Line −50 ms" onPress={() => apply((p) => shiftLine(p, index, -50))} />
+          <Chip label="Line +50 ms" onPress={() => apply((p) => shiftLine(p, index, 50))} />
+        </View>
         <MenuItem icon="create-outline" label={instrumental ? 'Turn into a lyric line' : 'Edit text'} onPress={act(() => onEditText(index))} />
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
@@ -758,13 +775,12 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
         {!instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
-        <MenuItem icon="add-outline" label="Add a line below" onPress={act(() => onInsert(index, 'line'))} />
-        <MenuItem icon="chatbubble-outline" label="Add an ad-lib below" onPress={act(() => onInsert(index, 'adlib'))} />
-        <MenuItem icon="musical-notes-outline" label="Add an instrumental break below" onPress={act(() => apply((p) => insertInstrumentalAfter(p, index)))} />
-        <View style={styles.row}>
-          <Chip label="Line −50 ms" onPress={() => apply((p) => shiftLine(p, index, -50))} />
-          <Chip label="Line +50 ms" onPress={() => apply((p) => shiftLine(p, index, 50))} />
-        </View>
+        <MenuItem icon={adding ? 'remove-outline' : 'add-outline'} label="Add a line, ad-lib or instrumental below" onPress={() => setAdding((open) => !open)} />
+        {adding ? <View style={styles.subMenu}>
+          <MenuItem icon="reorder-two-outline" label="Line" onPress={act(() => onInsert(index, 'line'))} />
+          <MenuItem icon="chatbubble-outline" label="Ad-lib" onPress={act(() => onInsert(index, 'adlib'))} />
+          <MenuItem icon="musical-notes-outline" label="Instrumental break" onPress={act(() => apply((p) => insertInstrumentalAfter(p, index)))} />
+        </View> : null}
         {row.flagged ? <MenuItem icon="flag-outline" label="Clear the fix mark" onPress={act(() => apply((p) => setFlagged(p, index, false)))} /> : null}
         {instrumental ? null : <MenuItem icon="refresh-outline" label="Redo this line's words" onPress={act(() => onClear(index))} />}
         <MenuItem icon="trash-outline" label="Delete line" danger onPress={act(() => apply((p) => deleteLine(p, index)))} />
@@ -1070,20 +1086,33 @@ type SimilarKind = 'timing' | 'splits';
  */
 function SimilarLinesModal({ request, project, onClose, onConfirm }: {
   request: { index: number; kind: SimilarKind } | null; project: StudioProject; onClose: () => void;
-  onConfirm: (request: { index: number; kind: SimilarKind }, include: boolean) => void;
+  onConfirm: (request: { index: number; kind: SimilarKind }, include: boolean, sources: number[]) => void;
 }) {
   const [include, setInclude] = useState(false);
-  useEffect(() => { if (request) setInclude(false); }, [request]);
+  /** Timing only: copy several lines' timing at once (each to its own kind of line). */
+  const [multi, setMulti] = useState(false);
+  const [picked, setPicked] = useState<number[]>([]);
+  useEffect(() => { if (request) { setInclude(false); setMulti(false); setPicked([request.index]); } }, [request]);
+  // Lines that can lend their timing: word-synced, with at least one match.
+  const candidates = useMemo(() => project.lines.flatMap((line, i) =>
+    !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length ? [i] : []), [project]);
   const row = request ? project.lines[request.index] : null;
   if (!row || !request) return null;
   const { index, kind } = request;
+  const batch = kind === 'timing' && multi;
+  const sources = batch ? picked : [index];
   const matches = matchingLines(project, index).length;
   const noun = (count: number) => row.background ? (count === 1 ? 'ad-lib' : 'ad-libs') : (count === 1 ? 'line' : 'lines');
   // Dry runs give the counts for both checkbox states.
   let changing: number;
   let own: number;
   let notes = '';
-  if (kind === 'timing') {
+  if (batch) {
+    const base = applyTimingFromLines(project, sources);
+    own = base.keptSynced;
+    changing = include ? applyTimingFromLines(project, sources, { includeSynced: true }).applied : base.applied;
+    if (base.skipped) notes = ` ${base.skipped} with no start yet will be skipped (give them a start in the Lines stage first).`;
+  } else if (kind === 'timing') {
     const base = applyTimingToMatchingLines(project, index);
     own = base.keptSynced;
     changing = include ? applyTimingToMatchingLines(project, index, { includeSynced: true }).applied : base.applied;
@@ -1109,18 +1138,38 @@ function SimilarLinesModal({ request, project, onClose, onConfirm }: {
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>{copy.title}</Text>
-        <Text style={styles.dockHint}>{copy.summary}</Text>
+        <Text style={styles.dockHint}>{batch
+          ? 'Pick the synced lines to copy from. Each copies its rhythm and splits to the lines with exactly its words: main lines only to main lines, ad-libs only to ad-libs. Picked lines are never overwritten.'
+          : copy.summary}</Text>
+        {kind === 'timing' ? <Button style={[styles.chip, styles.selectMany, multi && styles.chipActive]} onPress={() => setMulti((value) => !value)}
+          accessibilityRole="switch" accessibilityState={{ checked: multi }}>
+          <Ionicons name={multi ? 'checkbox-outline' : 'list-outline'} size={15} color={Design.text} />
+          <Text style={styles.chipText}>{multi ? `Selecting lines (${picked.length})` : 'Select multiple lines'}</Text>
+        </Button> : null}
+        {batch ? <ScrollView style={styles.pickList} nestedScrollEnabled>
+          {candidates.map((i) => {
+            const on = picked.includes(i);
+            const line = project.lines[i];
+            return <Pressable key={i} style={[styles.pickRow, on && styles.languageItemActive]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}
+              onPress={() => setPicked((current) => on ? current.filter((x) => x !== i) : [...current, i].sort((a, b) => a - b))}>
+              <Ionicons name={on ? 'checkbox' : 'square-outline'} size={20} color={on ? Design.accent : Design.muted} />
+              {line.background ? <Text style={styles.adLibTag}>AD-LIB</Text> : null}
+              <Text style={[styles.buttonText, styles.flex]} numberOfLines={1}>{lineText(line)}</Text>
+              <Text style={styles.dockHint}>+{matchingLines(project, i).length}</Text>
+            </Pressable>;
+          })}
+        </ScrollView> : null}
         <Pressable onPress={() => setInclude((value) => !value)} style={styles.checkRow}
           accessibilityRole="checkbox" accessibilityState={{ checked: include }}>
           <Ionicons name={include ? 'checkbox' : 'square-outline'} size={22} color={include ? Design.accent : Design.muted} />
           <Text style={[styles.buttonText, styles.flex]}>{copy.check}{own ? ` (${own})` : ''}</Text>
         </Pressable>
-        <Text style={styles.dockHint}>{changing ? `${changing} ${noun(changing)} will change.`
+        <Text style={styles.dockHint}>{changing ? `${changing} ${batch ? (changing === 1 ? 'line' : 'lines') : noun(changing)} will change.`
           : `Nothing to change${own && !include ? `: ${copy.allOwn}` : ''}.`}{notes}</Text>
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
           <Button style={[styles.primary, styles.flex, !changing && styles.disabled]} disabled={!changing}
-            onPress={() => onConfirm(request, include)}><Text style={styles.primaryText}>Apply</Text></Button>
+            onPress={() => onConfirm(request, include, sources)}><Text style={styles.primaryText}>Apply</Text></Button>
         </View>
       </Pressable>
     </Pressable>
@@ -1290,6 +1339,11 @@ const styles = StyleSheet.create({
   splitDot: { color: Design.accent, fontSize: 28, fontWeight: '900', position: 'absolute' },
   splitCaret: { width: 2, height: 40, borderRadius: 1, backgroundColor: '#8EC5FF' },
   splitLetter: { color: Design.text, fontSize: 34, fontWeight: '800', paddingHorizontal: 2 },
+  subMenu: { marginLeft: 26, paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: Design.border },
+  selectMany: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
+  pickList: { maxHeight: 260, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.04)' },
+  pickRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9 },
+  adLibTag: { color: Design.accent, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   nudgeChip: { paddingHorizontal: 8, alignItems: 'center' },

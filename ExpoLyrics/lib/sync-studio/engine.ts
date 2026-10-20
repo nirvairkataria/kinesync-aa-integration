@@ -548,7 +548,8 @@ export function copySplitsToMatchingLines(project: StudioProject, index: number,
  * line. Matches with no timing at all are skipped, since there is nowhere to
  * put them.
  */
-export function applyTimingToMatchingLines(project: StudioProject, index: number, { includeSynced = false }: { includeSynced?: boolean } = {}) {
+export function applyTimingToMatchingLines(project: StudioProject, index: number,
+  { includeSynced = false, exclude = [] }: { includeSynced?: boolean; exclude?: number[] } = {}) {
   const source = at(project, index);
   if (!source || !isLineWordSynced(source)) return { project, applied: 0, skipped: 0, keptSynced: 0 };
   const origin = source.words[0].start!;
@@ -558,6 +559,7 @@ export function applyTimingToMatchingLines(project: StudioProject, index: number
   let skipped = 0;
   let keptSynced = 0;
   for (const i of matchingLines(project, index)) {
+    if (exclude.includes(i)) continue;
     const row = next.lines[i];
     // Already word-synced lines keep their own timing unless asked to include them.
     if (!includeSynced && isLineWordSynced(row)) { keptSynced += 1; continue; }
@@ -568,6 +570,30 @@ export function applyTimingToMatchingLines(project: StudioProject, index: number
     next = replaceLine(next, i, { ...row, words, start: anchor, end: clampTime(anchor + sourceEnd - origin), flagged: false });
     applied += 1;
   }
+  return { project: next, applied, skipped, keptSynced };
+}
+
+/**
+ * Batch "Apply timing to all similar lines": each picked line copies its
+ * timing to its own matches. Main lines only reach main lines and ad-libs
+ * only ad-libs, so picking both kinds never mixes them; a picked line is
+ * never overwritten by another picked line.
+ */
+export function applyTimingFromLines(project: StudioProject, sources: number[], options: { includeSynced?: boolean } = {}) {
+  let next = project;
+  let applied = 0;
+  let skipped = 0;
+  let keptSynced = 0;
+  const changed = new Set<number>();
+  for (const index of sources) {
+    const before = next;
+    const out = applyTimingToMatchingLines(next, index, { ...options, exclude: sources });
+    next = out.project;
+    skipped += out.skipped;
+    keptSynced += out.keptSynced;
+    next.lines.forEach((row, i) => { if (row !== before.lines[i]) changed.add(i); });
+  }
+  applied = changed.size;
   return { project: next, applied, skipped, keptSynced };
 }
 
