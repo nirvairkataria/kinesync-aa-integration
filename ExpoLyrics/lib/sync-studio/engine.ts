@@ -204,13 +204,11 @@ export function isLineWordSynced(lineValue: StudioLine) {
 }
 
 /**
- * Tap mode. Each tap starts the next word and ends the one before it. The tap
- * on the last word finishes the line: it ends at the line's end mark (from the
- * Lines stage) when there is one, otherwise its end stays open (`openEnd`)
- * until "Mark end of previous" or the next line's first word closes it.
- * A tap on a line whose words have all started ends it.
+ * Tap mode (Start/Commit). Each tap starts the next unit and ends the one
+ * before it. The last unit stays open (being sung) until a tap ends it, which
+ * finishes the line; the screen then carries on into the next line.
  */
-export function tapWord(project: StudioProject, index: number, time: number): { project: StudioProject; finished: boolean; openEnd?: boolean } {
+export function tapWord(project: StudioProject, index: number, time: number): { project: StudioProject; finished: boolean } {
   const target = at(project, index);
   if (!target || !target.words.length) return { project, finished: false };
   const t = clampTime(time);
@@ -218,18 +216,18 @@ export function tapWord(project: StudioProject, index: number, time: number): { 
   const next = nextUntimedWord(target);
   const last = words.length - 1;
   if (next < 0) {
+    // The last unit is being sung: this tap ends it, and the line.
     if (words[last].end != null) return { project, finished: true };
     return { project: endLastWord(project, index, t), finished: true };
   }
   const previousStart = next > 0 ? words[next - 1].start ?? 0 : -Infinity;
   const start = Math.max(t, previousStart + MIN_WORD_MS);
-  const endMark = next === last && target.end != null && target.end >= start + MIN_WORD_MS ? target.end : null;
-  words[next] = { ...words[next], start, end: endMark };
+  words[next] = { ...words[next], start, end: null };
   // The unit before ends here, unless "End" already ended it (a gap).
   if (next > 0 && words[next - 1].end == null) words[next - 1] = { ...words[next - 1], end: start };
   // The first word's tap is more precise than a line-stage tap: it becomes the line start.
-  const updated = { ...target, words, start: next === 0 ? start : target.start ?? start, ...(endMark != null ? { flagged: false } : {}) };
-  return { project: replaceLine(project, index, updated), finished: next === last, ...(next === last && endMark == null ? { openEnd: true } : {}) };
+  const updated = { ...target, words, start: next === 0 ? start : target.start ?? start };
+  return { project: replaceLine(project, index, updated), finished: false };
 }
 
 /** The unit being sung: started, not ended yet (-1 if none). */
@@ -334,6 +332,43 @@ export function toggleSplit(project: StudioProject, index: number, group: { from
     before += count;
   }
   return project;
+}
+
+/**
+ * Tap mode, a unit picked in the pad to resync: it starts now. Its end opens
+ * until Commit or End; the unit before it ends here if it ran on to here.
+ */
+export function restartUnit(project: StudioProject, index: number, unit: number, time: number) {
+  const target = at(project, index);
+  const word = target?.words[unit];
+  if (!target || !word) return project;
+  const t = clampTime(time);
+  const words = target.words.slice();
+  const previous = words[unit - 1];
+  const start = previous?.start != null ? Math.max(t, previous.start + MIN_WORD_MS) : t;
+  words[unit] = { ...word, start, end: null };
+  if (previous?.end != null && (previous.end > start || previous.end === word.start)) words[unit - 1] = { ...previous, end: start };
+  return replaceLine(project, index, { ...target, words, start: unit === 0 ? start : target.start });
+}
+
+/**
+ * A picked unit ends now. With `commit`, the unit after it starts here too
+ * (keeping its own end), so the two stay joined.
+ */
+export function endUnit(project: StudioProject, index: number, unit: number, time: number, commit: boolean) {
+  const target = at(project, index);
+  const word = target?.words[unit];
+  if (!target || !word || word.start == null) return project;
+  const end = Math.max(word.start + MIN_WORD_MS, clampTime(time));
+  const words = target.words.slice();
+  words[unit] = { ...word, end };
+  const following = words[unit + 1];
+  if (commit && following) {
+    words[unit + 1] = { ...following, start: end,
+      end: following.end != null ? Math.max(following.end, end + MIN_WORD_MS) : null };
+  }
+  const last = words.length - 1;
+  return replaceLine(project, index, { ...target, words, end: unit === last ? end : target.end, flagged: unit === last ? false : target.flagged });
 }
 
 /** The line's last word (and so the line) ends here: "Mark end of previous", or the next line starting. */

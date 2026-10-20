@@ -39,35 +39,42 @@ assert.equal(p.lines[1].start, null, 'ad-libs are skipped by the lines stage');
 p = S.markLineEnd(p, 2, 9000);
 assert.equal(S.nextIndexToSync(p, 0, 'lines'), -1, 'all lead lines have a start');
 
-// Tap mode: each tap starts the next word and ends the one before. The tap on
-// the last word finishes the line at its Lines-stage end mark.
+// Tap mode: each tap starts the next word and ends the one before. The last word
+// stays open (being sung) until a tap ends it, which finishes the line.
 let r = S.tapWord(p, 0, 1100);
 r = S.tapWord(r.project, 0, 1600);
 assert.deepEqual(words(r.project.lines[0]).slice(0, 2), [['Hold', 1100, 1600], ['me', 1600, null]], 'a tap ends the previous word');
 assert.equal(r.project.lines[0].start, 1100, 'the first word sets the line start');
 assert.equal(r.finished, false);
 r = S.tapWord(r.project, 0, 2000);
-assert.equal(r.finished, true, 'the last word finishes the line');
-assert.equal(r.openEnd, undefined, 'the end mark closes it');
-assert.deepEqual(words(r.project.lines[0]), [['Hold', 1100, 1600], ['me', 1600, 2000], ['close', 2000, 5000]]);
+assert.equal(r.finished, false, 'starting the last word does not finish the line');
+assert.equal(S.openUnit(r.project.lines[0]), 2, 'the last word is being sung (blue)');
+r = S.tapWord(r.project, 0, 3200);
+assert.equal(r.finished, true, 'the next tap ends it and the line');
+assert.deepEqual(words(r.project.lines[0]), [['Hold', 1100, 1600], ['me', 1600, 2000], ['close', 2000, 3200]]);
 assert.equal(S.isLineWordSynced(r.project.lines[0]), true);
 p = r.project;
 
-// No end mark: the last word leaves the end open until marked (or the next line starts).
+// End (H) on the last word ends the line too; endLastWord re-ends it later.
 let open = S.projectFromPlainText('one two\nthree', meta);
-open = S.tapWord(open, 0, 1000).project;
-const lastTap = S.tapWord(open, 0, 1500);
-assert.equal(lastTap.finished, true);
-assert.equal(lastTap.openEnd, true);
-assert.equal(S.isLineWordSynced(lastTap.project.lines[0]), false);
-open = S.endLastWord(lastTap.project, 0, 2300);
-assert.deepEqual(words(open.lines[0]), [['one', 1000, 1500], ['two', 1500, 2300]], 'Mark end of previous');
-assert.equal(open.lines[0].end, 2300);
-assert.equal(S.isLineWordSynced(open.lines[0]), true);
-// A tap on a line whose words all started (an open end) ends it.
-const closing = S.tapWord(lastTap.project, 0, 2600);
-assert.equal(closing.finished, true);
-assert.equal(closing.project.lines[0].words[1].end, 2600);
+open = S.tapWord(S.tapWord(open, 0, 1000).project, 0, 1500).project;
+assert.deepEqual(S.tapEnd(open, 0, 2100).finished, true);
+open = S.endLastWord(S.tapEnd(open, 0, 2100).project, 0, 2300);
+assert.deepEqual(words(open.lines[0]), [['one', 1000, 1500], ['two', 1500, 2300]], 'End with nothing started on the next line re-ends this one');
+
+// Resync one picked word: Start moves its start (and the word before ends there), Commit ends it and joins the next word.
+let resync = S.projectFromPlainText('a bc de', meta);
+for (const t of [1000, 1500, 2000]) resync = S.tapWord(resync, 0, t).project;
+resync = S.tapWord(resync, 0, 2600).project;
+resync = S.restartUnit(resync, 0, 1, 1700);
+assert.deepEqual(words(resync.lines[0]), [['a', 1000, 1700], ['bc', 1700, null], ['de', 2000, 2600]], 'picked word restarts; the word before ends there');
+resync = S.endUnit(resync, 0, 1, 2150, true);
+assert.deepEqual(words(resync.lines[0]), [['a', 1000, 1700], ['bc', 1700, 2150], ['de', 2150, 2600]], 'Commit joins the next word to it');
+resync = S.restartUnit(resync, 0, 2, 2200);
+resync = S.endUnit(resync, 0, 2, 2500, false);
+assert.deepEqual(words(resync.lines[0]).at(-1), ['de', 2200, 2500]);
+assert.equal(resync.lines[0].end, 2500, 'the last word sets the line end');
+assert.equal(S.restartUnit(resync, 0, 0, 900).lines[0].start, 900, 'the first word sets the line start');
 
 // Double taps never collapse a word to zero length.
 let quick = S.tapWord(S.tapWord(S.projectFromPlainText('a b', meta), 0, 500).project, 0, 500).project;
@@ -94,7 +101,7 @@ p = r.project;
 // Output for the vault/preview: ad-libs become the lead line's background vocals.
 const lyrics = S.lyricsFromProject(p);
 assert.equal(lyrics.length, 2);
-assert.deepEqual(lyrics[0].syllables.map((s) => [s.text, s.startTime, s.endTime]), [['Hold ', 1100, 1600], ['me ', 1600, 2000], ['close', 2000, 5000]]);
+assert.deepEqual(lyrics[0].syllables.map((s) => [s.text, s.startTime, s.endTime]), [['Hold ', 1100, 1600], ['me ', 1600, 2000], ['close', 2000, 3200]]);
 assert.deepEqual(lyrics[0].backgroundSyllables.map((s) => [s.text, s.startTime, s.endTime]), [['hold ', 2400, 2700], ['me', 2700, 3400]]);
 assert.equal(lyrics[1].lineStartTime, 5100);
 
@@ -533,7 +540,7 @@ assert.match(screenSource, /const cursor = cursorRef\.current;/);
 // The tapped-row marker resets the moment the cursor moves, never in an effect after the render:
 // a quick Start then Commit on a new line would otherwise restart it (the blue word lagged by one).
 assert.ok(!/useEffect\(\(\) => \{ tappingRow\.current = -1; \}, \[cursor\]\)/.test(screenSource));
-assert.match(screenSource, /if \(index !== cursorRef\.current\) tappingRow\.current = -1;/);
+assert.match(screenSource, /if \(index !== cursorRef\.current\) \{ tappingRow\.current = -1;/);
 assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor, setCursor] = useState(0);', '')), 'every move goes through moveCursor');
 
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');

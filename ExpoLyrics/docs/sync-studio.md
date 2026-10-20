@@ -20,10 +20,14 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    **Start** (F) starts the next word, **Commit** (G) ends the word being sung
    and starts the next one at once, **End** (H) ends the word being sung,
    leaving a gap before the next one. The line above the keys shows synced
-   words green and the word being sung blue. Starting the last word finishes
-   the line and moves on: it ends at the line's end mark from the Lines stage,
-   or stays open until you press End (with nothing started on the new line,
-   End ends the line before) or start the next line. Or *Slide* (like Musixmatch),
+   words green and the word being sung blue. The last word stays blue until
+   you end it: Commit (or Start) ends it and starts the next line's first word
+   at the same moment, so one tap per word carries through a verse; End ends
+   it and moves on when there is a pause (with nothing started on the new
+   line, End re-ends the line before). To fix one word, tap it in the line
+   above the keys (it turns gold): Start re-times its start, then Commit or End
+   sets its end (Commit also moves the next word's start to meet it); tap it
+   again to let go. Or *Slide* (like Musixmatch),
    where you hold the bar under the line and slide right. A highlighter
    lights the line letter by letter, and each word is synced the moment its
    last letter lights. The whole bar always spans the whole line, measured

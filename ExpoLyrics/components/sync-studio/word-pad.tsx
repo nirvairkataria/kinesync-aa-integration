@@ -12,6 +12,9 @@ type Props = {
   onStart: () => void;
   onCommit: () => void;
   onEnd: () => void;
+  /** Tap mode: the unit picked to resync on its own, and picking one (tap a word in the line). */
+  focus?: number | null;
+  onPickUnit?: (unit: number) => void;
   /** Slide: the finger went down on the bar (a new pass for this line). */
   onSwipeBegin: () => void;
   /** Slide: the highlighter reached `wordIndex`; `fromIndex` is the word reached before (-1 at first). */
@@ -39,7 +42,7 @@ const KEYS = [
  * highlighter lights the line letter by letter and each unit is synced as its
  * last letter lights up.
  */
-export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
+export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, focus = null, onPickUnit, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
   const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text)), [line.words]);
   const chars = useMemo(() => line.words.map((word) => characters(word.text)), [line.words]);
   const [lit, setLit] = useState<number | null>(null);
@@ -87,13 +90,19 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
 
   const text = <Text allowFontScaling={false} style={[styles.line, { fontSize, lineHeight: fontSize * 1.35 }, line.background && styles.adLib]}>
     {line.words.map((word, index) => {
-      // Tap mode: the unit being sung is blue; the next one to start is underlined.
-      if (method === 'tap' && lit == null && index === open) {
-        return <Text key={index}><Text style={styles.syncing}>{chars[index].join('')}</Text>{unitSeparator(line, index)}</Text>;
+      // Tap mode: a unit being sung is blue, a picked one is outlined in gold,
+      // and the next one to start is underlined. Tapping a unit picks it to resync.
+      const tap = method === 'tap' && lit == null;
+      const pick = tap && onPickUnit ? () => onPickUnit(index) : undefined;
+      const singing = word.start != null && word.end == null;
+      if (tap && (singing || index === focus)) {
+        return <Text key={index} onPress={pick} suppressHighlighting>
+          <Text style={[singing ? styles.syncing : styles.picked, index === focus && styles.pickedLine]}>{chars[index].join('')}</Text>{unitSeparator(line, index)}
+        </Text>;
       }
       const count = litFor(index);
-      const upcoming = method === 'tap' && open < 0 && index === next;
-      return <Text key={index}>
+      const upcoming = tap && focus == null && open < 0 && index === next;
+      return <Text key={index} onPress={pick} suppressHighlighting>
         {count ? <Text style={styles.lit}>{chars[index].slice(0, count).join('')}</Text> : null}
         <Text style={upcoming ? styles.next : undefined}>{chars[index].slice(count).join('')}</Text>
         {unitSeparator(line, index)}
@@ -159,6 +168,8 @@ const styles = StyleSheet.create({
   lit: { color: Design.accent, backgroundColor: 'rgba(168,240,207,0.16)' },
   next: { color: Design.text, textDecorationLine: 'underline' },
   syncing: { color: '#8EC5FF', backgroundColor: 'rgba(110,170,255,0.2)' },
+  picked: { color: '#FFD98A', backgroundColor: 'rgba(255,214,102,0.18)' },
+  pickedLine: { textDecorationLine: 'underline', textDecorationColor: '#FFD98A' },
   bar: { height: 52, borderRadius: 16, backgroundColor: '#000', justifyContent: 'center', paddingHorizontal: 0, overflow: 'hidden' },
   freeZone: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.07)' },
   dot: { position: 'absolute', top: 24, width: 4, height: 4, marginLeft: -2, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.22)' },

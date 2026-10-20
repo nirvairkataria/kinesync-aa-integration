@@ -18,7 +18,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
-  canBeDuet, endLastWord, joinWordGroup, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
+  canBeDuet, endLastWord, endUnit, joinWordGroup, restartUnit, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -70,8 +70,12 @@ export default function SyncStudioScreen() {
    * restart the row and lag the highlight by a word).
    */
   const tappingRow = useRef(-1);
+  /** Tap mode: a unit picked in the pad to resync on its own (Start, then Commit or End). */
+  const [focus, setFocus] = useState<number | null>(null);
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   const moveCursor = useCallback((index: number) => {
-    if (index !== cursorRef.current) tappingRow.current = -1;
+    if (index !== cursorRef.current) { tappingRow.current = -1; focusRef.current = null; setFocus(null); }
     cursorRef.current = index;
     setCursor(index);
   }, []);
@@ -174,7 +178,7 @@ export default function SyncStudioScreen() {
    * 0.5 s before that line (an untimed ad-lib replays the line it belongs to);
    * with it off, the song keeps playing.
    */
-  const advanceWords = useCallback(() => {
+  const advanceWords = useCallback(({ seek = true }: { seek?: boolean } = {}) => {
     const current = projectRef.current;
     if (!current) return;
     // Always the very next line, synced or not: syncing it again overwrites it.
@@ -187,7 +191,7 @@ export default function SyncStudioScreen() {
     cursorRef.current = next;
     moveCursor(next);
     const row = current.lines[next];
-    if (settings.autoRewind && (rowStart(row) != null || row.background)) {
+    if (seek && settings.autoRewind && (rowStart(row) != null || row.background)) {
       seekSong(leadInPosition(current, next, NEXT_LINE_LEAD_IN_MS));
       playSong();
     }
@@ -215,51 +219,71 @@ export default function SyncStudioScreen() {
   }, [apply, capture, cursor, projectRef]);
 
   // ---- Words stage ----
-  /** Tap mode: the line finished last, and the one whose end is still open (no end mark). */
+  /** Tap mode: the line finished last (End with nothing started on the next line re-ends it). */
   const previousRow = useRef(-1);
-  const openEndRow = useRef(-1);
   const projectOpen = project != null;
-  useEffect(() => { previousRow.current = -1; openEndRow.current = -1; }, [projectOpen, stage, settings.wordMethod]);
-  const tapNextWord = useCallback(() => {
+  useEffect(() => { previousRow.current = -1; }, [projectOpen, stage, settings.wordMethod]);
+
+  /** Tap a unit in the pad to resync just it; tap it again to let go. */
+  const pickUnit = useCallback((unit: number) => {
+    const next = focusRef.current === unit ? null : unit;
+    focusRef.current = next;
+    setFocus(next);
+  }, []);
+  const dropFocus = useCallback(() => { focusRef.current = null; setFocus(null); }, []);
+
+  /**
+   * Tap mode Start (F) and Commit (G). Each starts the next unit and ends the
+   * one before. On the last unit they end the line and go straight on into the
+   * next line's first unit at the same moment, so one tap per word carries
+   * through a whole verse. With a unit picked in the pad, they resync just it.
+   */
+  const tapNextWord = useCallback((key: 'start' | 'commit') => {
     const current = projectRef.current;
     const cursor = cursorRef.current;
     const row = current?.lines[cursor];
-    if (!row || !row.words.length) return;
+    if (!current || !row || !row.words.length) return;
     tick();
-    const restart = tappingRow.current !== cursor && row.words.some((word) => word.start != null);
-    tappingRow.current = cursor;
     const time = capture();
-    let finished = false;
-    let openEnd = false;
-    apply((p) => {
-      let base = restart ? clearLineWords(p, cursor) : p;
-      // A main line's first word ends the line left open before it (unless marked already).
-      const open = openEndRow.current;
-      const lastOpen = base.lines[open]?.words.at(-1);
-      if (open >= 0 && open !== cursor && !row.background && nextUntimedWord(base.lines[cursor]) === 0
-        && lastOpen?.start != null && lastOpen.end == null && time > lastOpen.start) {
-        base = endLastWord(base, open, time);
-        openEndRow.current = -1;
-      }
-      const result = tapWord(base, cursor, time);
-      finished = result.finished;
-      openEnd = Boolean(result.openEnd);
-      return result.project;
-    });
-    if (finished) {
-      tappingRow.current = -1;
-      previousRow.current = cursor;
-      if (openEnd) openEndRow.current = cursor;
-      // Move on at once: a quick next tap (Commit on the last word) must land on
-      // the next line, never restart this one.
-      advanceWords();
+    const picked = focusRef.current;
+    if (picked != null && row.words[picked]) {
+      tappingRow.current = cursor;
+      const word = row.words[picked];
+      if (key === 'commit' && word.start != null && word.end == null) {
+        apply((p) => endUnit(p, cursor, picked, time, true));
+        dropFocus();
+      } else apply((p) => restartUnit(p, cursor, picked, time));
+      return;
     }
-  }, [advanceWords, apply, capture, projectRef]);
+    const timed = row.words.some((word) => word.start != null);
+    const complete = nextUntimedWord(row) < 0 && openUnit(row) < 0;
+    // The first tap on a line with timing (or on a finished line) starts it over.
+    const restart = timed && (tappingRow.current !== cursor || complete);
+    tappingRow.current = cursor;
+    if (!restart && openUnit(row) === row.words.length - 1) {
+      const next = nextWordRow(current, cursor);
+      const target = next >= 0 ? current.lines[next] : null;
+      const carry = target != null && target.words.length > 0 && !target.instrumental;
+      apply((p) => {
+        let out = tapWord(p, cursor, time).project;
+        if (carry) out = tapWord(target.words.some((word) => word.start != null) ? clearLineWords(out, next) : out, next, time).project;
+        return out;
+      });
+      previousRow.current = cursor;
+      // Carrying on: the song keeps playing (no rewind) and the next line's taps continue it.
+      advanceWords({ seek: !carry });
+      if (carry) tappingRow.current = next;
+      return;
+    }
+    apply((p) => tapWord(restart ? clearLineWords(p, cursor) : p, cursor, time).project);
+  }, [advanceWords, apply, capture, dropFocus, projectRef]);
+  const tapStartKey = useCallback(() => tapNextWord('start'), [tapNextWord]);
+  const tapCommitKey = useCallback(() => tapNextWord('commit'), [tapNextWord]);
 
   /**
-   * Tap mode "End" (H): the unit being sung ends now. With nothing started on
-   * this line yet, it ends the line just finished (the singer stopped before
-   * this line).
+   * Tap mode End (H): the unit being sung ends now, leaving a gap. Ending the
+   * last unit finishes the line. With nothing started on this line yet, it ends
+   * the line just finished. With a unit picked in the pad, it ends just that one.
    */
   const tapEndKey = useCallback(() => {
     const current = projectRef.current;
@@ -267,20 +291,27 @@ export default function SyncStudioScreen() {
     const row = current?.lines[cursor];
     if (!row) return;
     const time = capture();
+    const picked = focusRef.current;
+    if (picked != null && row.words[picked]?.start != null) {
+      tick();
+      tappingRow.current = cursor;
+      apply((p) => endUnit(p, cursor, picked, time, false));
+      dropFocus();
+      return;
+    }
     if (openUnit(row) >= 0) {
       tick();
       tappingRow.current = cursor;
       let finished = false;
       apply((p) => { const result = tapEnd(p, cursor, time); finished = result.finished; return result.project; });
-      if (finished) { tappingRow.current = -1; previousRow.current = cursor; openEndRow.current = -1; advanceWords(); }
+      if (finished) { previousRow.current = cursor; advanceWords(); }
       return;
     }
     const previous = previousRow.current;
     if (previous < 0 || previous === cursor || !current.lines[previous] || row.words.some((word) => word.start != null)) return;
     tick();
     apply((p) => endLastWord(p, previous, time));
-    if (openEndRow.current === previous) openEndRow.current = -1;
-  }, [advanceWords, apply, capture, projectRef]);
+  }, [advanceWords, apply, capture, dropFocus, projectRef]);
 
   /** Words stage on an instrumental break: tap when it starts, then move on. */
   const tapInstrumental = useCallback(() => {
@@ -297,10 +328,11 @@ export default function SyncStudioScreen() {
     const current = projectRef.current;
     if (!current?.lines[cursor]) return;
     tappingRow.current = cursor;
+    dropFocus();
     apply((p) => clearLineWords(p, cursor));
     seekSong(leadInPosition(current, cursor, RETRY_LEAD_IN_MS));
     playSong();
-  }, [apply, cursor, projectRef]);
+  }, [apply, dropFocus, cursor, projectRef]);
 
   // Slide mode: one pass per line. Letting go before the last word is lit
   // restarts the line from just before it, so the next try starts in time.
@@ -576,9 +608,10 @@ export default function SyncStudioScreen() {
             <Text style={styles.padLine}>♪  Instrumental</Text>
             <Text style={styles.dockHint}>{current.start != null ? `Starts at ${formatTime(current.start)}. Tap to move it. ` : ''}The line before ends here, which shows the “…” in the player.</Text>
           </Pressable>
-          <Button style={styles.secondary} onPress={advanceWords}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
+          <Button style={styles.secondary} onPress={() => advanceWords()}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
         </> : current ? <>
-          <WordPad line={current} method={settings.wordMethod} onStart={tapNextWord} onCommit={tapNextWord} onEnd={tapEndKey}
+          <WordPad line={current} method={settings.wordMethod} onStart={tapStartKey} onCommit={tapCommitKey} onEnd={tapEndKey}
+            focus={focus} onPickUnit={pickUnit}
             onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} />
           <View style={styles.row}>
             {settings.wordMethod === 'tap' ? <Button style={[styles.secondary, styles.slim, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
