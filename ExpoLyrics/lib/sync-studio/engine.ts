@@ -29,6 +29,8 @@ export type StudioLine = {
 };
 export type StudioProject = {
   version: 1;
+  /** Which saved draft this is (see storage); set when the project is opened. */
+  id?: string;
   title: string;
   artist: string;
   album?: string;

@@ -1,19 +1,29 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { File } from 'expo-file-system';
 import { useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { extractTtmlMetadata, parseTtmlToLyrics } from '@/lib/lyrics-ttml-import';
+import { MAX_SYNC_STUDIO_DRAFTS } from '@/lib/sync-studio/storage';
 import { getMobileVaultEntry, readVaultCatalog, type MobileVaultSummary } from '@/lib/mobile-lyrics-vault';
 import { progress, projectFromLyrics, projectFromPlainText, type StudioMeta, type StudioProject } from '@/lib/sync-studio/engine';
 import { usePlaybackStore } from '@/store/playback-store';
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
-/** Choose what to sync: the song playing now, a saved draft, the vault, a TTML file, or pasted lyrics. */
-export function StartPanel({ draft, onOpen, onDiscardDraft }: {
-  draft: StudioProject | null; onOpen: (project: StudioProject) => void; onDiscardDraft: () => void;
+/** "3 min ago", "2 h ago", "4 d ago": when a draft was last edited. */
+function ago(time: number) {
+  const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
+}
+
+/** Choose what to sync: a song in progress (up to five), the song playing now, the vault, a TTML file, or pasted lyrics. */
+export function StartPanel({ drafts, onOpen, onDiscardDraft }: {
+  drafts: StudioProject[]; onOpen: (project: StudioProject) => void; onDiscardDraft: (id: string) => void;
 }) {
   const track = usePlaybackStore((state) => state.currentTrack);
   const lyrics = usePlaybackStore((state) => state.lyrics);
@@ -33,25 +43,32 @@ export function StartPanel({ draft, onOpen, onDiscardDraft }: {
     try { await work(); } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   };
-  const draftProgress = draft ? progress(draft) : null;
 
   return <View style={styles.panel}>
     <Text style={styles.intro}>
       Sync lyrics word by word by tapping or swiping along with the song, then save them or export a TTML for Spicy Lyrics.
     </Text>
 
-    {draft && draftProgress ? <View style={styles.card}>
-      <Text style={styles.label}>CONTINUE</Text>
-      <Text style={styles.songTitle}>{draft.title || 'Untitled'}</Text>
-      <Text style={styles.muted}>{draft.artist} · {draftProgress.wordTimed}/{draftProgress.lines} lines word-synced</Text>
-      <View style={styles.row}>
-        <Button style={[styles.primary, styles.grow]} onPress={() => onOpen(draft)}>
-          <Ionicons name="play-circle-outline" size={19} color={Design.accentInk} /><Text style={styles.primaryText}>Continue</Text>
-        </Button>
-        <Button style={styles.secondary} accessibilityLabel="Discard draft" onPress={onDiscardDraft}>
-          <Ionicons name="trash-outline" size={18} color="#FF93A4" />
-        </Button>
-      </View>
+    {drafts.length ? <View style={styles.card}>
+      <Text style={styles.label}>CONTINUE ({drafts.length}/{MAX_SYNC_STUDIO_DRAFTS})</Text>
+      {drafts.map((draft, index) => {
+        const done = progress(draft);
+        return <View key={draft.id ?? index} style={[styles.draft, index > 0 && styles.draftDivider]}>
+          <Pressable style={styles.grow} onPress={() => onOpen(draft)} accessibilityRole="button" accessibilityLabel={`Continue ${draft.title || 'Untitled'}`}>
+            <Text style={styles.songTitle} numberOfLines={1}>{draft.title || 'Untitled'}</Text>
+            <Text style={styles.muted} numberOfLines={1}>{draft.artist ? `${draft.artist} · ` : ''}{done.wordTimed}/{done.lines} lines word-synced · {ago(draft.updatedAt)}</Text>
+          </Pressable>
+          <Button style={styles.iconPrimary} accessibilityLabel={`Continue ${draft.title || 'Untitled'}`} onPress={() => onOpen(draft)}>
+            <Ionicons name="play" size={18} color={Design.accentInk} />
+          </Button>
+          <Button style={styles.iconSecondary} accessibilityLabel={`Discard ${draft.title || 'Untitled'}`}
+            onPress={() => Alert.alert('Discard this draft?', `${draft.title || 'Untitled'}: its sync progress will be deleted.`,
+              [{ text: 'Cancel', style: 'cancel' }, { text: 'Discard', style: 'destructive', onPress: () => draft.id && onDiscardDraft(draft.id) }])}>
+            <Ionicons name="trash-outline" size={17} color="#FF93A4" />
+          </Button>
+        </View>;
+      })}
+      {drafts.length >= MAX_SYNC_STUDIO_DRAFTS ? <Text style={styles.muted}>Starting another song replaces the oldest one here.</Text> : null}
     </View> : null}
 
     <View style={styles.card}>
@@ -131,6 +148,10 @@ const styles = StyleSheet.create({
   songTitle: { color: Design.text, fontSize: 19, fontWeight: '700' },
   muted: { color: Design.muted, fontSize: 13, lineHeight: 19 },
   row: { flexDirection: 'row', gap: 10 },
+  draft: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
+  draftDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Design.border },
+  iconPrimary: { width: 44, height: 44, borderRadius: 14, backgroundColor: Design.accent, alignItems: 'center', justifyContent: 'center' },
+  iconSecondary: { width: 44, height: 44, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: Design.border, alignItems: 'center', justifyContent: 'center' },
   grow: { flex: 1 },
   primary: { minHeight: 50, paddingHorizontal: 16, borderRadius: 16, backgroundColor: Design.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   primaryText: { color: Design.accentInk, fontSize: 15, fontWeight: '700' },

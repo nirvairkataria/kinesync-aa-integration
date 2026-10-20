@@ -444,15 +444,35 @@ assert.equal(copiedSplit.project.lines[4].words[1].joinNext, true);
 
 // Guessed syllables: English (hyphenation patterns + spelling rules) and Hindi (aksharas, schwa deletion).
 const dotted = (text) => { const letters = SW.characters(text); let out = ''; let from = 0;
-  for (const at of SY.guessBreaks(text)) { out += `${letters.slice(from, at).join('')}·`; from = at; } return out + letters.slice(from).join(''); };
+  for (const at of SY.guessBreaks(text, /[\u0900-\u097F]/u.test(text) ? 'hi' : 'en')) { out += `${letters.slice(from, at).join('')}·`; from = at; } return out + letters.slice(from).join(''); };
 for (const [word, expected] of [['something', 'some·thing'], ['beautiful,', 'beau·ti·ful,'], ['singing', 'sing·ing'], ['thing', 'thing'],
   ['tonight', 'to·night'], ['somebody', 'some·bo·dy'], ['little', 'lit·tle'], ["baby's", "ba·by's"], ['love', 'love'], ['(yeah', '(yeah'],
   ['दिल', 'दिल'], ['प्यार', 'प्यार'], ['समझना', 'स·मझ·ना'], ['जानता', 'जान·ता'], ['कहानी', 'क·हा·नी'], ['इश्क़', 'इश्क़'], ['हुए।', 'हु·ए।']]) {
   assert.equal(dotted(word), expected, `guess for ${word}`);
 }
+// Other languages: each guesses only its own script, so a mixed song is done language by language.
+const dottedIn = (language, text) => { const letters = SW.characters(text); let out = ''; let from = 0;
+  for (const at of SY.guessBreaks(text, language)) { out += `${letters.slice(from, at).join('')}·`; from = at; } return out + letters.slice(from).join(''); };
+for (const [language, word, expected] of [
+  ['es', 'corazón,', 'co·ra·zón,'], ['es', 'amor', 'a·mor'], ['es', 'despacito', 'des·pa·ci·to'],
+  ['pt', 'saudade', 'sau·da·de'], ['it', 'amore', 'a·mo·re'], ['fr', 'toujours', 'tou·jours'], ['fr', "aujourd'hui", "au·jour·d'hui"],
+  ['de', 'zusammen', 'zu·sam·men'], ['id', 'selamanya', 'se·la·ma·nya'], ['tr', 'seviyorum', 'se·vi·yo·rum'],
+  ['pl', 'dziewczyna', 'dziew·czy·na'], ['ru', 'навсегда', 'на·все·гда'],
+  ['pa', 'ਦਿਲ', 'ਦਿਲ'], ['pa', 'ਪਿਆਰ', 'ਪਿ·ਆਰ'], ['pa', 'ਮਿਲਣਾ', 'ਮਿਲ·ਣਾ'], ['pa', 'ਪੱਕਾ', 'ਪੱ·ਕਾ'],
+  ['ko', '사랑해', '사·랑·해'], ['ko', '(너를', '(너·를'],
+  ['es', 'समझना', 'समझना'], ['hi', 'corazón', 'corazón'], ['en', 'corazón', 'corazón'], ['ru', 'love', 'love'], ['ko', 'ਦਿਲ', 'ਦਿਲ'],
+]) assert.equal(dottedIn(language, word), expected, `${language} guess for ${word}`);
+assert.ok(SY.SYLLABLE_LANGUAGES.length >= 13);
+let mixedLanguages = S.projectFromPlainText('Tum mera dil समझना corazón', meta);
+mixedLanguages = SY.guessSongSyllables(mixedLanguages, 'hi').project;
+assert.deepEqual(mixedLanguages.lines[0].words.map((w) => w.text.trim()), ['Tum', 'mera', 'dil', 'स', 'मझ', 'ना', 'corazón'], 'Hindi touches only Devanagari words');
+mixedLanguages = SY.guessSongSyllables(mixedLanguages, 'es').project;
+assert.equal(mixedLanguages.lines[0].words.map((w) => w.text.trim()).slice(-3).join('|'), 'co|ra|zón');
 let guessed = S.projectFromPlainText('Something beautiful\n(singing)\nसमझना दिल', meta);
 guessed = S.toggleSplit(guessed, 0, { from: 1, to: 1 }, 5);   // a hand-made split: beaut·iful
-const songGuess = SY.guessSongSyllables(guessed);
+const englishGuess = SY.guessSongSyllables(guessed, 'en');
+const hindiGuess = SY.guessSongSyllables(englishGuess.project, 'hi');
+const songGuess = { project: hindiGuess.project, words: englishGuess.words + hindiGuess.words };
 assert.equal(songGuess.words, 3, 'something, singing, समझना (दिल has one syllable)');
 assert.deepEqual(songGuess.project.lines.map((row) => row.words.map((w) => w.text.trim()).join('|')),
   ['Some|thing|beaut|iful', 'sing|ing', 'स|मझ|ना|दिल'], 'words already split are left alone');

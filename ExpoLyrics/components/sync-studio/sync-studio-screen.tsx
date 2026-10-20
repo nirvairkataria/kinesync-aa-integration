@@ -21,7 +21,7 @@ import {
   endLastWord, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordText, setWordTiming, shiftWords, applyTimingToMatchingLines, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
-import { guessLineSyllables, guessSongSyllables } from '@/lib/sync-studio/syllables';
+import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 import { characters } from '@/lib/sync-studio/swipe';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, playSongRange, seekSong, setLocalRate, songIsPlaying, songPositionMs,
   toggleSong, useLocalAudio } from '@/lib/sync-studio/playback';
@@ -366,7 +366,7 @@ export default function SyncStudioScreen() {
     return <View style={styles.screen}><SafeAreaView style={styles.flex}>
       <ScrollView contentContainerStyle={styles.startContent} keyboardShouldPersistTaps="handled">
         <Header title="Sync Studio" onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
-        <StartPanel draft={studio.draft} onOpen={openProject} onDiscardDraft={studio.discardDraft} />
+        <StartPanel drafts={studio.drafts} onOpen={openProject} onDiscardDraft={studio.discardDraft} />
       </ScrollView>
     </SafeAreaView></View>;
   }
@@ -522,13 +522,18 @@ export default function SyncStudioScreen() {
     <WordTimingModal index={wordTimer} project={project} apply={apply} onClose={() => setWordTimer(null)} />
     <SyllableModal index={syllables} project={project} apply={apply} onClose={() => setSyllables(null)}
       onSplitSimilar={(index) => { setSyllables(null); openSimilar(index, 'splits'); }}
-      onGuessSong={() => Alert.alert('Guess syllables for the whole song?',
-        'Every English and Hindi word that is not split yet gets a guessed split. Words you already split stay as they are. Undo takes it all back.',
-        [{ text: 'Cancel', style: 'cancel' }, { text: 'Guess', onPress: () => {
-          let words = 0;
-          apply((p) => { const out = guessSongSyllables(p); words = out.words; return out.project; });
-          setNotice(words ? `Split ${words} ${words === 1 ? 'word' : 'words'} into syllables. Fix any in the Syllables menu.` : 'No words to split.');
-        } }])} />
+      language={settings.syllableLanguage} onLanguage={(syllableLanguage) => studio.updateSettings({ syllableLanguage })}
+      onGuessSong={() => {
+        const language = settings.syllableLanguage;
+        const name = syllableLanguageLabel(language).split(' · ')[0];
+        Alert.alert(`Guess ${name} syllables for the whole song?`,
+          `Every ${name} word that is not split yet gets a guessed split; words in other languages or scripts are left alone. Words you already split stay as they are. Undo takes it all back.`,
+          [{ text: 'Cancel', style: 'cancel' }, { text: 'Guess', onPress: () => {
+            let words = 0;
+            apply((p) => { const out = guessSongSyllables(p, language); words = out.words; return out.project; });
+            setNotice(words ? `Split ${words} ${words === 1 ? 'word' : 'words'} into syllables. Fix any in the Syllables menu.` : `No ${name} words to split.`);
+          } }]);
+      }} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
     <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)} onConfirm={({ index, kind }, include) => {
       let applied = 0;
@@ -873,10 +878,12 @@ function WordTimingModal({ index, project, apply, onClose }: {
  * (or tap a letter) and split it there, as some·thing. Each part is synced on
  * its own and exported as one word.
  */
-function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuessSong }: {
+function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuessSong, language, onLanguage }: {
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
   onSplitSimilar: (index: number) => void; onGuessSong: () => void;
+  language: SyllableLanguage; onLanguage: (language: SyllableLanguage) => void;
 }) {
+  const [picking, setPicking] = useState(false);
   const row = index != null ? project.lines[index] : null;
   const groups = useMemo(() => (row ? wordGroups(row) : []), [row]);
   const [picked, setPicked] = useState(0);
@@ -940,8 +947,21 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
           </Button>
         </View>
         <Text style={styles.dockHint}>Move the cursor with the arrows or tap a letter to put it after that letter. Each part is synced on its own (tap or slide) and still exported as one word. A synced word keeps its time, shared between the parts.</Text>
+        <Pressable onPress={() => setPicking((open) => !open)} style={styles.languagePicker} accessibilityRole="button"
+          accessibilityLabel={`Guess syllables in ${syllableLanguageLabel(language)}. Change language`} accessibilityState={{ expanded: picking }}>
+          <Ionicons name="language-outline" size={18} color={Design.text} />
+          <Text style={[styles.buttonText, styles.flex]} numberOfLines={1}>Guess in: {syllableLanguageLabel(language)}</Text>
+          <Ionicons name={picking ? 'chevron-up' : 'chevron-down'} size={18} color={Design.muted} />
+        </Pressable>
+        {picking ? <ScrollView style={styles.languageList} nestedScrollEnabled>
+          {SYLLABLE_LANGUAGES.map((entry) => <Pressable key={entry.id} onPress={() => { onLanguage(entry.id); setPicking(false); }}
+            style={[styles.languageItem, entry.id === language && styles.languageItemActive]} accessibilityRole="radio" accessibilityState={{ checked: entry.id === language }}>
+            <Text style={[styles.buttonText, styles.flex]}>{entry.label}</Text>
+            {entry.id === language ? <Ionicons name="checkmark" size={18} color={Design.accent} /> : null}
+          </Pressable>)}
+        </ScrollView> : null}
         <View style={styles.row}>
-          <Button style={[styles.secondary, styles.flex]} onPress={() => apply((p) => guessLineSyllables(p, index).project)}
+          <Button style={[styles.secondary, styles.flex]} onPress={() => apply((p) => guessLineSyllables(p, index, language).project)}
             accessibilityLabel="Guess syllable splits for the words of this line that are not split yet">
             <Ionicons name="sparkles-outline" size={16} color={Design.text} /><Text style={styles.buttonText}>Guess this line</Text>
           </Button>
@@ -1245,6 +1265,11 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
   sheet: { margin: 12, padding: 16, gap: 6, borderRadius: 24, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border },
   sheetTitle: { color: Design.text, fontSize: 17, fontWeight: '700', marginBottom: 6 },
+  languagePicker: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 12, borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: Design.border },
+  languageList: { maxHeight: 240, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.04)' },
+  languageItem: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 11 },
+  languageItemActive: { backgroundColor: 'rgba(168,240,207,0.14)' },
   splitWord: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', paddingVertical: 14 },
   splitCell: { flexDirection: 'row', alignItems: 'center' },
   splitGap: { width: 14, height: 44, alignItems: 'center', justifyContent: 'center' },

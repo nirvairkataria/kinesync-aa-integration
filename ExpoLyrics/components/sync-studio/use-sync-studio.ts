@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { StudioProject } from '@/lib/sync-studio/engine';
-import { DEFAULT_SYNC_STUDIO_SETTINGS, loadSyncStudioDraft, loadSyncStudioSettings, saveSyncStudioDraft,
-  saveSyncStudioSettings, type SyncStudioSettings } from '@/lib/sync-studio/storage';
+import { DEFAULT_SYNC_STUDIO_SETTINGS, discardSyncStudioDraft, loadSyncStudioDrafts, loadSyncStudioSettings, saveSyncStudioDraft,
+  saveSyncStudioSettings, withDraftId, type SyncStudioSettings } from '@/lib/sync-studio/storage';
 import { usePlaybackStore } from '@/store/playback-store';
 
 const MAX_HISTORY = 120;
@@ -18,11 +18,13 @@ export function useSyncStudio() {
   const projectRef = useRef<StudioProject | null>(null);
   projectRef.current = history.project;
   const [settings, setSettings] = useState<SyncStudioSettings>(DEFAULT_SYNC_STUDIO_SETTINGS);
-  const [draft, setDraft] = useState<StudioProject | null>(null);
+  /** Songs in progress for "Continue", newest first (up to five). */
+  const [drafts, setDrafts] = useState<StudioProject[]>([]);
+  const remember = useCallback((project: StudioProject) => { void saveSyncStudioDraft(project).then(setDrafts); }, []);
 
   useEffect(() => {
     void loadSyncStudioSettings().then(setSettings);
-    void loadSyncStudioDraft().then(setDraft);
+    void loadSyncStudioDrafts().then(setDrafts);
     // Save when the app is backgrounded or the screen closes, even mid-slide.
     const save = () => { if (projectRef.current) void saveSyncStudioDraft(projectRef.current); };
     const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') save(); });
@@ -35,17 +37,15 @@ export function useSyncStudio() {
   const transient = useRef(false);
   useEffect(() => {
     if (!history.project || transient.current) return;
-    setDraft(history.project);
-    void saveSyncStudioDraft(history.project);
-  }, [history.project]);
+    remember(history.project);
+  }, [history.project, remember]);
 
   /** Save now: the end of a slide pass. */
   const commit = useCallback(() => {
     transient.current = false;
     if (!projectRef.current) return;
-    setDraft(projectRef.current);
-    void saveSyncStudioDraft(projectRef.current);
-  }, []);
+    remember(projectRef.current);
+  }, [remember]);
 
   /** Apply an edit as one undo step. */
   const apply = useCallback((edit: (project: StudioProject) => StudioProject) => {
@@ -88,20 +88,21 @@ export function useSyncStudio() {
     });
   }, []);
 
-  const open = useCallback((project: StudioProject) => {
+  const open = useCallback((opened: StudioProject) => {
+    // Each project keeps its draft id, so its edits update one "Continue" entry.
+    const project = withDraftId(opened);
     projectRef.current = project;
     transient.current = false;
     setHistory({ project, past: [], future: [] });
-    setDraft(project);
   }, []);
 
   const close = useCallback(() => {
-    if (projectRef.current) { setDraft(projectRef.current); void saveSyncStudioDraft(projectRef.current); }
+    if (projectRef.current) remember(projectRef.current);
     projectRef.current = null;
     setHistory({ project: null, past: [], future: [] });
-  }, []);
+  }, [remember]);
 
-  const discardDraft = useCallback(() => { setDraft(null); void saveSyncStudioDraft(null); }, []);
+  const discardDraft = useCallback((id: string) => { void discardSyncStudioDraft(id).then(setDrafts); }, []);
 
   const undo = useCallback(() => setHistory((state) => {
     const previous = state.past.at(-1);
@@ -128,7 +129,7 @@ export function useSyncStudio() {
   }, []);
 
   return { project: history.project, projectRef, canUndo: history.past.length > 0, canRedo: history.future.length > 0,
-    apply, replace, commit, checkpoint, revertToCheckpoint, open, close, undo, redo, draft, discardDraft, settings, updateSettings };
+    apply, replace, commit, checkpoint, revertToCheckpoint, open, close, undo, redo, drafts, discardDraft, settings, updateSettings };
 }
 
 /** The song position and play state, refreshed ten times a second while the screen is open. */

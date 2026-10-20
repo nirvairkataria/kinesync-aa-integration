@@ -59,7 +59,8 @@ upstream copyright/license notices apply to this dependency.
 
 Sync Studio's "Guess syllables" uses the npm package
 [`hyphen`](https://github.com/ytiurin/hyphen) 1.14.1 (ISC license), which
-bundles the US English TeX hyphenation patterns from the
-[hyph-utf8](https://www.ctan.org/pkg/hyph-utf8) collection, and
-[`syllable`](https://github.com/words/syllable) 5.0.1 (MIT license) for
-English syllable counts. Only the US English patterns are bundled.
+bundles TeX hyphenation patterns from the
+[hyph-utf8](https://www.ctan.org/pkg/hyph-utf8) collection (US English,
+Spanish, Portuguese, French, Italian, German, Indonesian, Turkish, Polish and
+Russian are used), and [`syllable`](https://github.com/words/syllable) 5.0.1
+(MIT license) for English syllable counts.
