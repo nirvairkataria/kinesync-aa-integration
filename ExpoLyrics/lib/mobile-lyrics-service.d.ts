@@ -7,6 +7,7 @@ export type MobileLyricsTrack = {
   album?: string;
   durationMs: number;
   spotifyTrackId?: string;
+  isrc?: string;
 };
 
 export type MobileLyricsPacket = {
@@ -25,9 +26,12 @@ export type SpotifyCatalogTrack = {
   durationMs: number;
 };
 
+export function fetchFromSpicyLyrics(track: MobileLyricsTrack, options: { spicyLyricsPublishableKey: string }): Promise<MobileLyricsPacket | null>;
+
 export type MobileLyricsSourcePreference =
   | "auto"
   | "local-vault"
+  | "lrc-red"
   | "kugou"
   | "netease"
   | "qq-direct"

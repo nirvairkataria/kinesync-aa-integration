@@ -47,6 +47,7 @@ let spotifyIdRetryFor = "";
 export type LyricsSourcePreference =
   | "auto"
   | "local-vault"
+  | "lrc-red"
   | "kugou"
   | "netease"
   | "qq-direct"
@@ -81,6 +82,7 @@ function inferCurrentSourcePreference(
   if (source.includes("local-vault")) {
     return "local-vault";
   }
+  if (source.includes("lrc-red")) return "lrc-red";
   if (source.includes("spicy")) {
     return "spicy-lyrics";
   }

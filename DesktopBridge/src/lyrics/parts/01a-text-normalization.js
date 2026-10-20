@@ -28,6 +28,7 @@ const VALID_SOURCE_KEYS = new Set([
   "musixmatch",
   "lrclib",
   "spicy-lyrics",
+  "lrc-red",
 ]);
 const TEMPORARILY_DISABLED_SOURCES = new Set([]);
 const SOURCE_ALIASES = Object.freeze({
@@ -36,6 +37,9 @@ const SOURCE_ALIASES = Object.freeze({
   "qq-mirror": "qq-direct",
   mxm: "musixmatch",
   "musixmatch-token": "musixmatch",
+  "lrc.red": "lrc-red",
+  "lrc-red-karaoke": "lrc-red",
+  "lrc-red-line": "lrc-red",
   spicy: "spicy-lyrics",
   spicylyrics: "spicy-lyrics",
   spicy_lyrics: "spicy-lyrics",
@@ -56,7 +60,6 @@ const QQ_DIRECT_CANDIDATE_PARALLELISM = 4;
 const QQ_DIRECT_CANDIDATE_PROBE_CAP = 8;
 const QQ_DIRECT_LYRIC_FETCH_TIMEOUT_MS = 8_000;
 const MAX_SPOTIFY_TRACK_CANDIDATES = 12;
-const MAX_SPICY_STRICT_SPOTIFY_CANDIDATES = 3;
 const SPICY_QQ_FINGERPRINT_TIMEOUT_MS = 3_000;
 const VERSION_HINTS = [
   "japanese",
