@@ -34,6 +34,8 @@ export type NativeLyricsViewProps = {
   overrideLyrics?: LyricLine[];
   /** Follow this clock instead of KineSync's playback. */
   clockAnchor?: NativeClockAnchor | null;
+  /** Pinch to change the text size (off in the floating lyrics card). */
+  pinchEnabled?: boolean;
 };
 
 const keyExtractor = (row: NativeLyricRow) => row.key;
@@ -53,12 +55,12 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
   tapToSeekEnabled, showTranslatedText = true, previewPositionMs = null, autoFollowEnabled = true,
   resumeAutoFollowSignal = 0, selectedLineKeys, onLinePress, onLineLongPress, onActiveLineChange,
   onAutoFollowChange, onCreditsTimestampPress, onUserInteraction, fontScale: baseFontScale = 1, landscapeMode = false, active = true,
-  overrideLyrics, clockAnchor,
+  overrideLyrics, clockAnchor, pinchEnabled = true,
 }: NativeLyricsViewProps & { style: NativeLyricsStyle; list?: 'flat' | 'flash'; reveal?: NativeReveal }) {
   const fonts = useNativeLyricsFonts();
   // Pinching the lyrics scales the text; the demo/preview keeps its size.
   const zoom = useLyricsZoom();
-  const pinchable = !demoLyrics;
+  const pinchable = !demoLyrics && pinchEnabled;
   const fontScale = baseFontScale * (pinchable ? zoom : 1);
   const transition = useLyricsPacketTransition();
   const lyrics = usePlaybackStore(state => demoLyrics ?? overrideLyrics ?? transition?.packet.lyrics ?? state.lyrics);

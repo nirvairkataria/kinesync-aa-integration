@@ -97,6 +97,7 @@ import {
 import { usePlaybackStore } from "@/store/playback-store";
 import type { LyricLine } from "@/types/bridge";
 import { usePlayerTour } from "@/hooks/use-player-tour";
+import { selectFloatingCardCovering, useFloatingLyrics } from "@/lib/floating-lyrics";
 import { TOUR_DURATION_MS, TOUR_TRACK, usePlayerTourStore, type PlayerTourStep } from "@/store/player-tour-store";
 import { DEMO_LYRICS } from "@/components/onboarding/renderer-preview";
 import { PlayerTourOverlay } from "@/components/onboarding/player-tour-overlay";
@@ -225,7 +226,11 @@ const PlaybackControlsDock = memo(function PlaybackControlsDock({
 
 export default function HomeScreen() {
   const router = useRouter();
-  const [isScreenFocused, setIsScreenFocused] = useState(true);
+  const [screenFocused, setIsScreenFocused] = useState(true);
+  // With the floating lyrics card open over another app, React Native keeps
+  // running for the card. The player behind it rests as if out of focus.
+  const floatingCardCovering = useFloatingLyrics(selectFloatingCardCovering);
+  const isScreenFocused = screenFocused && !floatingCardCovering;
   useFocusEffect(
     useCallback(() => {
       setIsScreenFocused(true);

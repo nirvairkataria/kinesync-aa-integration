@@ -9,6 +9,8 @@ import 'react-native-reanimated';
 import { BridgeProvider } from '@/providers/bridge-provider';
 import { Design } from '@/constants/design';
 import { usePlayerTourStore } from '@/store/player-tour-store';
+// Registers the floating lyrics card (Android) and restores its setting.
+import '@/lib/floating-lyrics';
 
 const appTheme = { ...DarkTheme, colors: { ...DarkTheme.colors, background: Design.background, card: Design.background, primary: Design.accent } };
 

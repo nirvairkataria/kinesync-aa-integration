@@ -75,6 +75,8 @@ android/
 ExpoLyrics/modules/kinesync-spotify-app/android/build/
 !ExpoLyrics/modules/kinesync-video-encoder/android/
 ExpoLyrics/modules/kinesync-video-encoder/android/build/
+!ExpoLyrics/modules/kinesync-floating-lyrics/android/
+ExpoLyrics/modules/kinesync-floating-lyrics/android/build/
 app-example/
 
 # Electron / bundler output

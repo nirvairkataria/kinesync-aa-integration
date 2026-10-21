@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Floating lyrics draw over other apps, and only once the user allows it in system settings. -->
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <application>
+    <!--
+      Keeps the floating lyrics window alive while another app is in front.
+      It runs only while floating lyrics are turned on in KineSync's settings.
+    -->
+    <service
+      android:name="dev.kineticron.kinesync.floatinglyrics.FloatingLyricsService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="Floating synced lyrics window shown over other apps while music plays" />
+    </service>
+  </application>
+</manifest>

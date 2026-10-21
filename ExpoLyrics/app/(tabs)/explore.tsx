@@ -41,6 +41,7 @@ import {
 } from '@/lib/spotify-browser';
 import { requestOpenSpotifyBrowser, requestLogoutSpotifyBrowser, requestReloadSpotifyBrowser } from '@/components/lyrics/spotify-browser-fallback';
 import { openNotificationAccessSettings, refreshNotificationAccess, spotifyAppSupported, usePhonePlaybackSource } from '@/lib/spotify-app';
+import { floatingLyricsSupported, openFloatingLyricsPermission, setFloatingLyricsEnabled, useFloatingLyrics } from '@/lib/floating-lyrics';
 import { restartLiveActivity, useLiveActivityStatus } from '@/lib/live-activity';
 import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
@@ -205,6 +206,8 @@ export default function BridgeSettingsScreen() {
   const setPhoneSource = usePhonePlaybackSource((s) => s.setSource);
   const notificationAccess = usePhonePlaybackSource((s) => s.notificationAccess);
   const followSpotifyApp = spotifyAppSupported && phoneSource === 'spotify-app';
+  const floatingLyricsEnabled = useFloatingLyrics((state) => state.enabled);
+  const floatingLyricsPermitted = useFloatingLyrics((state) => state.permitted);
   const setSpotifySignedIn = useSpotifySessionStore((s) => s.setSignedIn);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const scanHandledRef = useRef(false);
@@ -681,6 +684,25 @@ export default function BridgeSettingsScreen() {
                 <Text style={styles.fieldLabel}>Language applies the next time you translate lyrics. Use the translation button in playback to translate the current song.</Text>
               </SettingSection>
               <View style={styles.divider} />
+
+              {floatingLyricsSupported ? <>
+                <SettingSection title="Floating lyrics">
+                  <View style={styles.sectionToggle}>
+                    <Text style={styles.fieldLabel}>Show lyrics over other apps</Text>
+                    <Switch accessibilityLabel="Floating lyrics over other apps" value={floatingLyricsEnabled} onValueChange={setFloatingLyricsEnabled} trackColor={_stableTrackColor1} thumbColor="#FFFFFF" />
+                  </View>
+                  <Text style={styles.fieldLabel}>
+                    {floatingLyricsEnabled
+                      ? 'When you leave KineSync, a bubble appears. Tap it for the lyrics, tuck them back with the line button, or drag the bubble onto the X to close it until you next open KineSync.'
+                      : 'Off: nothing runs in the background. Turn it on for a bubble with live lyrics over other apps.'}
+                  </Text>
+                  {floatingLyricsEnabled && !floatingLyricsPermitted ? <Pressable style={styles.secondaryButton} onPress={openFloatingLyricsPermission}>
+                    <Ionicons name="layers-outline" size={17} color="#FFFFFF" />
+                    <Text style={styles.secondaryButtonText}>Allow display over other apps</Text>
+                  </Pressable> : null}
+                </SettingSection>
+                <View style={styles.divider} />
+              </> : null}
 
               {playbackMode === 'mobile' ? <SettingSection title="Advanced lyrics settings" collapsible>
                 {spotifySignedIn && !followSpotifyApp && <Pressable style={styles.secondaryButton} onPress={requestOpenSpotifyBrowser}>
