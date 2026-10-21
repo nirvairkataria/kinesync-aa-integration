@@ -165,6 +165,7 @@ async function checkVault() {
     '@/hooks/use-vault-incoming-share': { useVaultIncomingShare: () => ({ resolvedSharedPayloads: [], clearSharedPayloads }) },
     '@/lib/mobile-lyrics-vault': { readVaultCatalog: async () => catalog, saveMobileVaultLyrics: async entry => saved.push(entry) },
     '@/lib/lyrics-ttml-import': {}, '@/lib/lyrics-ttml-export': {}, '@/lib/lyrics-policy': {}, '@/store/playback-store': { usePlaybackStore: useStore },
+    '@/lib/vault-files': { getLyricsFolderName: async () => null, syncLyricsFolder: async () => null },
   }, h.globals);
   h.run(VaultScreen); await new Promise(setImmediate);
   let list = nodes(h.run(VaultScreen), 'FlashList')[0];

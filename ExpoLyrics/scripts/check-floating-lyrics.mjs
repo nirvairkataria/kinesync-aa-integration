@@ -103,6 +103,11 @@ for (const file of ['android/build.gradle', 'android/src/main/AndroidManifest.xm
 // The player behind the card rests while it is open, and the card's lyrics never pinch-zoom.
 assert.match(read('app/(tabs)/index.tsx'), /const isScreenFocused = screenFocused && !floatingCardCovering;/);
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /pinchEnabled=\{false\}/);
+// expo-router runs a focus effect only inside a navigation container. Without
+// one the lyrics clock never started and the card sat at the top of the song.
+assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /<NavigationContainerRefContext\.Provider value=\{standInContainer\}><NavigationContext\.Provider value=\{alwaysFocused\}>/);
+assert.match(fs.readFileSync(path.join(root, 'node_modules/expo-router/build/useFocusEffect.js'), 'utf8'), /if \(!navigation \|\| !optionalNavigation\)/,
+  'expo-router still gates focus effects on a container (update the stand-ins if this changes)');
 assert.match(read('components/lyrics/native/native-lyrics-view.tsx'), /const pinchable = !demoLyrics && pinchEnabled;/);
 
 console.log('Floating lyrics checks passed: off by default, permission flow, full stop when off, card covering state, resumed React Native only for the open card.');

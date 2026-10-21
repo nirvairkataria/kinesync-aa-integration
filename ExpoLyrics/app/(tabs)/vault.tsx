@@ -14,14 +14,21 @@ import { DesktopVaultCatalog } from '@/components/lyrics/desktop-vault-catalog';
 import { Design } from '@/constants/design';
 import { useVaultIncomingShare } from '@/hooks/use-vault-incoming-share';
 import { deleteMobileVaultEntry, readVaultCatalog, getMobileVaultEntry, renameMobileVaultEntry, saveMobileVaultLyrics, type MobileVaultSummary } from '@/lib/mobile-lyrics-vault';
-import { extractTtmlMetadata, parseTtmlToLyrics } from '@/lib/lyrics-ttml-import';
+import { chooseLyricsFolder, exportVaultToFolder, forgetLyricsFolder, getLyricsFolderName, importTtmlFiles, readTtmlDocument, syncLyricsFolder, titleFromFileName, type ImportSummary } from '@/lib/vault-files';
 import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export';
 import { assertLyricsExportAllowed } from '@/lib/lyrics-policy';
 import { usePlaybackStore } from '@/store/playback-store';
 import type { LyricLine, LyricsMetadata } from '@/types/bridge';
 
 type ImportDraft = { lyrics: LyricLine[]; durationMs: number; album?: string; spotifyTrackId?: string; metadata?: LyricsMetadata; shared: boolean };
-const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
+const plural = (count: number, word: string) => `${count} ${count === 1 ? word : `${word}s`}`;
+function describeImport(summary: ImportSummary, from = '') {
+  const parts = [`Imported ${plural(summary.imported, 'song')}${from}.`];
+  if (summary.guessed.length) parts.push(`${plural(summary.guessed.length, 'file')} had no song name or artist inside, so the file name was used. Edit ${summary.guessed.length === 1 ? 'it' : 'them'} below if needed.`);
+  if (summary.failed.length) parts.push(`Skipped ${plural(summary.failed.length, 'file')}: ${summary.failed.slice(0, 3).map(item => `${item.name} (${item.reason})`).join(', ')}${summary.failed.length > 3 ? ' and more' : ''}.`);
+  return parts.join(' ');
+}
 
 const vaultKey = (entry: MobileVaultSummary) => entry.vaultId;
 const VaultSeparator = () => <View style={styles.separator} />;
@@ -39,25 +46,30 @@ export default function VaultScreen() {
   const handled = useRef('');
   const { resolvedSharedPayloads, clearSharedPayloads, error } = useVaultIncomingShare();
   const canSaveCurrent = usePlaybackStore(s => Boolean(s.currentTrack && s.lyrics.length));
+  const [folderName, setFolderName] = useState<string | null>(null);
   const reload = useCallback(async () => {
     try { setEntries(await readVaultCatalog()); }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
   }, []);
-  useFocusEffect(useCallback(() => { void reload(); }, [reload]));
+  // Each visit also picks up new or changed TTMLs from the lyrics folder.
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    void reload();
+    void (async () => {
+      const name = await getLyricsFolderName();
+      if (!live) return;
+      setFolderName(name);
+      const summary = name ? await syncLyricsFolder() : null;
+      if (!live || !summary || (!summary.imported && !summary.failed.length)) return;
+      setMessage(describeImport(summary, ` from ${name}`));
+      await reload();
+    })();
+    return () => { live = false; };
+  }, [reload]));
 
   const prepareImport = useCallback(async (uri: string, name: string, shared: boolean) => {
     setMessage('');
-    // Android often renames downloads (".ttml.xml", ".txt" or no extension), so
-    // the file's contents decide whether it is TTML, not its name.
-    if (name && /\.(?:jpe?g|png|gif|webp|heic|mp3|m4a|flac|wav|ogg|mp4|mov|pdf|zip|apk)$/i.test(name)) throw new Error('Choose a .ttml lyrics file.');
-    if (!/^(file|content):\/\//i.test(uri)) throw new Error('Share a local .ttml file.');
-    const file = new File(uri);
-    if (file.size > MAX_IMPORT_BYTES) throw new Error('This file is too large (maximum 2 MB).');
-    const content = await file.text();
-    if (content.length > MAX_IMPORT_BYTES || !/<(?:\w+:)?tt[\s>]/i.test(content)) throw new Error('This is not a valid TTML document.');
-    const parsed = parseTtmlToLyrics(content);
-    if (!parsed.lyrics.length) throw new Error('This file contains no readable lyrics.');
-    const metadata = extractTtmlMetadata(content);
+    const { parsed, metadata } = await readTtmlDocument(uri, name);
     setEditing(null);
     if (metadata.title && metadata.artist) {
       await saveMobileVaultLyrics({ track: { id: `import-${Date.now()}`, title: metadata.title, artist: metadata.artist, album: metadata.album, spotifyTrackId: metadata.spotifyTrackId, durationMs: parsed.durationMs }, lyrics: parsed.lyrics, metadata: parsed.metadata, originalSource: 'ttml-import' });
@@ -65,7 +77,7 @@ export default function VaultScreen() {
       if (shared) clearSharedPayloads();
       await reload();
     } else {
-      setTitle(metadata.title || name.replace(/(?:\.ttml)?(?:\.(?:xml|txt))?$/i, ''));
+      setTitle(metadata.title || titleFromFileName(name));
       setArtist(metadata.artist);
       setDraft({ lyrics: parsed.lyrics, durationMs: parsed.durationMs, album: metadata.album, spotifyTrackId: metadata.spotifyTrackId, metadata: parsed.metadata, shared });
     }
@@ -154,9 +166,12 @@ export default function VaultScreen() {
           <View style={styles.addActions}>
         <Button accessibilityLabel="Import TTML lyrics file" disabled={busy} style={[styles.primaryButton, busy && styles.disabled]} onPress={() => void run(async () => {
           if (Platform.OS === 'web') throw new Error('File import is available in the mobile app.');
-          const result = await File.pickFileAsync({ mimeTypes: ['*/*'] });
-          if (!result.canceled) await prepareImport(result.result.uri, result.result.name, false);
-        })}><Ionicons name="add-circle-outline" size={20} color={Design.accentInk} /><Text style={styles.primaryButtonText}>Import TTML</Text></Button>
+          const result = await File.pickFileAsync({ mimeTypes: ['*/*'], multipleFiles: true });
+          if (result.canceled || !result.result.length) return;
+          // One file can still ask for its song name and artist. Several are imported straight away.
+          if (result.result.length === 1) await prepareImport(result.result[0].uri, result.result[0].name, false);
+          else setMessage(describeImport(await importTtmlFiles(result.result.map(file => ({ uri: file.uri, name: file.name })))));
+        })}><Ionicons name="add-circle-outline" size={20} color={Design.accentInk} /><Text style={styles.primaryButtonText}>Import TTML files</Text></Button>
         <Button accessibilityLabel="Save current song to vault" disabled={busy || !canSaveCurrent} style={[styles.secondaryButton, (busy || !canSaveCurrent) && styles.disabled]} onPress={() => void run(async () => {
           const { currentTrack: track, lyrics, lyricsSource, lyricsMetadata } = usePlaybackStore.getState();
           if (!track || !lyrics.length) return;
@@ -167,8 +182,42 @@ export default function VaultScreen() {
           <Ionicons name="pulse-outline" size={20} color={Design.text} /><Text style={styles.buttonText}>Sync lyrics yourself (Sync Studio)</Text>
         </Button>
           </View>
-          <Text style={styles.hint}>Import a .ttml file, or share one to KineSync from another app.</Text>
+          <Text style={styles.hint}>Import one or more .ttml files, or share one to KineSync from another app.</Text>
         </View>
+
+        {Platform.OS !== 'web' ? <View style={styles.card}>
+          <BlurView pointerEvents="none" intensity={24} tint="dark" style={StyleSheet.absoluteFill} />
+          <Text style={styles.sectionLabel}>FILES AND FOLDERS</Text>
+          <View style={styles.addActions}>
+            <Button accessibilityLabel="Export every song as a TTML file into a folder" disabled={busy || !entries.length} style={[styles.secondaryButton, (busy || !entries.length) && styles.disabled]} onPress={() => void run(async () => {
+              const summary = await exportVaultToFolder();
+              if (!summary) return;
+              const parts = [`Saved ${plural(summary.written, 'TTML file')} to ${summary.folder || 'the folder'}.`];
+              if (summary.restricted) parts.push(`${plural(summary.restricted, 'Spicy Lyrics community sync')} can't be exported, so ${summary.restricted === 1 ? 'it was' : 'they were'} skipped.`);
+              if (summary.failed.length) parts.push(`Could not write ${plural(summary.failed.length, 'file')}: ${summary.failed[0].reason}`);
+              setMessage(parts.join(' '));
+            })}><Ionicons name="folder-open-outline" size={20} color={Design.text} /><Text style={styles.buttonText}>Export all as TTML files</Text></Button>
+            <Button accessibilityLabel={folderName ? `Lyrics folder: ${folderName}. Check it now` : 'Choose a lyrics folder'} disabled={busy} style={[styles.secondaryButton, busy && styles.disabled]} onPress={() => void run(async () => {
+              if (folderName) {
+                const summary = await syncLyricsFolder();
+                setMessage(summary && (summary.imported || summary.failed.length) ? describeImport(summary, ` from ${folderName}`) : `No new TTML files in ${folderName}.`);
+                return;
+              }
+              const chosen = await chooseLyricsFolder();
+              if (!chosen) return;
+              setFolderName(chosen.name);
+              setMessage(chosen.summary ? describeImport(chosen.summary, ` from ${chosen.name}`) : `Using ${chosen.name}.`);
+            })}><Ionicons name={folderName ? 'refresh-outline' : 'folder-outline'} size={20} color={Design.text} /><Text style={styles.buttonText}>{folderName ? `Check ${folderName} for new TTMLs` : 'Choose a lyrics folder'}</Text></Button>
+            {folderName ? <Button accessibilityLabel="Stop using the lyrics folder" disabled={busy} style={[styles.secondaryButton, busy && styles.disabled]} onPress={() => void run(async () => {
+              await forgetLyricsFolder();
+              setFolderName(null);
+              setMessage('KineSync no longer checks that folder. Songs already imported stay in your vault.');
+            })}><Ionicons name="close-circle-outline" size={20} color={Design.text} /><Text style={styles.buttonText}>Stop using this folder</Text></Button> : null}
+          </View>
+          <Text style={styles.hint}>{folderName
+            ? `New or changed TTML files you put in ${folderName} are added every time you open the vault.`
+            : 'Pick a folder (for example Download/Lyrics) and KineSync adds the TTML files in it, and any you put there later, every time you open the vault.'}</Text>
+        </View> : null}
 
       {busy && <View style={styles.statusRow} accessibilityLiveRegion="polite"><ActivityIndicator size="small" color={Design.accent} /><Text style={styles.muted}>Updating your vault…</Text></View>}
       {!!message && <View style={styles.messageBox}><Ionicons name="information-circle-outline" size={20} color={Design.accent} /><Text accessibilityRole="alert" style={styles.message}>{message}</Text></View>}
