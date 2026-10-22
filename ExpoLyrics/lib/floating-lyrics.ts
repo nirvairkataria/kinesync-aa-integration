@@ -9,7 +9,7 @@ import { create } from 'zustand';
  * runs: no service, no notification, no window.
  */
 export type FloatingLyricsMode = 'hidden' | 'bubble' | 'card';
-type FloatingLyricsNativeState = { mode: FloatingLyricsMode; appVisible: boolean };
+type FloatingLyricsNativeState = { mode: FloatingLyricsMode; appVisible: boolean; controls?: boolean };
 
 declare class FloatingLyricsModule extends NativeModule<{ onState: (state: FloatingLyricsNativeState) => void }> {
   canDrawOverlays(): boolean;
@@ -34,11 +34,14 @@ export const useFloatingLyrics = create<{
   permitted: boolean;
   mode: FloatingLyricsMode;
   appVisible: boolean;
+  /** Playback controls along the bottom of the card (toggled on the card). */
+  controls: boolean;
 }>(() => ({
   enabled: false,
   permitted: Boolean(native?.canDrawOverlays()),
   mode: 'hidden',
   appVisible: true,
+  controls: false,
 }));
 
 /** The card is open over another app: KineSync's own screen is hidden behind it. */
@@ -79,7 +82,7 @@ export function openFloatingLyricsPermission() {
 }
 
 if (native) {
-  native.addListener('onState', (state) => useFloatingLyrics.setState({ mode: state.mode, appVisible: state.appVisible }));
+  native.addListener('onState', (state) => useFloatingLyrics.setState({ mode: state.mode, appVisible: state.appVisible, controls: Boolean(state.controls) }));
   void AsyncStorage.getItem(ENABLED_KEY).then((value) => {
     if (enabledChanged || value !== '1') return;
     useFloatingLyrics.setState({ enabled: true });

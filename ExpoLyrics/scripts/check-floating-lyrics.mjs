@@ -68,7 +68,8 @@ appStateListener('active');
 assert.equal(calls.filter((call) => call === 'start').length, 1, 'starts once per grant');
 
 // Native state drives whether the card covers the player.
-stateListener({ mode: 'card', appVisible: false });
+stateListener({ mode: 'card', appVisible: false, controls: true });
+assert.equal(floating.useFloatingLyrics.getState().controls, true, 'the controls toggle reaches the card');
 assert.equal(floating.selectFloatingCardCovering(floating.useFloatingLyrics.getState()), true);
 stateListener({ mode: 'bubble', appVisible: false });
 assert.equal(floating.selectFloatingCardCovering(floating.useFloatingLyrics.getState()), false, 'the bubble alone covers nothing');
@@ -89,6 +90,13 @@ assert.match(service, /if \(appVisible \|\| resumedHost \|\| host\.lifecycleStat
   'React Native is resumed only for the open card with KineSync in the background');
 assert.match(service, /private fun hideCard\(\) \{\n\s+stopSurface\(\)/, 'closing the card stops its React surface');
 assert.match(service, /return START_NOT_STICKY/);
+// Hold the top bar and pinch with a second finger to change the card's height (kept between visits).
+assert.match(service, /isMotionEventSplittingEnabled = false/, 'a second finger on the lyrics still belongs to the top bar drag');
+assert.match(service, /MotionEvent\.ACTION_POINTER_DOWN -> if \(event\.pointerCount == 2\)/);
+assert.match(service, /params\.height = \(startHeight \* span\(event\) \/ startSpan\)\.roundToInt\(\)\.coerceIn\(minCardHeight\(\), maxCardHeight\(\)\)/);
+assert.match(service, /prefs\.getInt\("cardHeight"/);
+// The playback controls toggle on the top bar reaches the card through the state event.
+assert.match(service, /putBoolean\("controls", controls\)/);
 assert.match(service, /FOREGROUND_SERVICE_TYPE_SPECIAL_USE/);
 const manifest = read('modules/kinesync-floating-lyrics/android/src/main/AndroidManifest.xml');
 assert.match(manifest, /android:foregroundServiceType="specialUse"/);
@@ -103,6 +111,8 @@ for (const file of ['android/build.gradle', 'android/src/main/AndroidManifest.xm
 // The player behind the card rests while it is open, and the card's lyrics never pinch-zoom.
 assert.match(read('app/(tabs)/index.tsx'), /const isScreenFocused = screenFocused && !floatingCardCovering;/);
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /pinchEnabled=\{false\}/);
+assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /onPress=\{playerControls\.togglePlayPause\}/);
+assert.match(read('app/(tabs)/index.tsx'), /registerPlayerControls\(\{ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious \}\)/, 'the card uses the player\'s own handlers');
 // expo-router runs a focus effect only inside a navigation container. Without
 // one the lyrics clock never started and the card sat at the top of the song.
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /<NavigationContainerRefContext\.Provider value=\{standInContainer\}><NavigationContext\.Provider value=\{alwaysFocused\}>/);

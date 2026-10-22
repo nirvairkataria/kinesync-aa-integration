@@ -6,7 +6,9 @@ Live lyrics over other apps, in KineSync's own renderer. Turn it on in Settings 
 
 - Leave KineSync and a round KineSync bubble appears at the side of the screen.
 - Tap the bubble to open the lyrics card: the song's lyrics in the Spicy or AMLL style picked in KineSync, on a blurred copy of the artwork.
-- Drag the card by its top bar to move it. The card buttons open KineSync (↗), tuck the card back into the bubble (the line button) or close floating lyrics (✕).
+- Drag the card by its top bar to move it. Hold the top bar and pinch with a second finger to make the card taller or shorter. KineSync remembers the height.
+- The button at the left of the top bar shows previous, play/pause and next along the bottom of the card. It stays on or off until you change it.
+- The other card buttons open KineSync (↗), tuck the card back into the bubble (the line button) or close floating lyrics (✕).
 - Drag the bubble anywhere. Let go and it snaps to the nearest side. Drag it onto the ✕ at the bottom to close it until you next open KineSync.
 - Nothing floats while KineSync itself is on screen.
 

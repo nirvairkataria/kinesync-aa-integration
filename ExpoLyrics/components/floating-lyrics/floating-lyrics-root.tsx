@@ -1,13 +1,16 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
 import { Image } from 'expo-image';
 import { NavigationContainerRefContext, NavigationContext } from 'expo-router/react-navigation';
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { NativeAmllLyricsView } from '@/components/lyrics/native-amll-lyrics-view';
 import { NativeSpicyLyricsView } from '@/components/lyrics/native-spicy-lyrics-view';
 import { Design } from '@/constants/design';
 import { normalizeBridgeArtworkUri } from '@/lib/artwork';
+import { useFloatingLyrics } from '@/lib/floating-lyrics';
+import { playerControls } from '@/lib/player-controls';
 import { usePlaybackStore } from '@/store/playback-store';
 
 // The card is its own React root, outside the app's navigator. The lyrics
@@ -40,8 +43,29 @@ export function FloatingLyricsRoot() {
         <View style={styles.lyrics}>
           <Lyrics active tapToSeekEnabled={false} pinchEnabled={false} showTranslatedText={showTranslatedText} fontScale={0.62} />
         </View>
+        <FloatingControls />
       </GestureHandlerRootView>
     </NavigationContext.Provider></NavigationContainerRefContext.Provider>
+  );
+}
+
+/** Previous, play/pause and next, shown when the toggle on the card's top bar is on. */
+function FloatingControls() {
+  const shown = useFloatingLyrics((state) => state.controls);
+  const playing = usePlaybackStore((state) => state.isPlaying);
+  if (!shown) return null;
+  return (
+    <View style={styles.controls}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Previous" hitSlop={8} onPress={playerControls.previous} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
+        <Ionicons name="play-skip-back" size={20} color={Design.text} />
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={8} onPress={playerControls.togglePlayPause} style={({ pressed }) => [styles.control, styles.play, pressed && styles.pressed]}>
+        <Ionicons name={playing ? 'pause' : 'play'} size={22} color={Design.accentInk} />
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Next" hitSlop={8} onPress={playerControls.next} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
+        <Ionicons name="play-skip-forward" size={20} color={Design.text} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -50,4 +74,8 @@ const styles = StyleSheet.create({
   scrim: { backgroundColor: 'rgba(6,8,12,0.55)' },
   heading: { color: Design.muted, fontSize: 11, fontWeight: '600', letterSpacing: 0.2, paddingHorizontal: 16, paddingBottom: 2 },
   lyrics: { flex: 1 },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28, paddingTop: 4, paddingBottom: 10 },
+  control: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  play: { width: 46, height: 46, borderRadius: 23, backgroundColor: Design.accent },
+  pressed: { opacity: 0.6 },
 });

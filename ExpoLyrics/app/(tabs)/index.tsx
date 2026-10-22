@@ -98,6 +98,7 @@ import { usePlaybackStore } from "@/store/playback-store";
 import type { LyricLine } from "@/types/bridge";
 import { usePlayerTour } from "@/hooks/use-player-tour";
 import { selectFloatingCardCovering, useFloatingLyrics } from "@/lib/floating-lyrics";
+import { registerPlayerControls } from "@/lib/player-controls";
 import { TOUR_DURATION_MS, TOUR_TRACK, usePlayerTourStore, type PlayerTourStep } from "@/store/player-tour-store";
 import { DEMO_LYRICS } from "@/components/onboarding/renderer-preview";
 import { PlayerTourOverlay } from "@/components/onboarding/player-tour-overlay";
@@ -814,6 +815,11 @@ export default function HomeScreen() {
     }
     spotifyBrowserRef.current?.skipPrevious();
   }, [handleSeek]);
+  // The floating lyrics card's controls use these same handlers.
+  useEffect(
+    () => registerPlayerControls({ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious }),
+    [handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious],
+  );
 
   const handleActiveLineChange = useCallback((nextActiveLine: number) => {
     activeLineIndex.current = nextActiveLine;

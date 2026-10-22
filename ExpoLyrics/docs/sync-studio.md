@@ -12,7 +12,10 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    `#INSTRUMENTAL` (or `[Instrumental]`, `♪`, `...`) is an instrumental break.
    Gaps of 3 s or more and empty/`♪` lines in existing lyrics show as
    instrumental rows too.
-2. **Lines**: tap the pad as each line starts. "Singing stops" marks a pause.
+2. **Lines**: Copy, Cut and Paste under the tap box add lines quickly. Copy or
+   Cut takes the highlighted row, and Paste puts an untimed copy of it (same
+   words, syllable splits, ad-lib and duet) right below the highlighted row,
+   ready to tap. Cut removes the row, and Undo brings it back. Then tap the pad as each line starts. "Singing stops" marks a pause.
    Ad-lib rows are skipped here. Hold a row and choose "Adjust timing" to
    type or nudge its start and end. "Hear it" plays exactly that span and
    pauses (no lead-in). A new start on a word-synced line moves the whole line.

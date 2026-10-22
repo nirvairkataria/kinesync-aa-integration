@@ -9,6 +9,7 @@ import { build } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
+const screenSourceFor = () => require('node:fs').readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
 const bundled = await build({ entryPoints: [path.join(root, 'lib/sync-studio/engine.ts')], bundle: true, format: 'esm',
   platform: 'node', write: false, logLevel: 'silent' });
 const S = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
@@ -450,6 +451,26 @@ duet = S.setDuet(duet, [4], false);
 assert.equal(duet.lines[4].oppositeAligned, undefined, 'back to the main singer');
 assert.equal(S.insertLineAfter(duet, 0, 'New one').lines[1].oppositeAligned, true, 'a line added below a duet line keeps the singer');
 assert.equal(S.insertLineAfter(duet, 0, 'echo', true).lines[1].oppositeAligned, undefined);
+
+// Copy / Cut / Paste in the Lines stage: a pasted row is an untimed copy below the highlighted one.
+{
+  let clipProject = S.projectFromPlainText('Hold me close\nSecond line', meta);
+  clipProject = S.toggleSplit(clipProject, 0, 1, 2);
+  clipProject = S.markLineStart(clipProject, 0, 1000);
+  const source = { ...clipProject.lines[0], oppositeAligned: true, words: clipProject.lines[0].words.map((word, i) => ({ ...word, start: 1000 + i * 100, end: 1090 + i * 100 })) };
+  const pasted = S.pasteLineAfter(clipProject, 1, source);
+  assert.equal(pasted.lines.length, 3);
+  assert.equal(S.lineText(pasted.lines[2]), S.lineText(source), 'same words');
+  assert.ok(pasted.lines[2].words.every((word) => word.start == null && word.end == null) && pasted.lines[2].start == null, 'untimed, ready to sync');
+  assert.deepEqual(pasted.lines[2].words.map((word) => Boolean(word.joinNext)), source.words.map((word) => Boolean(word.joinNext)), 'syllable splits kept');
+  assert.equal(pasted.lines[2].oppositeAligned, true, 'duet kept');
+  assert.notEqual(pasted.lines[2].id, source.id, 'a new row');
+  assert.equal(S.pasteLineAfter(clipProject, 0, source).lines[1].start, null, 'pastes right below the highlighted row');
+  const instrumental = S.pasteLineAfter(clipProject, 0, { id: 'x', words: [], start: 5, end: 6, background: false, instrumental: true });
+  assert.equal(instrumental.lines[1].instrumental, true);
+  assert.equal(S.pasteLineAfter(clipProject, 0, { id: 'y', words: [], start: null, end: null, background: false }), clipProject, 'an empty row is not pasted');
+  assert.match(screenSourceFor('copyLine'), /setClip\(current\)/);
+}
 for (const [i, t] of [[0, 1000], [0, 1400], [0, 1800]]) duet = S.tapWord(duet, i, t).project;
 duet = S.markLineStart(duet, 2, 3000);
 const duetOut = S.lyricsFromProject(duet);

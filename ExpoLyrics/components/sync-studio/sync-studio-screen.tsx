@@ -19,7 +19,7 @@ import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
   canBeDuet, endLastWord, endUnit, joinWordGroup, restartUnit, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
-  shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, type StudioLine, type StudioProject, type StudioStage,
+  shiftLine, swipeEnterWord, swipeFinish, swipeRetreat, tapWord, pasteLineAfter, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 import { characters } from '@/lib/sync-studio/swipe';
@@ -94,6 +94,8 @@ export default function SyncStudioScreen() {
   /** Row to bring into view once the list has laid it out (returning from the preview). */
   const pendingScroll = useRef<number | null>(null);
   const [notice, setNotice] = useState('');
+  /** Lines stage clipboard: a copied or cut row, pasted below the highlighted one. */
+  const [clip, setClip] = useState<StudioLine | null>(null);
   const { position, isPlaying } = useSongClock(songPositionMs, songIsPlaying);
   const local = useLocalAudio((state) => state.local);
   const tapKeys = stage === 'words' && settings.wordMethod === 'tap';
@@ -470,6 +472,24 @@ export default function SyncStudioScreen() {
   }
 
   const current = project.lines[cursor];
+  const clipName = (row: StudioLine) => row.instrumental ? 'the instrumental' : `“${lineText(row)}”`;
+  const copyLine = () => {
+    if (!current) return;
+    setClip(current);
+    setNotice(`Copied ${clipName(current)}. Paste puts a copy below the highlighted line.`);
+  };
+  const cutLine = () => {
+    if (!current) return;
+    setClip(current);
+    apply((p) => deleteLine(p, cursor));
+    moveCursor(Math.max(0, Math.min(cursor, project.lines.length - 2)));
+    setNotice(`Cut ${clipName(current)}. Undo brings it back, Paste puts it below the highlighted line.`);
+  };
+  const pasteLine = () => {
+    if (!clip) return;
+    apply((p) => pasteLineAfter(p, Math.min(cursor, p.lines.length - 1), clip));
+    setNotice(`Pasted ${clipName(clip)} below. It is untimed, ready to sync.`);
+  };
   const playingRow = lineAtTime(project, position);
   const playingLine = playingRow >= 0 ? project.lines[playingRow] : null;
   const unsynced = project.lines.filter((row) => rowStart(row) == null).length;
@@ -627,11 +647,22 @@ export default function SyncStudioScreen() {
         {local && speedOpen ? <RateSlider value={local.rate} onChange={setLocalRate} /> : null}
         {stage === 'lines' ? <>
           <Pressable onPressIn={tapLineStart} disabled={!current || current.background}
-            style={({ pressed }) => [styles.bigPad, pressed && styles.bigPadPressed]} accessibilityRole="button"
+            style={({ pressed }) => [styles.bigPad, styles.linePad, pressed && styles.bigPadPressed]} accessibilityRole="button"
             accessibilityLabel={current?.instrumental ? 'Tap when the instrumental starts' : 'Tap when this line starts'}>
             <Text style={styles.padLabel}>{current?.instrumental ? 'TAP WHEN THE INSTRUMENTAL STARTS' : 'TAP WHEN THIS LINE STARTS'}</Text>
             <Text style={styles.padLine} numberOfLines={2}>{!current || current.background ? 'Choose a main line' : current.instrumental ? '♪  Instrumental' : lineText(current)}</Text>
           </Pressable>
+          <View style={styles.row}>
+            <Button style={[styles.secondary, styles.slim, styles.flex, !current && styles.disabled]} disabled={!current} onPress={copyLine} accessibilityLabel="Copy the highlighted line">
+              <Ionicons name="copy-outline" size={16} color={Design.text} /><Text style={styles.buttonText}>Copy</Text>
+            </Button>
+            <Button style={[styles.secondary, styles.slim, styles.flex, !current && styles.disabled]} disabled={!current} onPress={cutLine} accessibilityLabel="Cut the highlighted line">
+              <Ionicons name="cut-outline" size={16} color={Design.text} /><Text style={styles.buttonText}>Cut</Text>
+            </Button>
+            <Button style={[styles.secondary, styles.slim, styles.flex, !clip && styles.disabled]} disabled={!clip} onPress={pasteLine} accessibilityLabel="Paste below the highlighted line">
+              <Ionicons name="clipboard-outline" size={16} color={Design.text} /><Text style={styles.buttonText}>Paste</Text>
+            </Button>
+          </View>
           <View style={styles.row}>
             <Button style={[styles.secondary, styles.flex]} onPress={tapPause}><Ionicons name="pause-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Singing stops</Text></Button>
             <Button style={[styles.secondary, styles.flex]} onPress={() => { setStage('words'); const target = nextIndexToSync(project, -1, 'words'); if (target >= 0) goTo(target, true); }}>
@@ -1515,6 +1546,8 @@ const styles = StyleSheet.create({
   playButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: Design.accent, alignItems: 'center', justifyContent: 'center' },
   bigPad: { minHeight: 132, borderRadius: 24, padding: 18, justifyContent: 'center', gap: 8, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
   bigPadPressed: { backgroundColor: 'rgba(168,240,207,0.14)', borderColor: Design.accent },
+  // Lines stage: a little shorter, leaving room for Copy, Cut and Paste.
+  linePad: { minHeight: 104, paddingTop: 12, paddingBottom: 14, gap: 6 },
   padLabel: { color: Design.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.3 },
   padLine: { color: Design.text, fontSize: 24, fontWeight: '800' },
   primary: { minHeight: 48, paddingHorizontal: 14, borderRadius: 16, backgroundColor: Design.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },

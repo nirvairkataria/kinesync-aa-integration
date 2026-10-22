@@ -821,6 +821,24 @@ export function extractAdLib(project: StudioProject, index: number, from: number
 }
 
 /** Add a missing instrumental break; tap its start in the Lines stage. */
+/**
+ * Paste a copied (or cut) row below row `index`: same words, syllable splits,
+ * ad-lib and duet, but untimed, so it is ready to be synced as a new line.
+ */
+export function pasteLineAfter(project: StudioProject, index: number, clip: StudioLine) {
+  if (index < -1 || index >= project.lines.length) return project;
+  const words = clip.words.map((word) => ({ text: word.text, start: null, end: null, ...(word.joinNext ? { joinNext: true } : {}) }));
+  const pasted = line(words, {
+    background: clip.background,
+    ...(clip.instrumental ? { instrumental: true } : {}),
+    ...(clip.oppositeAligned && !clip.background ? { oppositeAligned: true } : {}),
+  });
+  if (!pasted.instrumental && !words.length) return project;
+  const lines = project.lines.slice();
+  lines.splice(index + 1, 0, pasted);
+  return touch(project, lines);
+}
+
 export function insertInstrumentalAfter(project: StudioProject, index: number) {
   const lines = project.lines.slice();
   lines.splice(index + 1, 0, instrumentalRow());

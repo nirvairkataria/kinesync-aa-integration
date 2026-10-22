@@ -15,7 +15,10 @@ import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Canvas
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -39,7 +42,6 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.common.LifecycleState
 import com.facebook.react.interfaces.fabric.ReactSurface
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -93,6 +95,9 @@ class FloatingLyricsService : Service() {
   // Dragged onto the close target: stay away until KineSync is opened again.
   private var dismissed = false
   private var wantCard = false
+  // Playback controls along the bottom of the card (drawn by the React card).
+  private var controls = false
+  private var controlsToggle: ControlsIcon? = null
 
   private var bubble: View? = null
   private var bubbleParams: WindowManager.LayoutParams? = null
@@ -135,6 +140,7 @@ class FloatingLyricsService : Service() {
     windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
     wantCard = prefs.getBoolean("card", false)
+    controls = prefs.getBoolean("controls", false)
     application.registerActivityLifecycleCallbacks(lifecycle)
     goForeground()
   }
@@ -170,6 +176,7 @@ class FloatingLyricsService : Service() {
   fun state(): Bundle = Bundle().apply {
     putString("mode", mode.name.lowercase())
     putBoolean("appVisible", appVisible)
+    putBoolean("controls", controls)
   }
 
   private fun goForeground() {
@@ -469,6 +476,15 @@ class FloatingLyricsService : Service() {
         FrameLayout.LayoutParams(dp(36f), dp(4f), Gravity.CENTER),
       )
       addView(
+        ControlsIcon(context).also { icon ->
+          icon.on = controls
+          icon.contentDescription = "Playback controls"
+          icon.setOnClickListener { toggleControls() }
+          controlsToggle = icon
+        },
+        FrameLayout.LayoutParams(dp(44f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START),
+      )
+      addView(
         LinearLayout(context).apply {
           orientation = LinearLayout.HORIZONTAL
           addView(headerButton("↗", "Open KineSync") { openApp() }, LinearLayout.LayoutParams(dp(40f), ViewGroup.LayoutParams.MATCH_PARENT))
@@ -493,8 +509,11 @@ class FloatingLyricsService : Service() {
       }
       addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34f)))
       addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+      // A second finger anywhere on the card belongs to the drag on the top bar
+      // (that is how the card is resized), not to the lyrics under it.
+      isMotionEventSplittingEnabled = false
     }
-    val height = dp(236f)
+    val height = prefs.getInt("cardHeight", dp(236f)).coerceIn(minCardHeight(), maxCardHeight())
     val params = overlayParams(cardWidth(), height).apply {
       x = (screenWidth - width) / 2
       y = prefs.getInt("cardY", dp(96f)).coerceIn(0, max(0, screenHeight - height))
@@ -507,19 +526,41 @@ class FloatingLyricsService : Service() {
     startSurface()
   }
 
+  private fun minCardHeight() = dp(120f)
+  private fun maxCardHeight() = max(minCardHeight(), (screenHeight * 0.85f).roundToInt())
+
+  private fun toggleControls() {
+    controls = !controls
+    prefs.edit().putBoolean("controls", controls).apply()
+    controlsToggle?.on = controls
+    emit()
+  }
+
   private fun hideCard() {
     stopSurface()
+    controlsToggle = null
     safeRemove(card)
     card = null
     cardParams = null
     cardBody = null
   }
 
+  /**
+   * One finger on the top bar moves the card. Holding it and pinching with a
+   * second finger changes the card's height (the top edge stays put).
+   */
   private inner class CardDrag(private val view: View, private val params: WindowManager.LayoutParams) : View.OnTouchListener {
     private var downX = 0f
     private var downY = 0f
     private var startX = 0
     private var startY = 0
+    private var resizing = false
+    // After a resize, the rest of the touch does not move the card.
+    private var moveLocked = false
+    private var startSpan = 1f
+    private var startHeight = 0
+
+    private fun span(event: MotionEvent) = max(1f, hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1)))
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(v: View, event: MotionEvent): Boolean {
@@ -529,17 +570,73 @@ class FloatingLyricsService : Service() {
           downY = event.rawY
           startX = params.x
           startY = params.y
+          resizing = false
+          moveLocked = false
+        }
+        MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2) {
+          resizing = true
+          moveLocked = true
+          startSpan = span(event)
+          startHeight = params.height
         }
         MotionEvent.ACTION_MOVE -> {
-          params.x = (startX + event.rawX - downX).roundToInt().coerceIn(-params.width / 2, screenWidth - params.width / 2)
-          params.y = (startY + event.rawY - downY).roundToInt().coerceIn(0, max(0, screenHeight - params.height))
-          safeUpdate(view, params)
+          if (resizing && event.pointerCount >= 2) {
+            params.height = (startHeight * span(event) / startSpan).roundToInt().coerceIn(minCardHeight(), maxCardHeight())
+            params.y = params.y.coerceIn(0, max(0, screenHeight - params.height))
+            safeUpdate(view, params)
+          } else if (!moveLocked) {
+            params.x = (startX + event.rawX - downX).roundToInt().coerceIn(-params.width / 2, screenWidth - params.width / 2)
+            params.y = (startY + event.rawY - downY).roundToInt().coerceIn(0, max(0, screenHeight - params.height))
+            safeUpdate(view, params)
+          }
+        }
+        MotionEvent.ACTION_POINTER_UP -> if (resizing) {
+          resizing = false
+          prefs.edit().putInt("cardHeight", params.height).apply()
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-          if (abs(event.rawY - downY) > 0) prefs.edit().putInt("cardY", params.y).apply()
+          if (resizing) prefs.edit().putInt("cardHeight", params.height).apply()
+          resizing = false
+          prefs.edit().putInt("cardY", params.y).apply()
         }
       }
       return true
+    }
+  }
+
+  /** The playback controls toggle: a play triangle and pause bars, lit when the controls show. */
+  private inner class ControlsIcon(context: Context) : View(context) {
+    var on = false
+      set(value) {
+        field = value
+        invalidate()
+      }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val triangle = Path()
+
+    init {
+      isClickable = true
+      isFocusable = true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      paint.color = if (on) Color.parseColor("#A8F0CF") else Color.parseColor("#D9FFFFFF")
+      val h = dp(12f).toFloat()
+      val cx = width / 2f
+      val cy = height / 2f
+      val left = cx - dp(9f)
+      triangle.reset()
+      triangle.moveTo(left, cy - h / 2)
+      triangle.lineTo(left + h * 0.8f, cy)
+      triangle.lineTo(left, cy + h / 2)
+      triangle.close()
+      canvas.drawPath(triangle, paint)
+      val bar = dp(2.5f).toFloat()
+      val barLeft = cx + dp(2f)
+      canvas.drawRect(barLeft, cy - h / 2, barLeft + bar, cy + h / 2, paint)
+      canvas.drawRect(barLeft + bar * 2, cy - h / 2, barLeft + bar * 3, cy + h / 2, paint)
+      if (on) canvas.drawRect(cx - dp(9f), cy + h / 2 + dp(4f), cx + dp(9f), cy + h / 2 + dp(5.5f), paint)
     }
   }
 
