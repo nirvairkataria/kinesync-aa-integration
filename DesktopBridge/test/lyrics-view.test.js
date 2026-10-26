@@ -7,7 +7,8 @@ const test = require("node:test");
 
 const { createLyricsViewTransport } = require("../src/lyricsViewTransport");
 
-const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+// Windows checkouts use CRLF line endings; the checks are written with LF.
+const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8").replace(/\r\n/g, "\n");
 
 test("the lyrics view gets what the phone gets and sends the phone's commands", () => {
   const sent = [];
