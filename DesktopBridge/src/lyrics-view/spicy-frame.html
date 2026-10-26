@@ -159,6 +159,22 @@ body {
   font-weight: 560;
 }
 </style>
+<style>
+/* Text-clipped paint on the interlude line repeats its dots at their resting
+   place behind the animated ones, as the app's CSS already prevents for the
+   other lines. */
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.musical-line {
+  background-image: none !important;
+  text-shadow: none !important;
+}
+/* Ad-lib words are painted through their text, only inside their box: give
+   descenders (y, j, g) room in fonts that hang lower, such as Segoe UI. */
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .word,
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .letter {
+  padding-bottom: 0.25em;
+  margin-bottom: -0.25em;
+}
+</style>
 <script>
 (function () {
   var host = window.parent;

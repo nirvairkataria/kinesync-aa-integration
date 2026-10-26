@@ -16,6 +16,8 @@ on:
       - "website/**"
       - "**/*.md"
       - ".github/workflows/desktop-test-build.yml"
+      # Builds only the Desktop Bridge lyrics frames.
+      - "ExpoLyrics/scripts/build-desktop-lyrics-view.mjs"
   pull_request:
   workflow_dispatch:
 

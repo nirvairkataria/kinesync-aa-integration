@@ -44,6 +44,18 @@ body.lyrics-focus .main-column {
   margin-left: 0;
 }
 
+/* With the sidebar gone the lyrics sit further in from the window edge. */
+body.lyrics-focus .lv-header,
+body.lyrics-focus .lv-dock {
+  padding-left: 56px;
+  padding-right: 40px;
+}
+
+body.lyrics-focus .lv-stage iframe {
+  left: 28px;
+  width: calc(100% - 28px);
+}
+
 .lv-backdrop {
   position: absolute;
   inset: 0;

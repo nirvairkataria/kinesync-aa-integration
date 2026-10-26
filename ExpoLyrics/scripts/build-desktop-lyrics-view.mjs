@@ -51,6 +51,26 @@ const FRAME_BRIDGE = `<script>
 </script>
 `;
 
+// Windows draws these renderers with its own fonts and compositor; the app's
+// WebViews do not need these rules.
+const FRAME_STYLE = `<style>
+/* Text-clipped paint on the interlude line repeats its dots at their resting
+   place behind the animated ones, as the app's CSS already prevents for the
+   other lines. */
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.musical-line {
+  background-image: none !important;
+  text-shadow: none !important;
+}
+/* Ad-lib words are painted through their text, only inside their box: give
+   descenders (y, j, g) room in fonts that hang lower, such as Segoe UI. */
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .word,
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .letter {
+  padding-bottom: 0.25em;
+  margin-bottom: -0.25em;
+}
+</style>
+`;
+
 export async function buildDesktopLyricsView() {
   const files = {};
   for (const [name, entry, exported] of [
@@ -62,7 +82,7 @@ export async function buildDesktopLyricsView() {
     new Function('module', 'exports', code)(module, module.exports);
     const html = module.exports[exported];
     if (typeof html !== 'string' || !html.includes('</head>')) throw new Error(`${entry} did not export a page`);
-    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${FRAME_BRIDGE}</head>`);
+    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${name === 'spicy-frame.html' ? FRAME_STYLE : ''}${FRAME_BRIDGE}</head>`);
   }
   files['lyrics-shared.js'] = `// ${header('components/lyrics/web-lyrics-lines.ts and lib/lyrics-timing.ts')}\n${await bundle('scripts/desktop-lyrics-entry.ts', 'iife')}`;
   return files;

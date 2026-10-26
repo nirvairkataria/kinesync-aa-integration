@@ -128,3 +128,28 @@ test("Focus hides the window chrome until the cursor reaches the top", () => {
   assert.match(chrome, /hotzone\.addEventListener\("mouseenter", \(\) => setPeek\(true\)\);/);
   assert.ok(read("src/index.html").includes('<script src="window-chrome.js"></script>'));
 });
+
+test("Focus moves the lyrics in from the edge and the tools to the right edge", () => {
+  const css = read("src/lyrics-view/lyrics-view.css");
+  assert.match(css, /body\.lyrics-focus \.lv-stage iframe \{\n\s+left: 28px;/);
+  const page = read("src/index.css");
+  assert.match(page, /body\.custom-titlebar\.lyrics-focus \.lv-tools \{\n\s+align-self: flex-end;/);
+  assert.doesNotMatch(page, /chrome-hidden \.lv-header \{\n\s+padding-right/, "no gap kept for the hidden window buttons");
+});
+
+test("Windows-only frame styles: one set of interlude dots, room for ad-lib descenders", () => {
+  const frame = read("src/lyrics-view/spicy-frame.html");
+  assert.match(frame, /\.KineSyncLyricsRows \.line\.musical-line \{\n\s+background-image: none !important;/);
+  assert.match(frame, /\.line\.bg-line \.letter \{\n\s+padding-bottom: 0\.25em;\n\s+margin-bottom: -0\.25em;/);
+  assert.doesNotMatch(read("src/lyrics-view/amll-frame.html"), /musical-line \{\n\s+background-image/);
+});
+
+test("play/pause, next and previous use the media-session add-on first", () => {
+  const controller = read("src/playbackController.js");
+  for (const action of ["toggle", "next", "previous"]) {
+    assert.ok(controller.includes(`if (await runAddonControl("${action}")) return;`), action);
+  }
+  const addon = read("native/windows-media-session/src/windows_media_session.cc");
+  assert.match(addon, /session\.TryTogglePlayPauseAsync\(\)\.get\(\)/);
+  assert.match(addon, /exports\.Set\("control", Napi::Function::New\(env, Control\)\);/);
+});

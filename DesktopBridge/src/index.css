@@ -1413,7 +1413,8 @@ body.custom-titlebar .main-column {
   height: calc(100vh - var(--titlebar-height));
 }
 
-/* The hidden window buttons still take clicks: keep the lyrics tools out from under them. */
-body.custom-titlebar.chrome-hidden .lv-header {
-  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 28px);
+/* The hidden window buttons still take clicks: the lyrics tools sit at the
+   bottom of the header, below them, so they can keep to the right edge. */
+body.custom-titlebar.lyrics-focus .lv-tools {
+  align-self: flex-end;
 }

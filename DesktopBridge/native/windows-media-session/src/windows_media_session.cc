@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <windows.h>
 
@@ -669,8 +670,71 @@ Napi::Value Seek(const Napi::CallbackInfo& info) {
   return promise;
 }
 
+// Play/pause, next and previous straight through the media session: much
+// faster than starting PowerShell to press a media key.
+class ControlWorker : public Napi::AsyncWorker {
+ public:
+  ControlWorker(Napi::Env env, std::string action)
+      : Napi::AsyncWorker(env), deferred_(Napi::Promise::Deferred::New(env)), action_(std::move(action)) {}
+
+  Napi::Promise Promise() { return deferred_.Promise(); }
+
+  void Execute() override {
+    try {
+      winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    } catch (...) {
+      // This pool thread already has an apartment; WinRT calls still work in it.
+    }
+    try {
+      wmc::GlobalSystemMediaTransportControlsSessionManager manager =
+          wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+      wmc::GlobalSystemMediaTransportControlsSession session = PickSession(manager);
+      if (!session) {
+        SetError("No media session available");
+        return;
+      }
+      bool accepted = false;
+      if (action_ == "toggle") {
+        accepted = session.TryTogglePlayPauseAsync().get();
+      } else if (action_ == "next") {
+        accepted = session.TrySkipNextAsync().get();
+      } else if (action_ == "previous") {
+        accepted = session.TrySkipPreviousAsync().get();
+      } else {
+        SetError("Unknown media control: " + action_);
+        return;
+      }
+      if (!accepted) SetError("The media session rejected " + action_);
+    } catch (winrt::hresult_error const& error) {
+      SetError("Media control failed: " + winrt::to_string(error.message()));
+    } catch (...) {
+      SetError("Media control failed");
+    }
+  }
+
+  void OnOK() override { deferred_.Resolve(Napi::Boolean::New(Env(), true)); }
+  void OnError(Napi::Error const& error) override { deferred_.Reject(error.Value()); }
+
+ private:
+  Napi::Promise::Deferred deferred_;
+  std::string action_;
+};
+
+Napi::Value Control(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsString()) {
+    Napi::TypeError::New(env, "Expected (action)").ThrowAsJavaScriptException();
+    return env.Undefined();
+  }
+  ControlWorker* worker = new ControlWorker(env, info[0].As<Napi::String>().Utf8Value());
+  Napi::Promise promise = worker->Promise();
+  worker->Queue();
+  return promise;
+}
+
 Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
   exports.Set("seek", Napi::Function::New(env, Seek));
+  exports.Set("control", Napi::Function::New(env, Control));
   return WindowsMediaSessionWatcher::Init(env, exports);
 }
 

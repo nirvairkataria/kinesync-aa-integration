@@ -166,6 +166,29 @@ function loadMediaSessionSeek() {
   }
 }
 
+function loadMediaSessionControl() {
+  if (process.platform !== "win32") return null;
+  try {
+    const binding = require("../native/windows-media-session");
+    return typeof binding.control === "function" ? binding.control : null;
+  } catch {
+    return null;
+  }
+}
+
+// Returns true when the media-session add-on handled the command.
+async function runAddonControl(action) {
+  const control = loadMediaSessionControl();
+  if (!control) return false;
+  try {
+    await control(action);
+    return true;
+  } catch (error) {
+    console.warn(`[playback] add-on ${action} failed, trying the next method: ${error?.message || error}`);
+    return false;
+  }
+}
+
 async function runNativeSeek(targetPositionMs) {
   const safeTarget = Number.isFinite(targetPositionMs)
     ? Math.max(0, Math.floor(targetPositionMs))
@@ -482,6 +505,7 @@ function createPlaybackController() {
       if (useMpris) {
         return getMprisClient().call("PlayPause");
       }
+      if (await runAddonControl("toggle")) return;
       const token = await getToken();
       if (token) {
         try {
@@ -532,6 +556,7 @@ function createPlaybackController() {
       if (useMpris) {
         return getMprisClient().call("Next");
       }
+      if (await runAddonControl("next")) return;
       const token = await getToken();
       if (token) {
         try {
@@ -546,6 +571,7 @@ function createPlaybackController() {
       if (useMpris) {
         return getMprisClient().call("Previous");
       }
+      if (await runAddonControl("previous")) return;
       const token = await getToken();
       if (token) {
         try {
