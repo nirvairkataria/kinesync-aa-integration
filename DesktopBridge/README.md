@@ -20,6 +20,10 @@ Postinstall attempts to download verified native assets for the matching release
 
 Copy [.env.example](.env.example) to `.env` only when needed and keep credentials private. Pair the mobile app with the QR code shown in the bridge. See [Docker setup](../DOCKER.md) and [provider configuration](../docs/lyrics-sources.md) for other deployments.
 
+## Lyrics view
+
+The bridge can show the lyrics of the playing song itself, in the app's lyric styles, with album art, playback controls, pin on top and a focus mode. See [Desktop lyrics view](../docs/desktop-lyrics-view.md).
+
 ## Checks and structure
 
 ```sh

@@ -24,6 +24,7 @@ const {
 } = require("./lyricsTtmlExport");
 const { initLyricsVaultStore, getLyricsVaultStore, defaultExportPath } = require("./lyricsVault");
 const { attachBridgeVault } = require("./bridgeVault");
+const { createLyricsViewTransport } = require("./lyricsViewTransport");
 
 
 
@@ -169,7 +170,13 @@ app.whenReady().then(() => {
       getBridgeId: () => bridgeSettingsStore.getRelayBridgeId(),
       getBridgeKey: () => bridgeSettingsStore.getBridgeKey(),
     });
-    const bridgeTransports = [bridge, relayBridge];
+  // The window's own lyrics view gets what the phone gets (see lyricsViewTransport.js).
+  const lyricsViewTransport = createLyricsViewTransport({
+    send: (channel, packet) => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel, packet);
+    },
+  });
+    const bridgeTransports = [bridge, relayBridge, lyricsViewTransport];
 
     // ponytail: auto-start removed from main process — the renderer
     // calls bridgeAPI.startNgrokRelay() from saved settings on load,
@@ -1330,6 +1337,21 @@ app.whenReady().then(() => {
     runLyricsSync(packet);
   });
 
+  ipcMain.handle("lyrics-view:current", () => ({
+    playback: latestSnapshot,
+    lyrics: latestLyricsPacket,
+  }));
+  ipcMain.on("lyrics-view:command", (event, packet) => {
+    if (event.sender !== mainWindow.webContents) return;
+    lyricsViewTransport.receive(packet);
+  });
+  // "Pin on top": keep the bridge window above other windows.
+  ipcMain.handle("window:pin", (_event, pinned) => {
+    if (mainWindow.isDestroyed()) return false;
+    mainWindow.setAlwaysOnTop(Boolean(pinned), "floating");
+    return mainWindow.isAlwaysOnTop();
+  });
+
   const wireBridgeTransport = (transport) => {
     transport.on("clientCountChanged", () => pushStatus());
     transport.on("lyricsRefreshRequested", (request = {}) => {
@@ -1589,6 +1611,9 @@ app.whenReady().then(() => {
       ipcMain.removeHandler("ngrok:authenticate");
       ipcMain.removeHandler("ngrok:relay:start");
       ipcMain.removeHandler("ngrok:relay:stop");
+      ipcMain.removeHandler("lyrics-view:current");
+      ipcMain.removeHandler("window:pin");
+      ipcMain.removeAllListeners("lyrics-view:command");
       clearInterval(statusTimer);
       detector.stop();
       containerSpotifyTokenWatcher?.stop();

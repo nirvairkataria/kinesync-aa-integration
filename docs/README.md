@@ -21,6 +21,7 @@
 - [Playback setup, pairing, and source builds](../SETUP.md)
 - [Docker Desktop Bridge](../DOCKER.md)
 - [Lyric providers, credentials, and restrictions](lyrics-sources.md)
+- [Desktop lyrics view](desktop-lyrics-view.md)
 - [Troubleshooting and support](https://github.com/Kineticron/KineSync/issues)
 
 ## Development

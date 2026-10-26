@@ -180,14 +180,15 @@ assert.ok(amllBundleSource.includes('AMLL_WEBVIEW_JS'), 'AMLL WebView bundle exp
 assert.ok(amllBundleSource.includes('AMLL_WEBVIEW_CSS'), 'AMLL WebView bundle exports CSS');
 const spicyViewSource = fs.readFileSync(path.resolve(root, 'components/lyrics/spicy-lyrics-view.tsx'), 'utf8');
 assert.ok(spicyViewSource.includes('SpicyLyricsView'), 'Spicy view component exists');
-assert.ok(spicyViewSource.includes('spicy-webview-bundle'), 'Spicy view uses the Spicy bundle');
+// The renderer pages and line conversion are shared with the Desktop Bridge's lyrics view.
+assert.ok(spicyViewSource.includes('spicy-webview-document') && fs.readFileSync(path.resolve(root, 'components/lyrics/spicy-webview-document.ts'), 'utf8').includes('spicy-webview-bundle'), 'Spicy view uses the Spicy bundle');
 assert.ok(spicyViewSource.includes('spicy-lyrics-'), 'Spicy view remount key is style-scoped');
 const amllViewSource = fs.readFileSync(path.resolve(root, 'components/lyrics/amll-lyrics-view.tsx'), 'utf8');
 assert.ok(amllViewSource.includes('AmllLyricsView'), 'AMLL view component exists');
-assert.ok(amllViewSource.includes('amll-webview-bundle'), 'AMLL view uses the AMLL bundle');
+assert.ok(amllViewSource.includes('amll-webview-document') && fs.readFileSync(path.resolve(root, 'components/lyrics/amll-webview-document.ts'), 'utf8').includes('amll-webview-bundle'), 'AMLL view uses the AMLL bundle');
 assert.ok(amllViewSource.includes('amll-lyrics-'), 'AMLL view remount key is style-scoped');
 assert.ok(amllViewSource.includes('anchorMonotonicMs'), 'AMLL view projects the anchor clock like Spicy');
-assert.ok(amllViewSource.includes('isPartOfWord'), 'AMLL view forwards join flags for Spicy sources');
+assert.ok(amllViewSource.includes('toAmllWebLine') && fs.readFileSync(path.resolve(root, 'components/lyrics/web-lyrics-lines.ts'), 'utf8').includes('isPartOfWord'), 'AMLL view forwards join flags for Spicy sources');
 const amllEntrySource = fs.readFileSync(path.resolve(root, 'components/lyrics/amll-webview-entry.ts'), 'utf8');
 assert.ok(amllEntrySource.includes('buildAmllWords'), 'AMLL entry groups flagged fragments into words');
 for (const removed of ['components/lyrics/lyric-line.tsx', 'components/lyrics/lyrics-view.tsx', 'components/lyrics/native-lyric-token.tsx', 'components/lyrics/native-lyric-motion.tsx', 'lib/amll-native.ts', 'app/amll-native-preview.tsx', 'components/lyrics/web-lyrics-view.tsx']) {

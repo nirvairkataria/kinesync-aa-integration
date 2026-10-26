@@ -6,6 +6,7 @@
     <title>Lyric Sync Bridge</title>
     <link rel="icon" type="image/png" href="assets/R.png" />
     <link rel="stylesheet" href="index.css" />
+    <link rel="stylesheet" href="lyrics-view/lyrics-view.css" />
   </head>
   <body>
     <div class="screen-backdrop" aria-hidden="true">
@@ -29,6 +30,12 @@
           <p class="nav-brand-sub">Desktop bridge</p>
         </div>
         <ul class="nav-list">
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-view="lyrics" id="nav-lyrics">
+              <span class="nav-icon" aria-hidden="true">❝</span>
+              Lyrics
+            </button>
+          </li>
           <li class="nav-item">
             <button
               type="button"
@@ -73,6 +80,68 @@
       </nav>
 
       <div class="main-column">
+        <section id="lyrics-view" class="lyrics-view" hidden aria-label="Lyrics">
+          <div class="lv-backdrop" aria-hidden="true">
+            <img id="lv-backdrop-fallback" alt="" hidden />
+            <canvas id="lv-backdrop-canvas"></canvas>
+          </div>
+          <header class="lv-header">
+            <div class="lv-art-wrap">
+              <div class="lv-art-placeholder" aria-hidden="true">♪</div>
+              <img id="lv-art" alt="" hidden />
+            </div>
+            <div class="lv-meta">
+              <p class="lv-title" id="lv-title">Waiting for Spotify...</p>
+              <p class="lv-artist" id="lv-artist"></p>
+              <p class="lv-album" id="lv-album"></p>
+            </div>
+            <div class="lv-tools">
+              <select id="lv-source" class="lv-select" aria-label="Lyrics source">
+                <option value="auto">Auto</option>
+                <option value="local-vault">Local vault</option>
+                <option value="lrc-red">lrc.red</option>
+                <option value="spicy-lyrics">Spicy Lyrics</option>
+                <option value="kugou">Kugou</option>
+                <option value="netease">NetEase</option>
+                <option value="qq-direct">QQ Music</option>
+                <option value="musixmatch">Musixmatch</option>
+                <option value="lrclib">LRCLIB</option>
+              </select>
+              <div class="lv-segment" role="group" aria-label="Lyrics style">
+                <button type="button" data-style="spicy" aria-pressed="true">Spicy</button>
+                <button type="button" data-style="amll" aria-pressed="false">AMLL</button>
+              </div>
+              <button type="button" class="lv-chip" id="lv-translate" aria-pressed="false" title="Show translations">Translate</button>
+              <button type="button" class="lv-chip" id="lv-smaller" aria-label="Smaller lyrics" title="Smaller lyrics">A−</button>
+              <button type="button" class="lv-chip" id="lv-larger" aria-label="Larger lyrics" title="Larger lyrics">A+</button>
+              <button type="button" class="lv-chip" id="lv-pin" aria-pressed="false" title="Keep this window on top of other windows">Pin on top</button>
+              <button type="button" class="lv-chip" id="lv-focus" aria-pressed="false" title="Lyrics only, without the sidebar (Esc to leave)">Focus</button>
+            </div>
+          </header>
+          <div class="lv-stage">
+            <iframe id="lv-frame" title="Lyrics"></iframe>
+            <button type="button" class="lv-chip lv-resume" id="lv-resume" hidden>Back to the current line</button>
+          </div>
+          <footer class="lv-dock">
+            <div class="lv-progress">
+              <span id="lv-elapsed">0:00</span>
+              <input type="range" id="lv-seek" min="0" max="1000" value="0" aria-label="Song position" />
+              <span id="lv-duration">0:00</span>
+            </div>
+            <div class="lv-buttons">
+              <button type="button" class="lv-round" id="lv-previous" aria-label="Previous">
+                <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM9.5 12 19 5v14z" /></svg>
+              </button>
+              <button type="button" class="lv-round lv-play" id="lv-play" aria-label="Play">
+                <svg viewBox="0 0 24 24" id="lv-play-icon"><path d="M8 5v14l11-7z" /></svg>
+              </button>
+              <button type="button" class="lv-round" id="lv-next" aria-label="Next">
+                <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM14.5 12 5 19V5z" /></svg>
+              </button>
+            </div>
+            <p class="lv-status" id="lv-status"></p>
+          </footer>
+        </section>
         <header class="page-header">
           <div>
             <h1 id="page-title">Playback</h1>
@@ -1785,17 +1854,25 @@
       const localQrCanvas = document.getElementById('local-qr-canvas');
       const localQrButton = document.getElementById('toggle-local-qr');
 
+      // Status pushes arrive several times a second. Redraw a pairing code only
+      // when what it encodes changes: redrawing on every push replaced the image
+      // with "Generating QR code..." each time, so the code flashed constantly.
       const renderPairingQr = async (canvas, payload, alt) => {
         if (!canvas || !window.bridgeAPI?.renderQrCode) return;
-        canvas.textContent = 'Generating QR code...';
+        if (canvas.dataset.qrPayload === payload) return;
+        canvas.dataset.qrPayload = payload;
+        if (!canvas.querySelector('img')) canvas.textContent = 'Generating QR code...';
         try {
           const dataUrl = await window.bridgeAPI.renderQrCode(payload);
+          if (canvas.dataset.qrPayload !== payload) return;
           const image = document.createElement('img');
           image.className = 'qr-image';
           image.alt = alt;
           image.src = dataUrl;
           canvas.replaceChildren(image);
         } catch (error) {
+          // Not retried on every status push: a changed address or key tries again.
+          if (canvas.dataset.qrPayload !== payload) return;
           canvas.textContent = 'QR code unavailable';
           console.error('Pairing QR render failed:', error);
         }
@@ -2243,5 +2320,8 @@
       void loadBridgeSettings();
     </script>
   
+    <script src="lyrics-view/lyrics-shared.js"></script>
+    <script src="lyrics-view/kawarp.js"></script>
+    <script src="lyrics-view/lyrics-view.js"></script>
 </body>
 </html>

@@ -1,0 +1,330 @@
+/* The desktop lyrics view: the app's player, laid out for a wide window. */
+.lyrics-view {
+  --lv-text: #f5f7fc;
+  --lv-muted: #a6b0c3;
+  --lv-accent: #a8f0cf;
+  --lv-accent-ink: #10271f;
+  --lv-glass: rgba(255, 255, 255, 0.08);
+  --lv-border: rgba(222, 232, 255, 0.11);
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0a0b11;
+  color: var(--lv-text);
+}
+
+.lyrics-view[hidden] {
+  display: none;
+}
+
+body.lyrics-mode .page-header,
+body.lyrics-mode .content-scroll {
+  display: none;
+}
+
+/* Focus: the lyrics take the whole window, without the sidebar. */
+body.lyrics-focus .side-nav {
+  display: none;
+}
+
+body.lyrics-focus .main-column {
+  margin-left: 0;
+}
+
+.lv-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.lv-backdrop canvas,
+.lv-backdrop img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.lv-backdrop canvas {
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+
+.lv-backdrop img {
+  object-fit: cover;
+  filter: blur(48px) saturate(1.4) brightness(0.45);
+  transform: scale(1.2);
+}
+
+.lv-header {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 22px 28px 14px;
+}
+
+.lv-art-wrap {
+  position: relative;
+  flex-shrink: 0;
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--lv-glass);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+}
+
+.lv-art-wrap img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lv-art-wrap img[hidden] {
+  display: none;
+}
+
+.lv-art-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  color: var(--lv-muted);
+}
+
+.lv-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.lv-title {
+  margin: 0;
+  font-size: 1.9rem;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-artist {
+  margin: 4px 0 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--lv-text);
+  opacity: 0.82;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-album {
+  margin: 3px 0 0;
+  font-size: 0.86rem;
+  color: var(--lv-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lv-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 52%;
+}
+
+.lv-chip,
+.lv-select {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--lv-border);
+  background: var(--lv-glass);
+  color: var(--lv-text);
+  font: 600 0.82rem var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  backdrop-filter: blur(18px);
+}
+
+.lv-chip:hover,
+.lv-select:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.lv-chip[aria-pressed="true"] {
+  background: var(--lv-accent);
+  border-color: var(--lv-accent);
+  color: var(--lv-accent-ink);
+}
+
+.lv-select option {
+  color: #0a0b11;
+}
+
+.lv-segment {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 12px;
+  border: 1px solid var(--lv-border);
+  background: var(--lv-glass);
+}
+
+.lv-segment button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--lv-muted);
+  font: 650 0.8rem var(--font-sans);
+  cursor: pointer;
+}
+
+.lv-segment button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--lv-text);
+}
+
+.lv-stage {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+}
+
+.lv-stage iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color-scheme: normal;
+}
+
+.lv-resume {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 2;
+}
+
+.lv-resume[hidden] {
+  display: none;
+}
+
+.lv-dock {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 28px 20px;
+}
+
+.lv-progress {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 600 0.78rem var(--font-mono);
+  color: var(--lv-muted);
+}
+
+.lv-progress input[type="range"] {
+  flex: 1;
+  height: 4px;
+  appearance: none;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--lv-text) var(--lv-progress, 0%), rgba(255, 255, 255, 0.18) var(--lv-progress, 0%));
+  cursor: pointer;
+}
+
+.lv-progress input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--lv-text);
+}
+
+.lv-buttons {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.lv-round {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1px solid var(--lv-border);
+  background: var(--lv-glass);
+  color: var(--lv-text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.lv-round:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.lv-round.lv-play {
+  width: 58px;
+  height: 58px;
+  border: 0;
+  background: var(--lv-accent);
+  color: var(--lv-accent-ink);
+}
+
+.lv-round svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.lv-status {
+  grid-column: 3;
+  justify-self: end;
+  font-size: 0.78rem;
+  color: var(--lv-muted);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Narrow windows: the tools wrap under the song details. */
+@media (max-width: 900px) {
+  .lv-header {
+    flex-wrap: wrap;
+  }
+
+  .lv-tools {
+    max-width: none;
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

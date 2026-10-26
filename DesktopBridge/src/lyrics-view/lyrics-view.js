@@ -1,0 +1,396 @@
+/**
+ * The desktop lyrics view. The lyrics are drawn by the app's own web renderers
+ * (spicy-frame.html and amll-frame.html, generated from ExpoLyrics), in an
+ * iframe that gets the same messages the app's WebView gets. Lyrics, playback
+ * and commands go through the bridge exactly as they do for the phone.
+ */
+(function () {
+  "use strict";
+
+  const api = window.bridgeLyricsView;
+  const shared = window.KineSyncLyricsShared;
+  const view = document.getElementById("lyrics-view");
+  if (!api || !shared || !view) return;
+
+  const $ = (id) => document.getElementById(id);
+  const frame = $("lv-frame");
+  const navLink = $("nav-lyrics");
+  const PREFS_KEY = "kinesync.lyricsView";
+  const FRAMES = { spicy: "lyrics-view/spicy-frame.html", amll: "lyrics-view/amll-frame.html" };
+  // A new anchor only restarts the renderer's clock when it moves this far from where it is.
+  const RESYNC_THRESHOLD_MS = 250;
+
+  // A desktop window is wider than a phone: the lyrics start a little larger than in the app.
+  const DEFAULT_PREFS = { style: "spicy", fontScale: 1.25, translate: true, pinned: false, focus: false, open: false };
+  const readPrefs = () => {
+    try {
+      return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || "{}") };
+    } catch {
+      return { ...DEFAULT_PREFS };
+    }
+  };
+  const prefs = readPrefs();
+  const savePrefs = () => {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      // Preferences are a convenience; the view works without them.
+    }
+  };
+
+  const state = {
+    open: false,
+    ready: false,
+    playback: null,
+    lyrics: null,
+    // Song clock: position at a wall-clock moment, moving while playing.
+    anchorPositionMs: 0,
+    anchorAt: 0,
+    playing: false,
+    durationMs: 0,
+    trackId: "",
+    autoFollow: true,
+    resumeSignal: 0,
+    seeking: false,
+  };
+
+  const position = () => Math.max(0, Math.min(state.durationMs || Infinity,
+    state.anchorPositionMs + (state.playing ? Date.now() - state.anchorAt : 0)));
+
+  const formatTime = (ms) => {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+  };
+
+  // ---- Talking to the renderer ----
+
+  const send = (payload) => {
+    if (state.ready && frame.contentWindow) frame.contentWindow.postMessage({ kinesyncLyricsHost: payload }, "*");
+  };
+
+  const sendLyrics = () => {
+    const packet = state.lyrics;
+    const lyrics = Array.isArray(packet?.lyrics) ? packet.lyrics : [];
+    const source = String(packet?.source || "");
+    const metadata = packet?.metadata || {};
+    const exact = source.toLowerCase().includes("spicy-lyrics-syllable");
+    const lines = prefs.style === "amll"
+      ? lyrics.map((line) => shared.toAmllWebLine(line))
+      : lyrics.map((line) => shared.toSpicyWebLine(line, exact));
+    send({
+      type: "setLyrics",
+      lines,
+      timingMode: shared.detectLyricsTimingMode(lyrics, source),
+      emptyTitle: metadata.instrumental ? "This song is an instrumental" : "No synced lyrics yet",
+      emptySub: packet?.statusMessage || (state.trackId ? `Source: ${source || "unavailable"}` : "Play a song in Spotify"),
+      songwriters: metadata.credits?.songwriters || [],
+      attribution: metadata.attribution,
+      lastLyricEndTime: lyrics.length ? Number(lyrics[lyrics.length - 1]?.lineEndTime || 0) : 0,
+      spicyLyricsStartTime: lyrics.find((line) => Number.isFinite(line.spicyLyricsStartTime))?.spicyLyricsStartTime,
+    });
+  };
+
+  const sendOptions = () => {
+    send({
+      type: "options",
+      showTranslatedText: prefs.translate,
+      tapToSeekEnabled: true,
+      landscapeMode: false,
+      fontScale: prefs.fontScale,
+      selectedKeys: {},
+      autoFollowEnabled: state.autoFollow,
+      resumeAutoFollowSignal: state.resumeSignal,
+    });
+  };
+
+  const sendSync = (force = false) => {
+    send({
+      type: "sync",
+      active: state.open && !document.hidden,
+      positionMs: position(),
+      previewPositionMs: null,
+      isPlaying: state.open && !document.hidden && state.playing,
+      durationMs: state.durationMs,
+      force,
+    });
+  };
+
+  const sendAll = () => {
+    sendLyrics();
+    sendOptions();
+    sendSync(true);
+  };
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== frame.contentWindow || typeof event.data?.kinesyncLyricsFrame !== "string") return;
+    let message;
+    try {
+      message = JSON.parse(event.data.kinesyncLyricsFrame);
+    } catch {
+      return;
+    }
+    if (message.type === "ready") {
+      if (!state.ready) {
+        state.ready = true;
+        sendAll();
+      }
+      return;
+    }
+    if (message.type === "autoFollowChange") {
+      state.autoFollow = Boolean(message.enabled);
+      $("lv-resume").hidden = state.autoFollow;
+      return;
+    }
+    if (message.type === "linePress") {
+      const line = state.lyrics?.lyrics?.[Number(message.index)];
+      if (line) seekTo(Number(line.lineStartTime) || 0);
+      return;
+    }
+    if (message.type === "creditsPress") {
+      const ms = Number(message.positionMs);
+      if (Number.isFinite(ms) && ms >= 0) seekTo(ms);
+    }
+  });
+
+  const loadFrame = () => {
+    state.ready = false;
+    frame.src = FRAMES[prefs.style] || FRAMES.spicy;
+  };
+  // Pages that never say "ready" still get their state once loaded.
+  frame.addEventListener("load", () => {
+    if (!state.ready) {
+      state.ready = true;
+      sendAll();
+    }
+  });
+
+  // ---- Playback and lyrics from the bridge ----
+
+  const backdrop = window.KineSyncKawarp?.createKawarp($("lv-backdrop-canvas"), $("lv-backdrop-fallback"));
+
+  const applyPlayback = (packet) => {
+    if (!packet) return;
+    const trackChanged = String(packet.trackId || "") !== state.trackId;
+    const capturedAt = Number(packet.timestamp || packet.capturedAtMs || 0) || Date.now();
+    const nextPosition = Math.max(0, Number(packet.positionMs || 0)) + (packet.isPlaying ? Math.max(0, Date.now() - capturedAt) : 0);
+    const drift = Math.abs(nextPosition - position());
+    const playChanged = Boolean(packet.isPlaying) !== state.playing;
+    state.playback = packet;
+    state.trackId = String(packet.trackId || "");
+    state.durationMs = Math.max(0, Number(packet.durationMs || 0));
+    if (trackChanged || playChanged || drift > RESYNC_THRESHOLD_MS || !state.anchorAt) {
+      state.anchorPositionMs = nextPosition;
+      state.anchorAt = Date.now();
+      state.playing = Boolean(packet.isPlaying);
+      sendSync(trackChanged || drift > RESYNC_THRESHOLD_MS);
+    }
+    if (trackChanged) renderTrack();
+    backdrop?.setPlaying(state.open && state.playing);
+    renderPlayState();
+  };
+
+  const applyLyrics = (packet) => {
+    if (!packet) return;
+    state.lyrics = packet;
+    sendLyrics();
+    renderStatus();
+  };
+
+  const renderTrack = () => {
+    const packet = state.playback || {};
+    $("lv-title").textContent = packet.title || "Waiting for Spotify...";
+    $("lv-artist").textContent = packet.artist || "";
+    $("lv-album").textContent = packet.album || "";
+    const art = $("lv-art");
+    const artwork = String(packet.artworkUrl || "");
+    if (artwork) {
+      art.src = artwork;
+      art.hidden = false;
+    } else {
+      art.removeAttribute("src");
+      art.hidden = true;
+    }
+    backdrop?.setArtwork(artwork);
+    state.autoFollow = true;
+    $("lv-resume").hidden = true;
+  };
+
+  const renderPlayState = () => {
+    const playButton = $("lv-play");
+    playButton.setAttribute("aria-label", state.playing ? "Pause" : "Play");
+    $("lv-play-icon").innerHTML = state.playing
+      ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z" />'
+      : '<path d="M8 5v14l11-7z" />';
+  };
+
+  const renderStatus = () => {
+    const packet = state.lyrics;
+    const count = Array.isArray(packet?.lyrics) ? packet.lyrics.length : 0;
+    $("lv-status").textContent = count ? `${packet.source || "lyrics"} · ${count} lines` : packet?.statusMessage || "";
+    const translated = Boolean(packet?.lyrics?.some((line) => line.translatedText || line.backgroundTranslatedText));
+    $("lv-translate").title = translated ? "Show translations" : "Translate these lyrics";
+  };
+
+  // Position text and the progress bar, a few times a second while open.
+  let progressTimer = 0;
+  const renderProgress = () => {
+    const now = position();
+    $("lv-elapsed").textContent = formatTime(now);
+    $("lv-duration").textContent = formatTime(state.durationMs);
+    if (!state.seeking) {
+      const seek = $("lv-seek");
+      const fraction = state.durationMs ? Math.min(1, now / state.durationMs) : 0;
+      seek.value = String(Math.round(fraction * 1000));
+      seek.style.setProperty("--lv-progress", `${fraction * 100}%`);
+    }
+  };
+  const runProgress = () => {
+    clearInterval(progressTimer);
+    progressTimer = state.open && !document.hidden ? setInterval(renderProgress, 250) : 0;
+    renderProgress();
+  };
+
+  // ---- Commands ----
+
+  const seekTo = (ms) => {
+    const target = Math.max(0, Math.floor(ms));
+    api.command({ type: "playback:seek", positionMs: target });
+    state.anchorPositionMs = target;
+    state.anchorAt = Date.now();
+    state.autoFollow = true;
+    state.resumeSignal += 1;
+    $("lv-resume").hidden = true;
+    sendOptions();
+    sendSync(true);
+    renderProgress();
+  };
+
+  $("lv-play").addEventListener("click", () => api.command({ type: "playback:playPause" }));
+  $("lv-next").addEventListener("click", () => api.command({ type: "playback:next" }));
+  $("lv-previous").addEventListener("click", () => api.command({ type: "playback:previous" }));
+  const seekInput = $("lv-seek");
+  seekInput.addEventListener("input", () => {
+    state.seeking = true;
+    const fraction = Number(seekInput.value) / 1000;
+    seekInput.style.setProperty("--lv-progress", `${fraction * 100}%`);
+    $("lv-elapsed").textContent = formatTime(fraction * state.durationMs);
+  });
+  seekInput.addEventListener("change", () => {
+    state.seeking = false;
+    if (state.durationMs) seekTo((Number(seekInput.value) / 1000) * state.durationMs);
+  });
+
+  $("lv-resume").addEventListener("click", () => {
+    state.autoFollow = true;
+    state.resumeSignal += 1;
+    $("lv-resume").hidden = true;
+    sendOptions();
+  });
+
+  $("lv-source").addEventListener("change", (event) => {
+    api.command({ type: "lyrics:refresh", preferredSource: event.target.value });
+  });
+
+  const styleButtons = Array.from(view.querySelectorAll("[data-style]"));
+  const renderStyle = () => styleButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.style === prefs.style)));
+  styleButtons.forEach((button) => button.addEventListener("click", () => {
+    if (prefs.style === button.dataset.style) return;
+    prefs.style = button.dataset.style;
+    savePrefs();
+    renderStyle();
+    loadFrame();
+  }));
+
+  const translateButton = $("lv-translate");
+  translateButton.addEventListener("click", () => {
+    prefs.translate = !prefs.translate;
+    savePrefs();
+    translateButton.setAttribute("aria-pressed", String(prefs.translate));
+    // Like the app's translate button: ask for translations when the lyrics have none yet.
+    const translated = state.lyrics?.lyrics?.some((line) => line.translatedText || line.backgroundTranslatedText);
+    if (prefs.translate && !translated && state.trackId) {
+      api.command({ type: "lyrics:refresh", immediateTranslation: true, translationLanguage: "English" });
+    }
+    sendOptions();
+  });
+
+  const setFontScale = (scale) => {
+    prefs.fontScale = Math.round(Math.max(0.6, Math.min(1.8, scale)) * 100) / 100;
+    savePrefs();
+    sendOptions();
+  };
+  $("lv-smaller").addEventListener("click", () => setFontScale(prefs.fontScale - 0.1));
+  $("lv-larger").addEventListener("click", () => setFontScale(prefs.fontScale + 0.1));
+
+  const pinButton = $("lv-pin");
+  const applyPin = async (pinned) => {
+    try {
+      prefs.pinned = Boolean(await api.setPinned(pinned));
+    } catch {
+      prefs.pinned = false;
+    }
+    savePrefs();
+    pinButton.setAttribute("aria-pressed", String(prefs.pinned));
+  };
+  pinButton.addEventListener("click", () => void applyPin(!prefs.pinned));
+
+  const focusButton = $("lv-focus");
+  const setFocus = (focus) => {
+    prefs.focus = Boolean(focus) && state.open;
+    document.body.classList.toggle("lyrics-focus", prefs.focus);
+    focusButton.setAttribute("aria-pressed", String(prefs.focus));
+    savePrefs();
+  };
+  focusButton.addEventListener("click", () => setFocus(!prefs.focus));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && prefs.focus) setFocus(false);
+  });
+
+  // ---- Showing and hiding the view ----
+
+  const otherNavLinks = () => Array.from(document.querySelectorAll(".nav-link")).filter((link) => link !== navLink);
+
+  const open = (show) => {
+    state.open = Boolean(show);
+    view.hidden = !state.open;
+    document.body.classList.toggle("lyrics-mode", state.open);
+    navLink.classList.toggle("is-active", state.open);
+    if (state.open) otherNavLinks().forEach((link) => link.classList.remove("is-active"));
+    prefs.open = state.open;
+    if (!state.open) setFocus(false);
+    else savePrefs();
+    if (state.open && !frame.src) loadFrame();
+    backdrop?.setVisible(state.open);
+    backdrop?.setPlaying(state.open && state.playing);
+    sendSync(true);
+    runProgress();
+  };
+
+  navLink.addEventListener("click", () => open(true));
+  // Any other section leaves the lyrics (capture: before its own scroll handler runs).
+  document.querySelector(".nav-list")?.addEventListener("click", (event) => {
+    const link = event.target.closest?.(".nav-link");
+    if (link && link !== navLink && state.open) open(false);
+  }, true);
+  document.addEventListener("visibilitychange", () => {
+    backdrop?.setVisible(state.open && !document.hidden);
+    sendSync(true);
+    runProgress();
+  });
+
+  api.onPlayback(applyPlayback);
+  api.onLyrics(applyLyrics);
+  void api.getCurrent().then((current) => {
+    if (current?.playback) applyPlayback(current.playback);
+    if (current?.lyrics) applyLyrics(current.lyrics);
+  });
+
+  renderStyle();
+  renderPlayState();
+  translateButton.setAttribute("aria-pressed", String(prefs.translate));
+  if (prefs.pinned) void applyPin(true);
+  if (prefs.open) {
+    open(true);
+    if (prefs.focus) setFocus(true);
+  }
+})();

@@ -30,6 +30,15 @@ for (const style of ['spicy', 'amll']) {
     '@/store/playback-store': { usePlaybackStore: Object.assign(selector => selector(playback), { getState: () => playback }) },
     '@/components/lyrics/spicy-webview-bundle': { SPICY_WEBVIEW_JS: '', SPICY_WEBVIEW_CSS: '' },
     '@/components/lyrics/amll-webview-bundle': { AMLL_WEBVIEW_JS: '', AMLL_WEBVIEW_CSS: '' },
+    '@/components/lyrics/spicy-webview-document': { SPICY_WEBVIEW_HTML: '<style></style>' },
+    '@/components/lyrics/amll-webview-document': { AMLL_WEBVIEW_HTML: '<style></style>' },
+    // The real line conversion (it has no imports at run time).
+    './web-lyrics-lines': (() => {
+      const scope = { exports: {} };
+      vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../components/lyrics/web-lyrics-lines.ts'), 'utf8'),
+        { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, scope);
+      return scope.exports;
+    })(),
     '@/components/lyrics/lyrics-attribution': { LyricsAttribution: 'Attribution' },
     './lyrics-packet-transition': { useLyricsPacketTransition: () => null, withLyricsPacketTransition: component => component },
   };

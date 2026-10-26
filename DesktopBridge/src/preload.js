@@ -77,3 +77,26 @@ contextBridge.exposeInMainWorld('bridgeLyrics', {
   },
 });
 
+// The lyrics view: the same playback and lyrics packets the phone receives,
+// and the same commands (seek, play/pause, source, translation).
+contextBridge.exposeInMainWorld('bridgeLyricsView', {
+  getCurrent() {
+    return ipcRenderer.invoke('lyrics-view:current');
+  },
+  command(packet) {
+    ipcRenderer.send('lyrics-view:command', packet);
+  },
+  onPlayback(callback) {
+    const listener = (_event, packet) => callback(packet);
+    ipcRenderer.on('lyrics-view:playback', listener);
+    return () => ipcRenderer.off('lyrics-view:playback', listener);
+  },
+  onLyrics(callback) {
+    const listener = (_event, packet) => callback(packet);
+    ipcRenderer.on('lyrics-view:lyrics', listener);
+    return () => ipcRenderer.off('lyrics-view:lyrics', listener);
+  },
+  setPinned(pinned) {
+    return ipcRenderer.invoke('window:pin', Boolean(pinned));
+  },
+});
