@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { spawn, execSync } = require("node:child_process");
@@ -79,6 +79,9 @@ const APP_ICON_PATH = path.join(__dirname, "assets", "R.png");
   }
 })();
 
+const WINDOW_BUTTONS_SHOWN = { color: "#0A0B11", symbolColor: "#FFFFFF", height: 34 };
+const WINDOW_BUTTONS_HIDDEN = { color: "#00000000", symbolColor: "#00000000", height: 34 };
+
 const createWindow = () => {
   const mainWindow = new BrowserWindow({
     width: 980,
@@ -87,6 +90,11 @@ const createWindow = () => {
     minHeight: 640,
     backgroundColor: "#0A0B11",
     icon: APP_ICON_PATH,
+    // Windows: the page draws the title strip (and a menu button) next to the
+    // native window buttons, so the lyrics view's Focus can hide all of it.
+    ...(process.platform === "win32"
+      ? { titleBarStyle: "hidden", titleBarOverlay: WINDOW_BUTTONS_SHOWN }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       backgroundThrottling: false,
@@ -1338,12 +1346,28 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("lyrics-view:current", () => ({
-    playback: latestSnapshot,
+    // Snapshots carry artwork only when it changes: add the detector's current one.
+    playback: latestSnapshot
+      ? { ...latestSnapshot, artworkUrl: latestSnapshot.artworkUrl || detector.getStatus().artworkUrl || undefined }
+      : null,
     lyrics: latestLyricsPacket,
   }));
   ipcMain.on("lyrics-view:command", (event, packet) => {
     if (event.sender !== mainWindow.webContents) return;
     lyricsViewTransport.receive(packet);
+  });
+  // Focus in the lyrics view hides the window chrome until the cursor reaches the top.
+  ipcMain.handle("window:chrome", (_event, hidden) => {
+    if (mainWindow.isDestroyed()) return;
+    if (process.platform === "win32") {
+      mainWindow.setTitleBarOverlay(hidden ? WINDOW_BUTTONS_HIDDEN : WINDOW_BUTTONS_SHOWN);
+    } else {
+      mainWindow.setMenuBarVisibility(!hidden);
+    }
+  });
+  // The page's menu button opens the app menu (the native menu bar is hidden on Windows).
+  ipcMain.handle("window:menu", () => {
+    if (!mainWindow.isDestroyed()) Menu.getApplicationMenu()?.popup({ window: mainWindow });
   });
   // "Pin on top": keep the bridge window above other windows.
   ipcMain.handle("window:pin", (_event, pinned) => {
@@ -1613,6 +1637,8 @@ app.whenReady().then(() => {
       ipcMain.removeHandler("ngrok:relay:stop");
       ipcMain.removeHandler("lyrics-view:current");
       ipcMain.removeHandler("window:pin");
+      ipcMain.removeHandler("window:chrome");
+      ipcMain.removeHandler("window:menu");
       ipcMain.removeAllListeners("lyrics-view:command");
       clearInterval(statusTimer);
       detector.stop();

@@ -222,6 +222,18 @@ body {
     if (event.source !== host || !event.data || typeof event.data.kinesyncLyricsHost !== 'object') return;
     if (window.KineSyncLyrics) window.KineSyncLyrics.receive(event.data.kinesyncLyricsHost);
   });
+  // The page hides its controls while the cursor is outside the window; it
+  // cannot see the cursor inside this frame, so the frame reports it.
+  var lastMove = 0;
+  document.addEventListener('mousemove', function () {
+    var now = Date.now();
+    if (now - lastMove < 200) return;
+    lastMove = now;
+    host.postMessage({ kinesyncLyricsPointer: 'move' }, '*');
+  });
+  document.documentElement.addEventListener('mouseleave', function () {
+    host.postMessage({ kinesyncLyricsPointer: 'leave' }, '*');
+  });
 })();
 </script>
 </head>

@@ -23,6 +23,13 @@
 
     <canvas id="accent-sampler" width="32" height="32" hidden></canvas>
 
+    <!-- Windows: the title strip beside the native window buttons (see window-chrome.js). -->
+    <div class="window-titlebar" id="window-titlebar" hidden>
+      <button type="button" class="titlebar-menu" id="titlebar-menu" aria-label="Menu" title="Menu">☰</button>
+      <span class="titlebar-title">KineSync Desktop Bridge</span>
+    </div>
+    <div class="titlebar-hotzone" id="titlebar-hotzone" aria-hidden="true"></div>
+
     <div class="app-layout">
       <nav class="side-nav" aria-label="Sections">
         <div class="nav-brand">
@@ -2322,6 +2329,7 @@
   
     <script src="lyrics-view/lyrics-shared.js"></script>
     <script src="lyrics-view/kawarp.js"></script>
+    <script src="window-chrome.js"></script>
     <script src="lyrics-view/lyrics-view.js"></script>
 </body>
 </html>

@@ -100,3 +100,14 @@ contextBridge.exposeInMainWorld('bridgeLyricsView', {
     return ipcRenderer.invoke('window:pin', Boolean(pinned));
   },
 });
+
+// The window's title strip: drawn by the page on Windows, hidden in Focus.
+contextBridge.exposeInMainWorld('bridgeWindow', {
+  customTitleBar: process.platform === 'win32',
+  setChromeHidden(hidden) {
+    return ipcRenderer.invoke('window:chrome', Boolean(hidden));
+  },
+  openMenu() {
+    return ipcRenderer.invoke('window:menu');
+  },
+});

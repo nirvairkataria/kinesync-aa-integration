@@ -1317,3 +1317,103 @@ body.vault-panel-open {
   color: var(--text-muted);
   letter-spacing: 0.02em;
 }
+
+/* ---- Window title strip (Windows overlay title bar, see window-chrome.js) ---- */
+:root {
+  --titlebar-height: 0px;
+}
+
+body.custom-titlebar {
+  --titlebar-height: 34px;
+}
+
+/* Focus in the lyrics view: the lyrics use the whole window. */
+body.chrome-hidden {
+  --titlebar-height: 0px;
+}
+
+.window-titlebar {
+  position: fixed;
+  top: 0;
+  left: env(titlebar-area-x, 0);
+  width: env(titlebar-area-width, 100%);
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  z-index: 60;
+  background: rgba(10, 11, 17, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-app-region: drag;
+  user-select: none;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.window-titlebar[hidden] {
+  display: none;
+}
+
+.titlebar-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.titlebar-menu {
+  -webkit-app-region: no-drag;
+  width: 30px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.titlebar-menu:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+body.chrome-hidden .window-titlebar {
+  transform: translateY(-100%);
+  opacity: 0;
+}
+
+body.chrome-hidden.titlebar-peek .window-titlebar {
+  transform: none;
+  opacity: 1;
+}
+
+/* A thin strip along the top edge that brings the hidden chrome back. */
+.titlebar-hotzone {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 8px;
+  z-index: 59;
+}
+
+body.chrome-hidden .titlebar-hotzone {
+  display: block;
+}
+
+body.custom-titlebar .app-layout {
+  padding-top: var(--titlebar-height);
+}
+
+body.custom-titlebar .side-nav {
+  top: var(--titlebar-height);
+}
+
+body.custom-titlebar .main-column {
+  height: calc(100vh - var(--titlebar-height));
+}
+
+/* The hidden window buttons still take clicks: keep the lyrics tools out from under them. */
+body.custom-titlebar.chrome-hidden .lv-header {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 28px);
+}

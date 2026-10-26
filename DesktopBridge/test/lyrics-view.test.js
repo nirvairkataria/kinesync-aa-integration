@@ -74,3 +74,37 @@ test("the pairing QR code is drawn once per address and key", () => {
   assert.match(page, /if \(!canvas\.querySelector\('img'\)\) canvas\.textContent = 'Generating QR code\.\.\.';/,
     "an existing code stays on screen while a new one is drawn");
 });
+
+test("artwork that arrives after the song change, or as bare base64, still shows", () => {
+  const view = read("src/lyrics-view/lyrics-view.js");
+  // The detector includes artwork only when it changes, so the view keeps the last one.
+  assert.match(view, /else if \(artworkChanged\) renderArtwork\(\);/);
+  assert.match(view, /return `data:\$\{mime\};base64,\$\{compact\}`;/);
+  assert.match(read("src/index.js"), /artworkUrl: latestSnapshot\.artworkUrl \|\| detector\.getStatus\(\)\.artworkUrl \|\| undefined/);
+});
+
+test("a seek holds its position until Spotify reports it, and failures show", () => {
+  const view = read("src/lyrics-view/lyrics-view.js");
+  assert.match(view, /state\.seekHold = \{ target, at: Date\.now\(\) \};/);
+  assert.match(view, /Math\.abs\(nextPosition - \(hold\.target \+ \(Date\.now\(\) - hold\.at\)\)\) > SEEK_SETTLED_MS/);
+  assert.match(view, /if \(!\/failed\/i\.test\(message\)\) return;/);
+});
+
+test("controls fade while the cursor is outside the window", () => {
+  const view = read("src/lyrics-view/lyrics-view.js");
+  assert.match(view, /document\.documentElement\.addEventListener\("mouseleave", hideControlsSoon\);/);
+  assert.match(view, /event\.data\?\.kinesyncLyricsPointer/, "the lyrics frame reports the cursor");
+  assert.match(read("src/lyrics-view/spicy-frame.html"), /kinesyncLyricsPointer: 'leave'/);
+  assert.match(read("src/lyrics-view/lyrics-view.css"), /\.lyrics-view\.lv-idle \.lv-dock/);
+});
+
+test("Focus hides the window chrome until the cursor reaches the top", () => {
+  const main = read("src/index.js");
+  assert.match(main, /titleBarStyle: "hidden", titleBarOverlay: WINDOW_BUTTONS_SHOWN/);
+  assert.match(main, /mainWindow\.setTitleBarOverlay\(hidden \? WINDOW_BUTTONS_HIDDEN : WINDOW_BUTTONS_SHOWN\)/);
+  assert.match(main, /Menu\.getApplicationMenu\(\)\?\.popup\(\{ window: mainWindow \}\)/, "the menu stays reachable");
+  assert.match(read("src/lyrics-view/lyrics-view.js"), /window\.KineSyncWindowChrome\?\.setHidden\(prefs\.focus\);/);
+  const chrome = read("src/window-chrome.js");
+  assert.match(chrome, /hotzone\.addEventListener\("mouseenter", \(\) => setPeek\(true\)\);/);
+  assert.ok(read("src/index.html").includes('<script src="window-chrome.js"></script>'));
+});

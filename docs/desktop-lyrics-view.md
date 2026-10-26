@@ -19,10 +19,13 @@ The Desktop Bridge can show the lyrics of the song playing in desktop Spotify, t
 - **Translate** shows translations. When the lyrics have none yet it asks the bridge to translate them (English).
 - **A−** and **A+** change the text size.
 - **Pin on top** keeps the bridge window above other windows.
-- **Focus** hides the sidebar so the lyrics fill the window. The window keeps its size. Press Esc or click Focus again to bring the sidebar back.
+- **Focus** hides the sidebar so the lyrics fill the window. On Windows it also hides the title strip, the menu button and the minimize, maximize and close buttons. Move the cursor to the top edge to bring them back. The window keeps its size. Press Esc or click Focus again to leave.
+- The buttons, the progress bar and the playback controls fade out while the cursor is outside the window.
 - After scrolling the lyrics by hand, **Back to the current line** follows the song again.
 
 The style, text size, translation, pin and focus choices, and whether the lyrics were open, are remembered.
+
+On Windows the bridge window uses an overlay title bar: the page draws a slim title strip next to the native window buttons, and the ☰ button there opens the app menu (File, Edit, View, Window).
 
 ## How it works
 

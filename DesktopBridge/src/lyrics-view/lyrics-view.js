@@ -19,6 +19,23 @@
   const FRAMES = { spicy: "lyrics-view/spicy-frame.html", amll: "lyrics-view/amll-frame.html" };
   // A new anchor only restarts the renderer's clock when it moves this far from where it is.
   const RESYNC_THRESHOLD_MS = 250;
+  // After a seek from this view, Spotify reports the old position for a moment.
+  // Hold the new position until it catches up (or this long passes).
+  const SEEK_HOLD_MS = 3000;
+  const SEEK_SETTLED_MS = 1500;
+  // Controls fade out this long after the cursor leaves the window.
+  const IDLE_HIDE_MS = 400;
+
+  // The detector sends artwork as an https/data URL or as bare base64 (see index.html's normalizeBridgeArtworkUri).
+  const normalizeArtwork = (value) => {
+    const trimmed = String(value || "").trim();
+    if (!trimmed) return "";
+    if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) return trimmed;
+    const compact = trimmed.replace(/\s+/g, "");
+    if (compact.length < 256 || !/^[A-Za-z0-9+/=]+$/.test(compact)) return "";
+    const mime = compact.startsWith("iVBORw0KGgo") ? "image/png" : compact.startsWith("UklGR") ? "image/webp" : "image/jpeg";
+    return `data:${mime};base64,${compact}`;
+  };
 
   // A desktop window is wider than a phone: the lyrics start a little larger than in the app.
   const DEFAULT_PREFS = { style: "spicy", fontScale: 1.25, translate: true, pinned: false, focus: false, open: false };
@@ -52,6 +69,9 @@
     autoFollow: true,
     resumeSignal: 0,
     seeking: false,
+    // The detector only includes artwork when it changes, so keep the last one per song.
+    artwork: "",
+    seekHold: null,
   };
 
   const position = () => Math.max(0, Math.min(state.durationMs || Infinity,
@@ -121,7 +141,31 @@
     sendSync(true);
   };
 
+  // ---- Controls hide while the cursor is outside the window ----
+
+  let idleTimer = 0;
+  const showControls = () => {
+    clearTimeout(idleTimer);
+    view.classList.remove("lv-idle");
+  };
+  const hideControlsSoon = () => {
+    clearTimeout(idleTimer);
+    // Moving from the lyrics frame onto the page shows them again before this fires.
+    idleTimer = setTimeout(() => view.classList.add("lv-idle"), IDLE_HIDE_MS);
+  };
+  document.addEventListener("mousemove", showControls);
+  document.documentElement.addEventListener("mouseleave", hideControlsSoon);
+  window.addEventListener("blur", () => {
+    // Focus moved into the lyrics frame: the cursor is still over the window.
+    if (document.activeElement !== frame) hideControlsSoon();
+  });
+
   window.addEventListener("message", (event) => {
+    if (event.source === frame.contentWindow && event.data?.kinesyncLyricsPointer) {
+      if (event.data.kinesyncLyricsPointer === "leave") hideControlsSoon();
+      else showControls();
+      return;
+    }
     if (event.source !== frame.contentWindow || typeof event.data?.kinesyncLyricsFrame !== "string") return;
     let message;
     try {
@@ -173,11 +217,28 @@
     const trackChanged = String(packet.trackId || "") !== state.trackId;
     const capturedAt = Number(packet.timestamp || packet.capturedAtMs || 0) || Date.now();
     const nextPosition = Math.max(0, Number(packet.positionMs || 0)) + (packet.isPlaying ? Math.max(0, Date.now() - capturedAt) : 0);
+    // Spotify still reporting the position from before a seek here: keep the seek.
+    const hold = state.seekHold;
+    if (hold && !trackChanged) {
+      if (Date.now() - hold.at < SEEK_HOLD_MS && Math.abs(nextPosition - (hold.target + (Date.now() - hold.at))) > SEEK_SETTLED_MS) {
+        const heldArtwork = typeof packet.artworkUrl === "string" ? normalizeArtwork(packet.artworkUrl) : "";
+        if (heldArtwork && heldArtwork !== state.artwork) {
+          state.artwork = heldArtwork;
+          renderArtwork();
+        }
+        return;
+      }
+      state.seekHold = null;
+    }
     const drift = Math.abs(nextPosition - position());
     const playChanged = Boolean(packet.isPlaying) !== state.playing;
     state.playback = packet;
     state.trackId = String(packet.trackId || "");
     state.durationMs = Math.max(0, Number(packet.durationMs || 0));
+    if (trackChanged) state.artwork = "";
+    const artwork = typeof packet.artworkUrl === "string" ? normalizeArtwork(packet.artworkUrl) : "";
+    const artworkChanged = Boolean(artwork) && artwork !== state.artwork;
+    if (artworkChanged) state.artwork = artwork;
     if (trackChanged || playChanged || drift > RESYNC_THRESHOLD_MS || !state.anchorAt) {
       state.anchorPositionMs = nextPosition;
       state.anchorAt = Date.now();
@@ -185,6 +246,7 @@
       sendSync(trackChanged || drift > RESYNC_THRESHOLD_MS);
     }
     if (trackChanged) renderTrack();
+    else if (artworkChanged) renderArtwork();
     backdrop?.setPlaying(state.open && state.playing);
     renderPlayState();
   };
@@ -201,18 +263,21 @@
     $("lv-title").textContent = packet.title || "Waiting for Spotify...";
     $("lv-artist").textContent = packet.artist || "";
     $("lv-album").textContent = packet.album || "";
+    renderArtwork();
+    state.autoFollow = true;
+    $("lv-resume").hidden = true;
+  };
+
+  const renderArtwork = () => {
     const art = $("lv-art");
-    const artwork = String(packet.artworkUrl || "");
-    if (artwork) {
-      art.src = artwork;
+    if (state.artwork) {
+      art.src = state.artwork;
       art.hidden = false;
     } else {
       art.removeAttribute("src");
       art.hidden = true;
     }
-    backdrop?.setArtwork(artwork);
-    state.autoFollow = true;
-    $("lv-resume").hidden = true;
+    backdrop?.setArtwork(state.artwork);
   };
 
   const renderPlayState = () => {
@@ -255,6 +320,7 @@
   const seekTo = (ms) => {
     const target = Math.max(0, Math.floor(ms));
     api.command({ type: "playback:seek", positionMs: target });
+    state.seekHold = { target, at: Date.now() };
     state.anchorPositionMs = target;
     state.anchorAt = Date.now();
     state.autoFollow = true;
@@ -338,6 +404,7 @@
   const setFocus = (focus) => {
     prefs.focus = Boolean(focus) && state.open;
     document.body.classList.toggle("lyrics-focus", prefs.focus);
+    window.KineSyncWindowChrome?.setHidden(prefs.focus);
     focusButton.setAttribute("aria-pressed", String(prefs.focus));
     savePrefs();
   };
@@ -376,6 +443,19 @@
     backdrop?.setVisible(state.open && !document.hidden);
     sendSync(true);
     runProgress();
+  });
+
+  // A failed command (a seek Spotify refused, for example) shows in the status line for a while.
+  let lastCommandStatus = "";
+  let commandNoticeTimer = 0;
+  window.bridgeStatus?.onStatus((status) => {
+    const message = String(status?.commandStatus || "");
+    if (message === lastCommandStatus) return;
+    lastCommandStatus = message;
+    if (!/failed/i.test(message)) return;
+    clearTimeout(commandNoticeTimer);
+    $("lv-status").textContent = message;
+    commandNoticeTimer = setTimeout(renderStatus, 8000);
   });
 
   api.onPlayback(applyPlayback);

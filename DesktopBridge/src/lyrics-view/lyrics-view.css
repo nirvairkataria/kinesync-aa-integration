@@ -138,6 +138,19 @@ body.lyrics-focus .main-column {
   text-overflow: ellipsis;
 }
 
+/* The buttons and the dock fade out while the cursor is outside the window. */
+.lv-tools,
+.lv-dock {
+  transition: opacity 0.35s ease;
+}
+
+.lyrics-view.lv-idle .lv-tools,
+.lyrics-view.lv-idle .lv-dock,
+.lyrics-view.lv-idle .lv-resume {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .lv-tools {
   display: flex;
   align-items: center;
