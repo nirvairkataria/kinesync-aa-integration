@@ -51,6 +51,8 @@ export type SpicyRuntimeLine = {
   Syllables?: { Lead: SpicyWord[] };
   AnimatorStore?: { Glow: Spring };
   DotLine?: boolean;
+  // Dots standing in for a provider's "..." line show even when the gap is short.
+  MarkedBreak?: boolean;
   BGLine?: boolean;
   sourceIndex?: number;
 };

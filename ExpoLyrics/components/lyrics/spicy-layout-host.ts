@@ -292,9 +292,9 @@ export function scrollToActiveLine(
     preactiveRow = nextPreactive;
   }
   const range = getAutoScrollTargetRange(state, position, lyrics);
-  const nextDot = state.isLongPause
-    ? dots.find((dot) => position >= dot.StartTime && position < dot.EndTime)?.HTMLElement ?? null
-    : null;
+  const nextDot = dots.find((dot) =>
+    (state.isLongPause || dot.MarkedBreak) && position >= dot.StartTime && position < dot.EndTime,
+  )?.HTMLElement ?? null;
   if (nextDot !== visibleDot) {
     if (visibleDot) visibleDot.hidden = true;
     if (nextDot) nextDot.hidden = false;

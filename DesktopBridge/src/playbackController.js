@@ -154,10 +154,31 @@ function ensureSeekHelperBuilt({ force = false } = {}) {
   });
 }
 
+// The media-session add-on can seek by itself (no .NET runtime needed); older
+// builds of it cannot, and then the .NET helper and PowerShell are tried.
+function loadMediaSessionSeek() {
+  if (process.platform !== "win32") return null;
+  try {
+    const binding = require("../native/windows-media-session");
+    return typeof binding.seek === "function" ? binding.seek : null;
+  } catch {
+    return null;
+  }
+}
+
 async function runNativeSeek(targetPositionMs) {
   const safeTarget = Number.isFinite(targetPositionMs)
     ? Math.max(0, Math.floor(targetPositionMs))
     : 0;
+  const addonSeek = loadMediaSessionSeek();
+  if (addonSeek) {
+    try {
+      await addonSeek(safeTarget);
+      return;
+    } catch (addonError) {
+      console.warn(`[playback] add-on seek failed, trying the .NET helper: ${addonError?.message || addonError}`);
+    }
+  }
   try {
     await ensureSeekHelperBuilt();
     await runDotnetCommand(

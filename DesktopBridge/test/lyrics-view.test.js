@@ -87,7 +87,27 @@ test("a seek holds its position until Spotify reports it, and failures show", ()
   const view = read("src/lyrics-view/lyrics-view.js");
   assert.match(view, /state\.seekHold = \{ target, at: Date\.now\(\) \};/);
   assert.match(view, /Math\.abs\(nextPosition - \(hold\.target \+ \(Date\.now\(\) - hold\.at\)\)\) > SEEK_SETTLED_MS/);
-  assert.match(view, /if \(!\/failed\/i\.test\(message\)\) return;/);
+  assert.match(view, /if \(!\/failed\|\^seek\/i\.test\(message\)\) return;/);
+  // Seeking does not need the .NET runtime: the media-session add-on seeks first.
+  assert.match(read("src/playbackController.js"), /const addonSeek = loadMediaSessionSeek\(\);/);
+  assert.match(read("native/windows-media-session/src/windows_media_session.cc"), /session\.TryChangePlaybackPositionAsync\(targetMs_ \* 10000\)\.get\(\)/);
+  assert.match(read("native/windows-media-session/src/windows_media_session.cc"), /exports\.Set\("seek", Napi::Function::New\(env, Seek\)\);/);
+  // A player that accepts the call but stays put lets the next method try.
+  assert.match(read("native/windows-media-session/src/windows_media_session.cc"), /SetError\("The player did not move to the seek position"\);/);
+});
+
+test("the lyrics run under the dock and show one more line once it fades", () => {
+  const css = read("src/lyrics-view/lyrics-view.css");
+  assert.match(css, /@property --lv-dock-cover/);
+  assert.match(css, /\.lyrics-view\.lv-idle \{\n\s+--lv-dock-cover: 0px;/);
+  assert.match(css, /mask-image: linear-gradient\(to bottom, #000 calc\(100% - var\(--lv-dock-cover\) - 28px\)/);
+  assert.match(read("src/lyrics-view/lyrics-view.js"), /view\.style\.setProperty\("--lv-dock-height", `\$\{dock\.offsetHeight\}px`\)/);
+});
+
+test("the Spicy renderer wraps line-synced text and draws a \"...\" line as the interlude dots", () => {
+  const frame = read("src/lyrics-view/spicy-frame.html");
+  assert.ok(frame.includes("MarkedBreak"), "a provider's \"...\" line becomes the interlude dots");
+  assert.ok(frame.includes("\\S+\\s*|\\s+"), "one-syllable lines are split into words");
 });
 
 test("controls fade while the cursor is outside the window", () => {

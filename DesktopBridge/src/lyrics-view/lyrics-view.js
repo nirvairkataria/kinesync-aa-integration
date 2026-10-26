@@ -153,6 +153,11 @@
     // Moving from the lyrics frame onto the page shows them again before this fires.
     idleTimer = setTimeout(() => view.classList.add("lv-idle"), IDLE_HIDE_MS);
   };
+  // The lyrics run under the dock; it covers exactly its own height.
+  const dock = view.querySelector(".lv-dock");
+  new ResizeObserver(() => {
+    if (dock.offsetHeight) view.style.setProperty("--lv-dock-height", `${dock.offsetHeight}px`);
+  }).observe(dock);
   document.addEventListener("mousemove", showControls);
   document.documentElement.addEventListener("mouseleave", hideControlsSoon);
   window.addEventListener("blur", () => {
@@ -445,14 +450,15 @@
     runProgress();
   });
 
-  // A failed command (a seek Spotify refused, for example) shows in the status line for a while.
+  // A failed command (a seek Spotify refused, for example) and seek results show in the status line for a while.
   let lastCommandStatus = "";
   let commandNoticeTimer = 0;
   window.bridgeStatus?.onStatus((status) => {
     const message = String(status?.commandStatus || "");
     if (message === lastCommandStatus) return;
     lastCommandStatus = message;
-    if (!/failed/i.test(message)) return;
+    // Failures, and every seek result (so a seek that Spotify ignores is visible).
+    if (!/failed|^seek/i.test(message)) return;
     clearTimeout(commandNoticeTimer);
     $("lv-status").textContent = message;
     commandNoticeTimer = setTimeout(renderStatus, 8000);

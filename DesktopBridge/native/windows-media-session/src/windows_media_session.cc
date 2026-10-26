@@ -593,7 +593,84 @@ class WindowsMediaSessionWatcher : public Napi::ObjectWrap<WindowsMediaSessionWa
   } lastEmitted_;
 };
 
+// Seeks Spotify's media session directly (Windows' system media transport
+// controls), without the .NET seek helper. Runs off the main thread and
+// resolves true, or rejects with the reason Windows or Spotify gave.
+class SeekWorker : public Napi::AsyncWorker {
+ public:
+  SeekWorker(Napi::Env env, int64_t targetMs)
+      : Napi::AsyncWorker(env), deferred_(Napi::Promise::Deferred::New(env)), targetMs_(targetMs) {}
+
+  Napi::Promise Promise() { return deferred_.Promise(); }
+
+  void Execute() override {
+    try {
+      winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    } catch (...) {
+      // This pool thread already has an apartment; WinRT calls still work in it.
+    }
+    try {
+      wmc::GlobalSystemMediaTransportControlsSessionManager manager =
+          wmc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+      wmc::GlobalSystemMediaTransportControlsSession session = PickSession(manager);
+      if (!session) {
+        SetError("No media session available for seek");
+        return;
+      }
+      if (!session.GetPlaybackInfo().Controls().IsPlaybackPositionEnabled()) {
+        SetError("Seek is not enabled for the current media session");
+        return;
+      }
+      if (!session.TryChangePlaybackPositionAsync(targetMs_ * 10000).get()) {
+        SetError("The media session rejected the seek");
+        return;
+      }
+      // Some players accept the call and stay where they were; report that so
+      // the next seek method gets a turn.
+      for (int attempt = 0; attempt < 10; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        auto timeline = session.GetTimelineProperties();
+        int64_t positionMs = TimeSpanToMs(timeline.Position());
+        if (session.GetPlaybackInfo().PlaybackStatus() ==
+            wmc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) {
+          positionMs += std::chrono::duration_cast<std::chrono::milliseconds>(
+                            winrt::clock::now() - timeline.LastUpdatedTime())
+                            .count();
+        }
+        if (std::llabs(positionMs - targetMs_) < 2500) return;
+      }
+      SetError("The player did not move to the seek position");
+    } catch (winrt::hresult_error const& error) {
+      SetError("Seek call failed: " + winrt::to_string(error.message()));
+    } catch (...) {
+      SetError("Seek call failed");
+    }
+  }
+
+  void OnOK() override { deferred_.Resolve(Napi::Boolean::New(Env(), true)); }
+  void OnError(Napi::Error const& error) override { deferred_.Reject(error.Value()); }
+
+ private:
+  Napi::Promise::Deferred deferred_;
+  int64_t targetMs_;
+};
+
+Napi::Value Seek(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 1 || !info[0].IsNumber()) {
+    Napi::TypeError::New(env, "Expected (positionMs)").ThrowAsJavaScriptException();
+    return env.Undefined();
+  }
+  const double requested = info[0].As<Napi::Number>().DoubleValue();
+  const int64_t targetMs = requested > 0 ? static_cast<int64_t>(requested) : 0;
+  SeekWorker* worker = new SeekWorker(env, targetMs);
+  Napi::Promise promise = worker->Promise();
+  worker->Queue();
+  return promise;
+}
+
 Napi::Object InitAll(Napi::Env env, Napi::Object exports) {
+  exports.Set("seek", Napi::Function::New(env, Seek));
   return WindowsMediaSessionWatcher::Init(env, exports);
 }
 

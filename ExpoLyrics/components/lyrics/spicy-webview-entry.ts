@@ -272,15 +272,41 @@ function createSpicyWord(
   return { word: runtimeWord, element: word };
 }
 
+// A line-synced source arrives as one syllable per line. As a single word it
+// cannot wrap and runs off the side, so it is split into words that share its
+// time by length.
+function splitMultiWordSyllables(syllables: KineSyncSyllable[]): KineSyncSyllable[] {
+  return syllables.flatMap((syllable) => {
+    const parts = String(syllable.text || "").match(/\S+\s*|\s+/g) || [];
+    if (parts.length < 2 || !/\S/.test(parts[0] ?? "")) return [syllable];
+    const start = finiteMs(syllable.startTime);
+    const span = Math.max(1, finiteMs(syllable.endTime, start + 1) - start);
+    const total = parts.reduce((sum, part) => sum + part.trim().length, 0);
+    let done = 0;
+    return parts.map((text, index) => {
+      const startTime = start + (span * done) / total;
+      done += text.trim().length;
+      const last = index === parts.length - 1;
+      return {
+        ...syllable,
+        text,
+        startTime,
+        endTime: last ? start + span : start + (span * done) / total,
+        isPartOfWord: last ? syllable.isPartOfWord : undefined,
+      };
+    });
+  });
+}
+
 function renderWords(
   lineElement: HTMLElement,
   syllables: KineSyncSyllable[],
   isBackground = false,
 ): SpicyWord[] {
-  syllables = repairSyllableClusters(syllables.map((syllable) => ({
+  syllables = repairSyllableClusters(splitMultiWordSyllables(syllables.map((syllable) => ({
     ...syllable,
     text: stripZeroWidth(String(syllable.text || "")),
-  })));
+  }))));
   const words: SpicyWord[] = [];
   let currentWordGroup: HTMLSpanElement | null = null;
   const joins = getSpicyWordJoins(syllables);
@@ -405,6 +431,18 @@ function getLineSyncedText(syllables: KineSyncSyllable[]) {
   return stripZeroWidth(syllables.map((syllable) => String(syllable.text || "")).join(""));
 }
 
+// A provider line that only marks an instrumental break ("...", "♪") shows as the
+// interlude dots instead of as lyric text beside them.
+const INSTRUMENTAL_MARKER_RE = /^[\s.\u2026\u00b7\u2022\u266a\u266b]+$/;
+
+function isInstrumentalMarkerLine(line: KineSyncLine) {
+  return (
+    INSTRUMENTAL_MARKER_RE.test(getLineSyncedText(line.syllables || [])) &&
+    !getBackgroundSyllables(line).length &&
+    !(Array.isArray(line.spicyBackgrounds) && line.spicyBackgrounds.length)
+  );
+}
+
 function createLineLeadRuntimeLine(line: KineSyncLine, sourceIndex: number): SpicyRuntimeLine {
   const element = document.createElement("div");
   const syllables = line.syllables || [];
@@ -461,6 +499,7 @@ function createDotRuntimeLine(
   startTime: number,
   endTime: number,
   oppositeAligned = false,
+  markedBreak = false,
 ): SpicyRuntimeLine {
   const line = document.createElement("div");
   line.classList.add("line", "musical-line");
@@ -488,6 +527,7 @@ function createDotRuntimeLine(
     TotalTime: endTime - startTime,
     Syllables: { Lead: words },
     DotLine: true,
+    MarkedBreak: markedBreak || undefined,
   };
 }
 
@@ -502,26 +542,35 @@ function renderSyncedLyrics() {
   virtualContainer.classList.add("KineSyncLyricsRows");
   scrollRoot.appendChild(virtualContainer);
 
-  const firstStart = finiteMs(sourceLines[0]?.lineStartTime);
+  const markerLines = sourceLines.map(isInstrumentalMarkerLine);
+  const nextLyricIndex = (from: number) => {
+    let index = from;
+    while (index < sourceLines.length && markerLines[index]) index += 1;
+    return index;
+  };
+  const firstLyric = nextLyricIndex(0);
+  const firstStart = finiteMs(sourceLines[firstLyric]?.lineStartTime);
   const upstreamLyricsStart = sourceLines.find(
     (line) => line.spicyLyricsStartTime !== undefined,
   )?.spicyLyricsStartTime;
   const introStart = finiteMs(upstreamLyricsStart, 0);
   if (
-    sourceLines.length &&
-    firstStart - introStart >= LONG_PAUSE_THRESHOLD_MS
+    firstLyric < sourceLines.length &&
+    (firstLyric > 0 || firstStart - introStart >= LONG_PAUSE_THRESHOLD_MS)
   ) {
     runtimeLines.push(
       createDotRuntimeLine(
         introStart,
         firstStart,
-        Boolean(sourceLines[0]?.oppositeAligned),
+        Boolean(sourceLines[firstLyric]?.oppositeAligned),
+        firstLyric > 0,
       ),
     );
   }
 
   let coveredEnd = introStart;
   sourceLines.forEach((line, sourceIndex) => {
+    if (markerLines[sourceIndex]) return;
     runtimeLines.push(
       currentLyricsType === "Line"
         ? createLineLeadRuntimeLine(line, sourceIndex)
@@ -544,11 +593,13 @@ function renderSyncedLyrics() {
       const background = createBackgroundRuntimeLine(line, sourceIndex);
       if (background) runtimeLines.push(background);
     }
-    const next = sourceLines[sourceIndex + 1];
+    const nextIndex = nextLyricIndex(sourceIndex + 1);
+    const next = sourceLines[nextIndex];
     coveredEnd = Math.max(coveredEnd, finiteMs(getBackgroundEndTime(line as LyricLine)));
     const nextStart = finiteMs(next?.lineStartTime);
-    if (next && nextStart - coveredEnd >= LONG_PAUSE_THRESHOLD_MS) {
-      runtimeLines.push(createDotRuntimeLine(coveredEnd, nextStart, Boolean(next.oppositeAligned)));
+    const markedBreak = nextIndex > sourceIndex + 1;
+    if (next && (markedBreak || nextStart - coveredEnd >= LONG_PAUSE_THRESHOLD_MS)) {
+      runtimeLines.push(createDotRuntimeLine(coveredEnd, nextStart, Boolean(next.oppositeAligned), markedBreak));
     }
   });
 
