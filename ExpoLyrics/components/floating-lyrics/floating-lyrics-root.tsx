@@ -1,10 +1,10 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { Image } from 'expo-image';
 import { NavigationContainerRefContext, NavigationContext } from 'expo-router/react-navigation';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { ArtworkBackground } from '@/components/lyrics/artwork-background';
 import { NativeAmllLyricsView } from '@/components/lyrics/native-amll-lyrics-view';
 import { NativeSpicyLyricsView } from '@/components/lyrics/native-spicy-lyrics-view';
 import { Design } from '@/constants/design';
@@ -23,8 +23,8 @@ const standInContainer = {} as unknown as React.ContextType<typeof NavigationCon
 
 /**
  * What the floating lyrics card shows: the song's lyrics in the renderer
- * picked in KineSync, on a blurred, still copy of the artwork (a still
- * backdrop keeps the card cheap while it floats over other apps).
+ * picked in KineSync, on the same moving blur of the artwork as the player
+ * (it rests while the song is paused). Tap a line to jump to it.
  */
 export function FloatingLyricsRoot() {
   const style = usePlaybackStore((state) => state.lyricsStyle);
@@ -32,16 +32,17 @@ export function FloatingLyricsRoot() {
   const title = usePlaybackStore((state) => state.currentTrack?.title ?? '');
   const artist = usePlaybackStore((state) => state.currentTrack?.artist ?? '');
   const artwork = usePlaybackStore((state) => normalizeBridgeArtworkUri(state.currentTrack?.artworkUrl));
+  const playing = usePlaybackStore((state) => state.isPlaying);
+  const fontScale = useFloatingLyrics((state) => state.fontScale);
   const Lyrics = style === 'amll' ? NativeAmllLyricsView : NativeSpicyLyricsView;
   const heading = useMemo(() => [title, artist].filter(Boolean).join(' · '), [artist, title]);
   return (
     <NavigationContainerRefContext.Provider value={standInContainer}><NavigationContext.Provider value={alwaysFocused}>
       <GestureHandlerRootView style={styles.root}>
-        {artwork ? <Image source={artwork} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={36} transition={250} /> : null}
-        <View style={[StyleSheet.absoluteFill, styles.scrim]} />
+        <ArtworkBackground uri={artwork} playing={playing} active />
         {heading ? <Text style={styles.heading} numberOfLines={1}>{heading}</Text> : null}
         <View style={styles.lyrics}>
-          <Lyrics active tapToSeekEnabled={false} pinchEnabled={false} showTranslatedText={showTranslatedText} fontScale={0.62} />
+          <Lyrics active tapToSeekEnabled onLinePress={playerControls.seekToLine} pinchEnabled={false} showTranslatedText={showTranslatedText} fontScale={fontScale} />
         </View>
         <FloatingControls />
       </GestureHandlerRootView>
@@ -71,7 +72,6 @@ function FloatingControls() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Design.background, overflow: 'hidden' },
-  scrim: { backgroundColor: 'rgba(6,8,12,0.55)' },
   heading: { color: Design.muted, fontSize: 11, fontWeight: '600', letterSpacing: 0.2, paddingHorizontal: 16, paddingBottom: 2 },
   lyrics: { flex: 1 },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28, paddingTop: 4, paddingBottom: 10 },

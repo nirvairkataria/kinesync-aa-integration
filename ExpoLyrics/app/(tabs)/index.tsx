@@ -817,8 +817,8 @@ export default function HomeScreen() {
   }, [handleSeek]);
   // The floating lyrics card's controls use these same handlers.
   useEffect(
-    () => registerPlayerControls({ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious }),
-    [handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious],
+    () => registerPlayerControls({ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious, seekToLine: handleLyricLinePress }),
+    [handleLyricLinePress, handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious],
   );
 
   const handleActiveLineChange = useCallback((nextActiveLine: number) => {

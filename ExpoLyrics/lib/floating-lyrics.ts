@@ -9,7 +9,7 @@ import { create } from 'zustand';
  * runs: no service, no notification, no window.
  */
 export type FloatingLyricsMode = 'hidden' | 'bubble' | 'card';
-type FloatingLyricsNativeState = { mode: FloatingLyricsMode; appVisible: boolean; controls?: boolean };
+type FloatingLyricsNativeState = { mode: FloatingLyricsMode; appVisible: boolean; controls?: boolean; fontScale?: number };
 
 declare class FloatingLyricsModule extends NativeModule<{ onState: (state: FloatingLyricsNativeState) => void }> {
   canDrawOverlays(): boolean;
@@ -27,6 +27,7 @@ export const floatingLyricsSupported = Boolean(native);
 /** The React component the card's native surface runs. */
 export const FLOATING_LYRICS_COMPONENT = 'KineSyncFloatingLyrics';
 const ENABLED_KEY = 'kinesync_floating_lyrics_enabled';
+const DEFAULT_CARD_FONT_SCALE = 0.62;
 
 export const useFloatingLyrics = create<{
   enabled: boolean;
@@ -36,12 +37,15 @@ export const useFloatingLyrics = create<{
   appVisible: boolean;
   /** Playback controls along the bottom of the card (toggled on the card). */
   controls: boolean;
+  /** The card's lyrics text size (A− and A+ on the card). */
+  fontScale: number;
 }>(() => ({
   enabled: false,
   permitted: Boolean(native?.canDrawOverlays()),
   mode: 'hidden',
   appVisible: true,
   controls: false,
+  fontScale: DEFAULT_CARD_FONT_SCALE,
 }));
 
 /** The card is open over another app: KineSync's own screen is hidden behind it. */
@@ -82,7 +86,8 @@ export function openFloatingLyricsPermission() {
 }
 
 if (native) {
-  native.addListener('onState', (state) => useFloatingLyrics.setState({ mode: state.mode, appVisible: state.appVisible, controls: Boolean(state.controls) }));
+  native.addListener('onState', (state) => useFloatingLyrics.setState({ mode: state.mode, appVisible: state.appVisible, controls: Boolean(state.controls),
+    fontScale: typeof state.fontScale === 'number' && Number.isFinite(state.fontScale) ? state.fontScale : DEFAULT_CARD_FONT_SCALE }));
   void AsyncStorage.getItem(ENABLED_KEY).then((value) => {
     if (enabledChanged || value !== '1') return;
     useFloatingLyrics.setState({ enabled: true });

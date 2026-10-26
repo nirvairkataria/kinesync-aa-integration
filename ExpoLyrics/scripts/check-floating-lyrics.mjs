@@ -68,8 +68,9 @@ appStateListener('active');
 assert.equal(calls.filter((call) => call === 'start').length, 1, 'starts once per grant');
 
 // Native state drives whether the card covers the player.
-stateListener({ mode: 'card', appVisible: false, controls: true });
+stateListener({ mode: 'card', appVisible: false, controls: true, fontScale: 0.8 });
 assert.equal(floating.useFloatingLyrics.getState().controls, true, 'the controls toggle reaches the card');
+assert.equal(floating.useFloatingLyrics.getState().fontScale, 0.8, 'the text size reaches the card');
 assert.equal(floating.selectFloatingCardCovering(floating.useFloatingLyrics.getState()), true);
 stateListener({ mode: 'bubble', appVisible: false });
 assert.equal(floating.selectFloatingCardCovering(floating.useFloatingLyrics.getState()), false, 'the bubble alone covers nothing');
@@ -112,7 +113,14 @@ for (const file of ['android/build.gradle', 'android/src/main/AndroidManifest.xm
 assert.match(read('app/(tabs)/index.tsx'), /const isScreenFocused = screenFocused && !floatingCardCovering;/);
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /pinchEnabled=\{false\}/);
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /onPress=\{playerControls\.togglePlayPause\}/);
-assert.match(read('app/(tabs)/index.tsx'), /registerPlayerControls\(\{ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious \}\)/, 'the card uses the player\'s own handlers');
+// The card looks like the player: the same moving artwork blur, and a tapped line seeks there.
+assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /<ArtworkBackground uri=\{artwork\} playing=\{playing\} active \/>/);
+assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /tapToSeekEnabled onLinePress=\{playerControls\.seekToLine\}/);
+// A− and A+ on the top bar change the card's text size, remembered natively and sent with the state.
+assert.match(service, /putDouble\("fontScale", fontScale\.toDouble\(\)\)/);
+assert.match(service, /headerButton\("A−", "Smaller lyrics"\) \{ changeFontScale\(-FONT_STEP\) \}/);
+assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /fontScale=\{fontScale\}/);
+assert.match(read('app/(tabs)/index.tsx'), /registerPlayerControls\(\{ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious, seekToLine: handleLyricLinePress \}\)/, 'the card uses the player\'s own handlers');
 // expo-router runs a focus effect only inside a navigation container. Without
 // one the lyrics clock never started and the card sat at the top of the song.
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /<NavigationContainerRefContext\.Provider value=\{standInContainer\}><NavigationContext\.Provider value=\{alwaysFocused\}>/);

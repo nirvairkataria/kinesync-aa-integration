@@ -5,9 +5,10 @@ Live lyrics over other apps, in KineSync's own renderer. Turn it on in Settings 
 ## Using it
 
 - Leave KineSync and a round KineSync bubble appears at the side of the screen.
-- Tap the bubble to open the lyrics card: the song's lyrics in the Spicy or AMLL style picked in KineSync, on a blurred copy of the artwork.
+- Tap the bubble to open the lyrics card: the song's lyrics in the Spicy or AMLL style picked in KineSync, on the same moving blur of the album art as the player. Tap a line to jump to it.
 - Drag the card by its top bar to move it. Hold the top bar and pinch with a second finger to make the card taller or shorter. KineSync remembers the height.
 - The button at the left of the top bar shows previous, play/pause and next along the bottom of the card. It stays on or off until you change it.
+- A− and A+ next to it make the card's lyrics smaller or larger. KineSync remembers the size.
 - The other card buttons open KineSync (↗), tuck the card back into the bubble (the line button) or close floating lyrics (✕).
 - Drag the bubble anywhere. Let go and it snaps to the nearest side. Drag it onto the ✕ at the bottom to close it until you next open KineSync.
 - Nothing floats while KineSync itself is on screen.
@@ -26,7 +27,7 @@ Switch Floating lyrics off in Settings. The service, its notification and every 
 - Only the open card renders lyrics. Its React Native surface is created when the card opens and stopped when it closes or tucks away.
 - React Native pauses its frame loop, timers and animations when KineSync goes to the background. The service resumes React Native for exactly as long as the card is open with KineSync in the background, and pauses it again afterwards.
 - While the card is open, the player screen behind it rests as if out of focus: its own lyrics, artwork background and animated artwork stop.
-- The card's backdrop is a still, blurred image rather than the animated artwork background.
+- The card's artwork blur moves only while the song plays and rests while it is paused.
 - Pinch zoom is off in the card.
 
 ## Limitations

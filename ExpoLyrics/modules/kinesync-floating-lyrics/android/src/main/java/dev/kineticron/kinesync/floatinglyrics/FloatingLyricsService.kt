@@ -65,6 +65,10 @@ class FloatingLyricsService : Service() {
     private const val CHANNEL_ID = "kinesync_floating_lyrics"
     private const val NOTIFICATION_ID = 0x4b53
     private const val PREFS = "kinesync_floating_lyrics"
+    private const val DEFAULT_FONT_SCALE = 0.62f
+    private const val MIN_FONT_SCALE = 0.4f
+    private const val MAX_FONT_SCALE = 1.1f
+    private const val FONT_STEP = 0.06f
 
     @Volatile var instance: FloatingLyricsService? = null
       private set
@@ -97,6 +101,8 @@ class FloatingLyricsService : Service() {
   private var wantCard = false
   // Playback controls along the bottom of the card (drawn by the React card).
   private var controls = false
+  // The card's lyrics text size, changed with the A− and A+ buttons on the top bar.
+  private var fontScale = DEFAULT_FONT_SCALE
   private var controlsToggle: ControlsIcon? = null
 
   private var bubble: View? = null
@@ -141,6 +147,7 @@ class FloatingLyricsService : Service() {
     prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
     wantCard = prefs.getBoolean("card", false)
     controls = prefs.getBoolean("controls", false)
+    fontScale = prefs.getFloat("fontScale", DEFAULT_FONT_SCALE).coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
     application.registerActivityLifecycleCallbacks(lifecycle)
     goForeground()
   }
@@ -177,6 +184,7 @@ class FloatingLyricsService : Service() {
     putString("mode", mode.name.lowercase())
     putBoolean("appVisible", appVisible)
     putBoolean("controls", controls)
+    putDouble("fontScale", fontScale.toDouble())
   }
 
   private fun goForeground() {
@@ -487,6 +495,14 @@ class FloatingLyricsService : Service() {
       addView(
         LinearLayout(context).apply {
           orientation = LinearLayout.HORIZONTAL
+          addView(headerButton("A−", "Smaller lyrics") { changeFontScale(-FONT_STEP) }.apply { textSize = 13f }, LinearLayout.LayoutParams(dp(36f), ViewGroup.LayoutParams.MATCH_PARENT))
+          addView(headerButton("A+", "Larger lyrics") { changeFontScale(FONT_STEP) }.apply { textSize = 15f }, LinearLayout.LayoutParams(dp(36f), ViewGroup.LayoutParams.MATCH_PARENT))
+        },
+        FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START).apply { leftMargin = dp(44f) },
+      )
+      addView(
+        LinearLayout(context).apply {
+          orientation = LinearLayout.HORIZONTAL
           addView(headerButton("↗", "Open KineSync") { openApp() }, LinearLayout.LayoutParams(dp(40f), ViewGroup.LayoutParams.MATCH_PARENT))
           addView(headerButton("—", "Tuck the lyrics into the bubble") { collapseCard() }, LinearLayout.LayoutParams(dp(40f), ViewGroup.LayoutParams.MATCH_PARENT))
           addView(headerButton("✕", "Close floating lyrics") { dismiss() }, LinearLayout.LayoutParams(dp(40f), ViewGroup.LayoutParams.MATCH_PARENT))
@@ -528,6 +544,13 @@ class FloatingLyricsService : Service() {
 
   private fun minCardHeight() = dp(120f)
   private fun maxCardHeight() = max(minCardHeight(), (screenHeight * 0.85f).roundToInt())
+
+  private fun changeFontScale(step: Float) {
+    val next = ((fontScale + step) * 100).roundToInt() / 100f
+    fontScale = next.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
+    prefs.edit().putFloat("fontScale", fontScale).apply()
+    emit()
+  }
 
   private fun toggleControls() {
     controls = !controls
