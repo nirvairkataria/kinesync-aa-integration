@@ -1,0 +1,90 @@
+# Builds an unsigned test installer of the Windows Desktop Bridge for branches
+# that change it. Production releases still come from build-native-binaries.yml
+# on main. The installer is uploaded as the run's "KineSync-Desktop-Windows-test"
+# artifact and is not published anywhere.
+
+name: Desktop test build
+
+on:
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - "DesktopBridge/**"
+      - ".github/workflows/desktop-test-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows test installer
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: DesktopBridge/package-lock.json
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Install DesktopBridge deps
+        working-directory: DesktopBridge
+        # Skip only KineSync's native downloader: the natives are built below.
+        env:
+          SKIP_POSTINSTALL: "1"
+        run: npm ci --audit=false --fund=false
+
+      - name: Test
+        working-directory: DesktopBridge
+        run: npm test
+
+      - name: Build C++ media-session addon
+        working-directory: DesktopBridge
+        run: npm run build:native-media
+
+      - name: Build .NET seek helper
+        working-directory: DesktopBridge
+        run: npm run build:seek-helper
+
+      - name: Build Windows installer
+        working-directory: DesktopBridge
+        run: npm run make:windows
+
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = @(Get-ChildItem -Path DesktopBridge/out/make -Recurse -File -Filter 'KineSync-Desktop-Windows-Setup.exe')
+          if ($installers.Count -ne 1) {
+            throw "Expected exactly one KineSync-Desktop-Windows-Setup.exe under DesktopBridge/out/make; found $($installers.Count)."
+          }
+          New-Item -ItemType Directory -Force -Path desktop-test | Out-Null
+          Copy-Item -LiteralPath $installers[0].FullName -Destination desktop-test/ -ErrorAction Stop
+
+      - name: Upload test installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: KineSync-Desktop-Windows-test
+          path: desktop-test
+          if-no-files-found: error
