@@ -9,6 +9,13 @@ on:
   push:
     branches-ignore:
       - main
+    # Pushes that only change the Desktop Bridge, docs or website have nothing to build here.
+    paths-ignore:
+      - "DesktopBridge/**"
+      - "docs/**"
+      - "website/**"
+      - "**/*.md"
+      - ".github/workflows/desktop-test-build.yml"
   pull_request:
   workflow_dispatch:
 
