@@ -153,3 +153,10 @@ test("play/pause, next and previous use the media-session add-on first", () => {
   assert.match(addon, /session\.TryTogglePlayPauseAsync\(\)\.get\(\)/);
   assert.match(addon, /exports\.Set\("control", Napi::Function::New\(env, Control\)\);/);
 });
+
+test("a new song never shows the last song's lyrics while its own are found", () => {
+  const view = read("src/lyrics-view/lyrics-view.js");
+  assert.match(view, /return lyricsTrack && state\.trackId && lyricsTrack !== state\.trackId \? null : packet;/);
+  assert.match(view, /const sendLyrics = \(\) => \{\n\s+const packet = currentLyrics\(\);/);
+  assert.match(view, /if \(trackChanged\) \{\n\s+renderTrack\(\);\n\s+sendLyrics\(\);/);
+});

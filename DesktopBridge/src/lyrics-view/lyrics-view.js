@@ -88,8 +88,17 @@
     if (state.ready && frame.contentWindow) frame.contentWindow.postMessage({ kinesyncLyricsHost: payload }, "*");
   };
 
-  const sendLyrics = () => {
+  // Lyrics for another song (the last one, while the next one's are still
+  // being found) are not shown: the view waits with an empty screen, as the app does.
+  const currentLyrics = () => {
     const packet = state.lyrics;
+    if (!packet) return null;
+    const lyricsTrack = String(packet.trackId || "");
+    return lyricsTrack && state.trackId && lyricsTrack !== state.trackId ? null : packet;
+  };
+
+  const sendLyrics = () => {
+    const packet = currentLyrics();
     const lyrics = Array.isArray(packet?.lyrics) ? packet.lyrics : [];
     const source = String(packet?.source || "");
     const metadata = packet?.metadata || {};
@@ -191,7 +200,7 @@
       return;
     }
     if (message.type === "linePress") {
-      const line = state.lyrics?.lyrics?.[Number(message.index)];
+      const line = currentLyrics()?.lyrics?.[Number(message.index)];
       if (line) seekTo(Number(line.lineStartTime) || 0);
       return;
     }
@@ -250,8 +259,11 @@
       state.playing = Boolean(packet.isPlaying);
       sendSync(trackChanged || drift > RESYNC_THRESHOLD_MS);
     }
-    if (trackChanged) renderTrack();
-    else if (artworkChanged) renderArtwork();
+    if (trackChanged) {
+      renderTrack();
+      sendLyrics();
+      renderStatus();
+    } else if (artworkChanged) renderArtwork();
     backdrop?.setPlaying(state.open && state.playing);
     renderPlayState();
   };
@@ -294,7 +306,7 @@
   };
 
   const renderStatus = () => {
-    const packet = state.lyrics;
+    const packet = currentLyrics();
     const count = Array.isArray(packet?.lyrics) ? packet.lyrics.length : 0;
     $("lv-status").textContent = count ? `${packet.source || "lyrics"} · ${count} lines` : packet?.statusMessage || "";
     const translated = Boolean(packet?.lyrics?.some((line) => line.translatedText || line.backgroundTranslatedText));
@@ -378,7 +390,7 @@
     savePrefs();
     translateButton.setAttribute("aria-pressed", String(prefs.translate));
     // Like the app's translate button: ask for translations when the lyrics have none yet.
-    const translated = state.lyrics?.lyrics?.some((line) => line.translatedText || line.backgroundTranslatedText);
+    const translated = currentLyrics()?.lyrics?.some((line) => line.translatedText || line.backgroundTranslatedText);
     if (prefs.translate && !translated && state.trackId) {
       api.command({ type: "lyrics:refresh", immediateTranslation: true, translationLanguage: "English" });
     }
