@@ -1,5 +1,6 @@
 const { EventEmitter } = require("node:events");
 const os = require("node:os");
+const dgram = require("node:dgram");
 const crypto = require("node:crypto");
 const { WebSocket, WebSocketServer } = require("ws");
 const {
@@ -45,19 +46,69 @@ function isAllowedOrigin(origin) {
   }
 }
 
-function getLocalIp() {
-  const interfaces = os.networkInterfaces();
-  for (const values of Object.values(interfaces)) {
-    if (!values) {
-      continue;
-    }
-    for (const iface of values) {
-      if (iface.family === "IPv4" && !iface.internal) {
-        return iface.address;
-      }
+// Adapters that are not the PC's connection to the phone's network: virtual
+// machines, WSL, containers and VPNs.
+const VIRTUAL_ADAPTER =
+  /vethernet|wsl|hyper-v|virtualbox|vbox|vmware|vmnet|docker|veth|br-|tailscale|zerotier|wireguard|openvpn|tap-|tun|utun|loopback|bluetooth/i;
+
+function isPrivateIpv4(address) {
+  const [a, b] = String(address).split(".").map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+// The address the phone should connect to, which goes into the pairing QR
+// code. Windows often lists a virtual or VPN adapter first; the app rejects
+// addresses outside home-network ranges, and a virtual adapter's never connects.
+function pickLocalIp(interfaces, routeAddress = "") {
+  const candidates = [];
+  for (const [name, values] of Object.entries(interfaces || {})) {
+    for (const iface of values || []) {
+      if (iface.family !== "IPv4" && iface.family !== 4) continue;
+      if (iface.internal || String(iface.address).startsWith("169.254.")) continue;
+      candidates.push({ name, address: iface.address });
     }
   }
-  return "127.0.0.1";
+  // The adapter that carries the PC's own traffic is the one on the phone's network.
+  const routed = candidates.find((candidate) => candidate.address === routeAddress);
+  if (routed && isPrivateIpv4(routed.address)) return routed.address;
+  const score = ({ name, address }) =>
+    (isPrivateIpv4(address) ? 4 : 0) +
+    (VIRTUAL_ADAPTER.test(name) ? 0 : 2) +
+    (address.startsWith("192.168.") ? 1 : 0);
+  candidates.sort((first, second) => score(second) - score(first));
+  return candidates[0]?.address || "127.0.0.1";
+}
+
+function getLocalIp(routeAddress) {
+  return pickLocalIp(os.networkInterfaces(), routeAddress);
+}
+
+// Which local address the system routes outside traffic from. Connecting a
+// UDP socket sends nothing; it only picks the route.
+function probeRouteAddress() {
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket("udp4");
+    const done = (address) => {
+      try {
+        socket.close();
+      } catch {
+        // Already closed.
+      }
+      resolve(address);
+    };
+    socket.on("error", () => done(""));
+    try {
+      socket.connect(53, "8.8.8.8", () => {
+        try {
+          done(socket.address().address);
+        } catch {
+          done("");
+        }
+      });
+    } catch {
+      done("");
+    }
+  });
 }
 
 function normalizeRemoteAddress(remoteAddress) {
@@ -117,11 +168,20 @@ function createBridgeServer({
   let localIpCache = "127.0.0.1";
   let localIpCacheAt = 0;
 
+  let routeAddress = "";
+  void probeRouteAddress().then((address) => {
+    routeAddress = address;
+    localIpCacheAt = 0;
+  });
   const getCachedLocalIp = () => {
     const now = Date.now();
     if (now - localIpCacheAt > LOCAL_IP_CACHE_TTL_MS) {
-      localIpCache = getLocalIp();
+      localIpCache = getLocalIp(routeAddress);
       localIpCacheAt = now;
+      // Ready for the next refresh; the status updates every few seconds.
+      void probeRouteAddress().then((address) => {
+        routeAddress = address;
+      });
     }
     return localIpCache;
   };
@@ -269,4 +329,5 @@ function createBridgeServer({
 
 module.exports = {
   createBridgeServer,
+  pickLocalIp,
 };

@@ -300,6 +300,7 @@
                 <div id="local-qr-container" class="qr-container" hidden>
                   <div id="local-qr-canvas" class="qr-canvas"></div>
                   <p class="qr-hint">Scan with KineSync app to connect on this network</p>
+                  <p class="qr-hint" id="local-qr-address"></p>
                 </div>
               </div>
             </div>
@@ -1899,6 +1900,9 @@
           return;
         }
         if (localQrSection) localQrSection.hidden = false;
+        // The phone must reach this address; a wrong adapter shows here.
+        const addressLine = document.getElementById('local-qr-address');
+        if (addressLine) addressLine.textContent = `Address in this code: ${url}`;
         void renderPairingQr(
           localQrCanvas,
           JSON.stringify({ u: url, k: key }),
