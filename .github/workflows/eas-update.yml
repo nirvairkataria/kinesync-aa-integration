@@ -11,8 +11,6 @@ name: Expo update (development)
 
 on:
   push:
-    branches-ignore:
-      - main
     paths:
       - "ExpoLyrics/**"
       - ".github/workflows/eas-update.yml"

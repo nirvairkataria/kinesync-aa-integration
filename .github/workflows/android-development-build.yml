@@ -12,8 +12,6 @@ name: Android development build
 
 on:
   push:
-    branches-ignore:
-      - main
     paths:
       - "ExpoLyrics/package.json"
       - "ExpoLyrics/package-lock.json"
