@@ -66,4 +66,18 @@ for (const file of ['modules/kinesync-video-encoder/android/build.gradle',
   assert.equal(ignored, false, `${file} must not be git-ignored`);
 }
 
-console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven word fill, share buttons.');
+// Android keeps saving to a folder apart from sharing to an app: both are offered there.
+const saving = readFileSync(new URL('../lib/save-to-device.ts', import.meta.url), 'utf8');
+assert.match(saving, /export const CAN_SAVE_TO_DEVICE = Platform\.OS === 'android';/);
+assert.match(saving, /if \(!CAN_SAVE_TO_DEVICE\) return shareFile\(file, delivery\);/, 'iOS keeps its share sheet, which can save to Files');
+assert.match(saving, /\{ text: 'Save to files', onPress: settle\(\(\) => saveFile\(file, delivery\)\) \}/);
+assert.match(saving, /Directory\.pickDirectoryAsync\(lastFolder \?\? undefined\)/, 'the folder picker opens where the last file went');
+const shareScreen = readFileSync(new URL('../components/share/share-lyrics-screen.tsx', import.meta.url), 'utf8');
+assert.match(shareScreen, /\{CAN_SAVE_TO_DEVICE \? <Button[^>]*\n?[^>]*onPress=\{\(\) => void deliver\('save'\)\}/, 'the share screen has a Save button on Android');
+for (const file of ['../app/(tabs)/vault.tsx', '../components/sync-studio/sync-studio-screen.tsx']) {
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  assert.match(source, /await saveOrShareFile\(file, \{ title: 'Export TTML'/, `${file}: TTML export offers saving`);
+  assert.doesNotMatch(source, /shareAsync\(/, `${file}: no share-only TTML export`);
+}
+
+console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven word fill, share buttons, save or share on Android.');

@@ -2,7 +2,6 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { impactAsync, ImpactFeedbackStyle, selectionAsync } from 'expo-haptics';
 import { File, Paths } from 'expo-file-system';
 import { router } from 'expo-router';
-import { shareAsync } from 'expo-sharing';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +14,8 @@ import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { selectLyricsSourceForCurrentTrack } from '@/lib/lyrics-sync';
 import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export';
+import { saveOrShareFile } from '@/lib/save-to-device';
+import { TTML_FILE_MIME } from '@/lib/vault-files';
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
@@ -457,7 +458,7 @@ export default function SyncStudioScreen() {
     file.create({ overwrite: true });
     file.write(lyricsToTtml({ lyrics: output, title: current.title, artist: current.artist, album: current.album,
       durationMs: current.durationMs, spotifyTrackId: current.spotifyTrackId, preserveOriginal: false }));
-    await shareAsync(file.uri, { mimeType: 'application/ttml+xml', UTI: 'public.xml', dialogTitle: 'Export TTML' });
+    await saveOrShareFile(file, { title: 'Export TTML', shareMimeType: 'application/ttml+xml', saveMimeType: TTML_FILE_MIME, UTI: 'public.xml', dialogTitle: 'Export TTML' });
   }, [projectRef]);
 
   const run = (work: () => Promise<void>) => { void work().catch((error) => Alert.alert('Sync Studio', error instanceof Error ? error.message : String(error))); };

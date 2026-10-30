@@ -14,7 +14,7 @@ import { readVaultEntries, saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vau
 export const MAX_TTML_BYTES = 2 * 1024 * 1024;
 // Written as plain data so Android keeps the ".ttml" name as it is (a known
 // XML type can make some folders add ".xml").
-const TTML_FILE_MIME = 'application/octet-stream';
+export const TTML_FILE_MIME = 'application/octet-stream';
 const FOLDER_KEY = 'kinesync_lyrics_folder_v1';
 const UNKNOWN_ARTIST = 'Unknown artist';
 

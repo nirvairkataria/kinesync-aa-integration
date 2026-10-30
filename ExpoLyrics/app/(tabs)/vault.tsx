@@ -1,7 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { File, Paths } from 'expo-file-system';
-import { shareAsync } from 'expo-sharing';
 import { BlurView } from 'expo-blur';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -14,7 +13,8 @@ import { DesktopVaultCatalog } from '@/components/lyrics/desktop-vault-catalog';
 import { Design } from '@/constants/design';
 import { useVaultIncomingShare } from '@/hooks/use-vault-incoming-share';
 import { deleteMobileVaultEntry, readVaultCatalog, getMobileVaultEntry, renameMobileVaultEntry, saveMobileVaultLyrics, type MobileVaultSummary } from '@/lib/mobile-lyrics-vault';
-import { chooseLyricsFolder, exportVaultToFolder, forgetLyricsFolder, getLyricsFolderName, importTtmlFiles, readTtmlDocument, syncLyricsFolder, titleFromFileName, type ImportSummary } from '@/lib/vault-files';
+import { saveOrShareFile } from '@/lib/save-to-device';
+import { chooseLyricsFolder, exportVaultToFolder, TTML_FILE_MIME, forgetLyricsFolder, getLyricsFolderName, importTtmlFiles, readTtmlDocument, syncLyricsFolder, titleFromFileName, type ImportSummary } from '@/lib/vault-files';
 import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export';
 import { assertLyricsExportAllowed } from '@/lib/lyrics-policy';
 import { usePlaybackStore } from '@/store/playback-store';
@@ -129,7 +129,7 @@ export default function VaultScreen() {
             const file = new File(Paths.cache, buildDefaultTtmlFilename(full.track));
             file.create({ overwrite: true });
             file.write(lyricsToTtml({ lyrics: full.lyrics, ...full.track, source: full.originalSource, metadata: full.metadata }));
-            await shareAsync(file.uri, { mimeType: 'application/ttml+xml', UTI: 'public.xml' });
+            await saveOrShareFile(file, { title: 'Export TTML', shareMimeType: 'application/ttml+xml', saveMimeType: TTML_FILE_MIME, UTI: 'public.xml' });
           })}><Ionicons name="share-outline" size={17} color={Design.text} /><Text style={styles.actionText}>Export</Text></Button>
           <Button accessibilityLabel={`Delete ${entry.track.title}`} disabled={busy} style={[styles.songAction, busy && styles.disabled]} onPress={() => Alert.alert('Delete saved lyrics?', `${entry.track.title} will be removed from this device.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => void run(async () => { await deleteMobileVaultEntry(entry.vaultId); }) }])}><Ionicons name="trash-outline" size={17} color="#FF93A4" /><Text style={_stableStyle3}>Delete</Text></Button>
         </View>

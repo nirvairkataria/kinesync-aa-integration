@@ -1,13 +1,14 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { Canvas, Picture, Skia, useImage } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
-import { shareAsync } from 'expo-sharing';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-fonts';
 import { drawCard, prepareCard, type PreparedCard } from '@/components/share/share-card';
 import { makeVideo, savePicture } from '@/components/share/share-export';
+import { File } from 'expo-file-system';
+import { CAN_SAVE_TO_DEVICE, saveFile, shareFile } from '@/lib/save-to-device';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { lyricTextWithRanges } from '@/lib/active-lyric-line';
@@ -80,27 +81,31 @@ export default function ShareLyricsScreen() {
 
   const fullCard = (): PreparedCard | null => fonts ? prepareCard({ ...SIZES[mode], art, logo, ...meta, lines, fonts, mode, animated }) : null;
 
-  const share = async () => {
+  // Make the picture or video, then share it or (Android) save it to a folder.
+  const deliver = async (action: 'share' | 'save') => {
     if (!lines.length || busy) return;
     cancelled.current = false;
     try {
+      let uri: string | null;
       if (mode === 'picture') {
         setBusy({ label: 'Making the picture…', progress: null });
         await new Promise((resolve) => setTimeout(resolve, 30));
         const card = fullCard();
         if (!card) throw new Error('The fonts are still loading. Try again in a moment.');
-        const uri = savePicture(card);
-        setBusy(null);
-        await shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Share lyrics' });
+        uri = savePicture(card);
       } else {
         setBusy({ label: 'Making the video…', progress: 0 });
         await new Promise((resolve) => setTimeout(resolve, 30));
         const card = fullCard();
         if (!card) throw new Error('The fonts are still loading. Try again in a moment.');
-        const uri = await makeVideo(card, lines, (progress) => setBusy({ label: 'Making the video…', progress }), () => cancelled.current);
-        setBusy(null);
-        if (uri) await shareAsync(uri, { mimeType: 'video/mp4', dialogTitle: 'Share lyrics video' });
+        uri = await makeVideo(card, lines, (progress) => setBusy({ label: 'Making the video…', progress }), () => cancelled.current);
       }
+      setBusy(null);
+      if (!uri) return;
+      const mimeType = mode === 'picture' ? 'image/png' : 'video/mp4';
+      const delivery = { title: mode === 'picture' ? 'Lyrics picture' : 'Lyrics video', shareMimeType: mimeType, saveMimeType: mimeType,
+        dialogTitle: mode === 'picture' ? 'Share lyrics' : 'Share lyrics video' };
+      await (action === 'save' ? saveFile(new File(uri), delivery) : shareFile(new File(uri), delivery));
     } catch (error) {
       setBusy(null);
       Alert.alert(mode === 'picture' ? 'Picture not made' : 'Video not made', error instanceof Error ? error.message : String(error));
@@ -144,7 +149,12 @@ export default function ShareLyricsScreen() {
         <Switch value={animated} onValueChange={setAnimated} disabled={busy != null} accessibilityLabel="Animated words" />
       </View> : null}
       <View style={styles.actions}>
-        <Button style={[styles.primary, styles.flex, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null} onPress={() => void share()}>
+        {CAN_SAVE_TO_DEVICE ? <Button style={[styles.secondary, styles.saveButton, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null}
+          onPress={() => void deliver('save')} accessibilityLabel={mode === 'picture' ? 'Save picture to files' : 'Make and save video to files'}>
+          <Ionicons name="download-outline" size={18} color={Design.text} />
+          <Text style={styles.buttonText}>Save</Text>
+        </Button> : null}
+        <Button style={[styles.primary, styles.flex, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null} onPress={() => void deliver('share')}>
           <Ionicons name="share-outline" size={18} color={Design.accentInk} />
           <Text style={styles.primaryText}>{mode === 'picture' ? 'Share picture' : 'Make and share video'}</Text>
         </Button>
@@ -192,7 +202,8 @@ const styles = StyleSheet.create({
   hint: { color: Design.muted, fontSize: 13, textAlign: 'center', paddingHorizontal: 16 },
   option: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 8 },
   optionText: { color: Design.text, fontSize: 14, fontWeight: '600' },
-  actions: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 10 },
+  actions: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
+  saveButton: { minHeight: 48, flexDirection: 'row', gap: 7, paddingHorizontal: 16, borderRadius: 16 },
   primary: { minHeight: 48, paddingHorizontal: 14, borderRadius: 16, backgroundColor: Design.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   primaryText: { color: Design.accentInk, fontSize: 14, fontWeight: '700' },
   secondary: { minHeight: 44, paddingHorizontal: 18, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: Design.border, alignItems: 'center', justifyContent: 'center' },
