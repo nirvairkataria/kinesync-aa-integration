@@ -94,5 +94,16 @@ function load(contents, dependencies) {
   const row = (frame, time) => { const p = pixels(frame, time); let lit = 0; for (let x = 0; x < frame.width; x++) if (p.at(x, lastLineY)[0] > 150) lit++; return lit; };
   assert.ok(row(share.cardFrame(video('stay')), 11500) > 20, 'stay: the last line is where it started');
   assert.equal(row(share.cardFrame(scrolling), 11500), 0, 'scroll: the last line has moved up to the top');
-  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines.');
+  // Next lines only: three short lines at a time, so the lyrics take less room, and the window moves with the song.
+  const windowed = card({ mode: 'video', width: 720, maxHeight: 1280, flow: 'stay', nextOnly: true, animated: false });
+  assert.deepEqual(windowed.windowEnds, [2, 3, 3, 3], 'each line shows with the next two that fit');
+  assert.ok(windowed.height < video('stay').height, 'the lyrics take less room than all the lines');
+  // On a clear background every drawn line shows in the alpha channel, sung or not.
+  const drawn = (options) => { const p = pixels(share.cardFrame(card({ mode: 'video', width: 720, maxHeight: 1280, animated: false, clear: true, details: false, ...options })), 500);
+    let count = 0; for (let i = 3; i < p.data.length; i += 4) if (p.data[i] > 60) count++; return count; };
+  const all = drawn({ flow: 'stay' });
+  const next = drawn({ flow: 'stay', nextOnly: true });
+  assert.ok(next < all * 0.9 && next > all * 0.5, 'before the song moves on, three of the four lines show');
+  assert.equal(share.cardLook({ background: 'photo', details: false, flow: 'scroll', nextOnly: true }, 'photo').nextOnly, false, 'next lines only goes with lines that stay');
+  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only.');
 })().catch((error) => { console.error(error); process.exit(1); });

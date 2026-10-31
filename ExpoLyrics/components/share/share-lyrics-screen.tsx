@@ -74,7 +74,7 @@ export default function ShareLyricsScreen() {
   const preview = useMemo(() => fonts && lines.length
     ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions }) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow]);
+  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly]);
   const previewFrame = useMemo(() => preview ? shareFrame(preview, background, photo, placement, boxOf(PREVIEW)) : null,
     [preview, background, photo, placement]);
 
@@ -233,6 +233,13 @@ export default function ShareLyricsScreen() {
               () => setLook((current) => ({ ...current, flow: value }))))}
           </View>
         </View>
+        {look.flow === 'stay' ? <View style={styles.option}>
+          <Text style={[styles.optionText, styles.flex]}>Show</Text>
+          <View style={styles.segment}>
+            {([false, true] as const).map((value) => segment(String(value), String(look.nextOnly), value ? 'Next lines' : 'All lines',
+              () => setLook((current) => ({ ...current, nextOnly: value }))))}
+          </View>
+        </View> : null}
         <View style={styles.option}>
           <Text style={[styles.optionText, styles.flex]}>Animated words (like the player)</Text>
           <Switch value={animated} onValueChange={setAnimated} disabled={busy != null} accessibilityLabel="Animated words" />

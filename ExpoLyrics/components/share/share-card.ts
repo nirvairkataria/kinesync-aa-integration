@@ -45,6 +45,12 @@ export type ShareCardInput = {
   details?: boolean;
   /** Video only: 'stay' keeps every line on the card; 'scroll' moves each sung line up and away, as the player does. */
   flow?: ShareFlow;
+  /**
+   * Video only: show just the current line and the next one or two (as many
+   * as fit in about three rows). Lines move up as they are sung and the next
+   * fade in, so the lyrics take little room, on a photo especially.
+   */
+  nextOnly?: boolean;
 };
 export type ShareFlow = 'stay' | 'scroll';
 
@@ -78,6 +84,9 @@ export type PreparedCard = {
   items: PreparedLine[];
   clear: boolean;
   flow: ShareFlow;
+  nextOnly: boolean;
+  /** Next lines only: for each line, the last line shown with it. */
+  windowEnds: number[];
 };
 
 const FAMILY = ['SF Pro Display'];
@@ -288,23 +297,50 @@ export function prepareCard(input: ShareCardInput): PreparedCard | null {
   const { s, pad, lyricsTop, footerSpace } = frame(width, input.details !== false);
   const textWidth = width - pad * 2;
   const room = maxHeight - lyricsTop - footerSpace;
-  // Every picked line stays on the card: shrink until they fit, right under the header.
+  const nextOnly = input.mode === 'video' && Boolean(input.nextOnly);
   let items = layoutLines(input, 72 * s, textWidth, s);
-  for (let size = 68 * s; size >= 36 * s; size -= 4 * s) {
-    const last = items.at(-1);
-    if (!last || last.top + last.height <= room) break;
-    items = layoutLines(input, size, textWidth, s);
+  // Every picked line stays on the card: shrink until they fit, right under the header.
+  // Next lines only: a few lines at a time, so the full size always fits.
+  if (!nextOnly) {
+    for (let size = 68 * s; size >= 36 * s; size -= 4 * s) {
+      const last = items.at(-1);
+      if (!last || last.top + last.height <= room) break;
+      items = layoutLines(input, size, textWidth, s);
+    }
   }
+  const windowEnds = nextOnly ? lineWindows(items, NEXT_ROWS * 72 * s * 1.2 + (NEXT_ROWS - 1) * 36 * s) : [];
   const last = items.at(-1);
+  const content = nextOnly
+    ? Math.max(0, ...windowEnds.map((end, start) => items[end].top + items[end].height - items[start].top))
+    : last ? last.top + last.height : 0;
   // As tall as the content; a multiple of 16 so every video encoder takes it.
-  const height = Math.min(maxHeight, roundUp16(lyricsTop + (last ? last.top + last.height : 0) + footerSpace));
+  const height = Math.min(maxHeight, roundUp16(lyricsTop + content + footerSpace));
   const surface = Skia.Surface.Make(width, height);
   if (!surface) return null;
   drawBackdrop(surface.getCanvas(), input, height);
   surface.flush();
   const background = surface.makeImageSnapshot();
   return { width, height, mode: input.mode, background, area: { top: lyricsTop, left: pad, height: height - lyricsTop - footerSpace }, items,
-    clear: Boolean(input.clear), flow: input.mode === 'video' ? input.flow ?? 'stay' : 'stay' };
+    clear: Boolean(input.clear), flow: input.mode === 'video' ? input.flow ?? 'stay' : 'stay', nextOnly, windowEnds };
+}
+
+/** Next lines only: about this many rows of lyrics on screen at once. */
+const NEXT_ROWS = 3;
+
+/** For each line, the last of the lines after it that fit with it in `budget` (at least the line itself). */
+function lineWindows(items: Pick<PreparedLine, 'top' | 'height'>[], budget: number) {
+  return items.map((item, start) => {
+    let end = start;
+    while (end + 1 < items.length && items[end + 1].top + items[end + 1].height - item.top <= budget) end++;
+    return end;
+  });
+}
+
+/** The line being sung (or last sung) at `time`, -1 before the first. */
+function currentLine(card: Pick<PreparedCard, 'items'>, time: number) {
+  let index = -1;
+  for (let i = 0; i < card.items.length; i++) if (time >= card.items[i].line.start) index = i;
+  return index;
 }
 
 const SCROLL_MS = 450;
@@ -315,8 +351,7 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3;
  * the list glides so that line sits at the top of the lyrics area.
  */
 export function scrollOffset(card: Pick<PreparedCard, 'items'>, time: number) {
-  let index = -1;
-  for (let i = 0; i < card.items.length; i++) if (time >= card.items[i].line.start) index = i;
+  const index = currentLine(card, time);
   if (index <= 0) return 0;
   const from = card.items[index - 1].top;
   const to = card.items[index].top;
@@ -398,21 +433,32 @@ function drawLyrics(canvas: SkCanvas, card: PreparedCard, time: number | null) {
   // as it is sung, then stays half lit, so the highlight moves down the card.
   // 'scroll': the current line glides to the top and sung lines leave the
   // area, as in the player.
-  const scroll = card.flow === 'scroll' ? scrollOffset(card, time) : 0;
+  // Next lines only: the lines move like 'scroll', and only the current window shows.
+  const moving = card.flow === 'scroll' || card.nextOnly;
+  const scroll = moving ? scrollOffset(card, time) : 0;
+  const current = currentLine(card, time);
+  const shown = (index: number, at: number) => index >= Math.max(0, at) && index <= card.windowEnds[Math.max(0, at)];
+  const glide = current > 0 ? easeOut(clamp01((time - card.items[current].line.start) / SCROLL_MS)) : 1;
   // Without the card behind them, unsung lines need more light to read on a bright photo.
   const dim = card.clear ? CLEAR_DIM : DIM;
-  if (scroll) {
+  if (moving) {
     canvas.save();
-    canvas.clipRect(Skia.XYWHRect(0, top - card.width * 0.02, card.width, card.area.height + card.width * 0.04), ClipOp.Intersect, true);
+    // Room around the lyrics (the gaps above and below them) for lines to fade in and out while they move.
+    const margin = card.width * 0.055;
+    canvas.clipRect(Skia.XYWHRect(0, top - margin, card.width, card.area.height + margin * 2), ClipOp.Intersect, true);
   }
-  for (const item of card.items) {
+  card.items.forEach((item, index) => {
     const y = top + item.top - scroll;
     // A scrolled-away line fades as it leaves.
     const leaving = scroll ? clamp01((scroll - item.top) / Math.max(1, item.height)) : 0;
-    if (leaving >= 1 || y > top + card.area.height) continue;
-    if (leaving > 0) {
+    // Next lines only: a line joining the window fades in as the lines move up.
+    const entering = !card.nextOnly || index < current ? 1 : !shown(index, current) ? 0
+      : current > 0 && !shown(index, current - 1) ? glide : 1;
+    const fade = (1 - leaving) * entering;
+    if (fade <= 0 || y > top + card.area.height) return;
+    if (fade < 1) {
       const paint = Skia.Paint();
-      paint.setAlphaf(1 - leaving);
+      paint.setAlphaf(fade);
       canvas.saveLayer(paint);
     }
     const started = time >= item.line.start;
@@ -432,9 +478,9 @@ function drawLyrics(canvas: SkCanvas, card: PreparedCard, time: number | null) {
     for (const extra of item.extras) {
       withAlpha(canvas, dim + (0.7 - dim) * (started ? lit : 0), () => extra.paragraph.paint(canvas, left, y + extra.y));
     }
-    if (leaving > 0) canvas.restore();
-  }
-  if (scroll) canvas.restore();
+    if (fade < 1) canvas.restore();
+  });
+  if (moving) canvas.restore();
 }
 
 /** A finished frame as an image (PNG export, transparent where nothing is drawn). */

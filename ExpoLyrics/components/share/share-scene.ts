@@ -42,8 +42,10 @@ export type ShareLook = {
   details: boolean;
   /** Video lines that stay, or that scroll away once sung. */
   flow: ShareFlow;
+  /** With lines that stay: show only the current line and the next one or two, so the lyrics cover less of a photo. */
+  nextOnly: boolean;
 };
-export const DEFAULT_LOOK: ShareLook = { background: 'card', details: true, flow: 'stay' };
+export const DEFAULT_LOOK: ShareLook = { background: 'card', details: true, flow: 'stay', nextOnly: false };
 
 /** A video has no transparency, so a clear background falls back to the card there; a photo needs a photo. */
 export function effectiveBackground(look: ShareLook, mode: 'picture' | 'video', photo: SkImage | null): ShareBackground {
@@ -54,7 +56,7 @@ export function effectiveBackground(look: ShareLook, mode: 'picture' | 'video', 
 
 /** The card options for a look: everything but the card background draws the lyrics alone. */
 export const cardLook = (look: ShareLook, background: ShareBackground) =>
-  ({ clear: background !== 'card', details: look.details, flow: look.flow });
+  ({ clear: background !== 'card', details: look.details, flow: look.flow, nextOnly: look.flow === 'stay' && look.nextOnly });
 
 /** The frame to preview or export: the card itself, or the card over the photo. */
 export function shareFrame(card: PreparedCard, background: ShareBackground, photo: SkImage | null, placement: StickerPlacement, box: Size): ShareFrame {

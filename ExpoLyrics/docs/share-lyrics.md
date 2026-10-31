@@ -40,6 +40,10 @@ next to it saves the file to a folder you pick instead.
 - **Lines** (video): **Stay** keeps every line in place and lights them in
   turn, as before. **Scroll** moves each line to the top as it starts, and
   sung lines leave, as in the player.
+  - **Show** (with Stay): **All lines**, or **Next lines**: only the current
+    line and the next one or two (as many as fit in about three rows). As a
+    line ends the lines move up, the sung one fades out and the next fades
+    in, so the lyrics cover little of a photo.
 
 ## Where things are
 
@@ -50,10 +54,10 @@ restyled or replaced without touching it:
   fractions of the picture (`moveSticker`, `resizeSticker` and
   `clampPlacement` for any control: drag, pinch, buttons, presets).
 - `components/share/share-scene.ts`: the look (`ShareLook`: background,
-  details, flow) and `shareFrame`, which gives the card or the card over a
+  details, flow, next lines only) and `shareFrame`, which gives the card or the card over a
   photo.
-- `components/share/share-card.ts`: the card itself (`clear`, `details` and
-  `flow` options) and `ShareFrame`, the one shape the preview and both
+- `components/share/share-card.ts`: the card itself (`clear`, `details`,
+  `flow` and `nextOnly` options) and `ShareFrame`, the one shape the preview and both
   exports draw.
 - `lib/share/pick-photo.ts`: choosing the photo.
 - `components/share/share-lyrics-screen.tsx`: the controls.
