@@ -66,6 +66,23 @@ for (const file of ['modules/kinesync-video-encoder/android/build.gradle',
   assert.equal(ignored, false, `${file} must not be git-ignored`);
 }
 
+// Lyrics over a photo: placement as fractions of the picture, kept inside it.
+const P = await load('lib/share/sticker-placement.ts');
+assert.deepEqual(P.sceneSize({ width: 3000, height: 4000 }, { width: 1080, height: 1920 }), { width: 1072, height: 1440 },
+  'a portrait photo keeps its shape inside the box, sides in steps of 16');
+assert.deepEqual(P.sceneSize({ width: 4000, height: 3000 }, { width: 720, height: 1280 }), { width: 960, height: 720 },
+  'a landscape photo turns the box on its side');
+assert.deepEqual(P.sceneSize({ width: 400, height: 300 }, { width: 1080, height: 1920 }), { width: 400, height: 288 }, 'a small photo is not enlarged');
+const scene = { width: 1000, height: 1000 };
+const tall = { width: 1080, height: 1920 };
+const fitted = P.clampPlacement({ x: 0.5, y: 0.5, scale: 1 }, scene, tall);
+assert.ok(fitted.scale * scene.width * tall.height / tall.width <= scene.height * 0.96 + 1e-9, 'a tall card shrinks to fit the picture');
+const corner = P.stickerRect({ x: 1, y: 1, scale: 0.5 }, scene, { width: 1000, height: 500 });
+assert.deepEqual(corner, { x: 500, y: 750, width: 500, height: 250 }, 'dragged past the corner, the lyrics stop at the edge');
+assert.equal(P.resizeSticker({ x: 0.5, y: 0.5, scale: 0.5 }, 0.1, scene, { width: 1000, height: 500 }).scale, P.MIN_STICKER_SCALE);
+const moved = P.moveSticker({ x: 0.5, y: 0.5, scale: 0.5 }, 100, -50, scene, { width: 1000, height: 500 });
+assert.deepEqual([moved.x, moved.y], [0.6, 0.45], 'a drag in picture pixels moves the lyrics by the same share');
+
 // Android keeps saving to a folder apart from sharing to an app: both are offered there.
 const saving = readFileSync(new URL('../lib/save-to-device.ts', import.meta.url), 'utf8');
 assert.match(saving, /export const CAN_SAVE_TO_DEVICE = Platform\.OS === 'android';/);
@@ -80,4 +97,4 @@ for (const file of ['../app/(tabs)/vault.tsx', '../components/sync-studio/sync-s
   assert.doesNotMatch(source, /shareAsync\(/, `${file}: no share-only TTML export`);
 }
 
-console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven word fill, share buttons, save or share on Android.');
+console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven word fill, share buttons, save or share on Android, lyrics placed on a photo.');

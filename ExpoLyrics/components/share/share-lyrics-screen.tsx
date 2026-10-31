@@ -1,11 +1,13 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { Canvas, Picture, Skia, useImage } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-fonts';
-import { drawCard, prepareCard, type PreparedCard } from '@/components/share/share-card';
+import { prepareCard, type ShareFlow } from '@/components/share/share-card';
+import { cardLook, DEFAULT_LOOK, effectiveBackground, photoSceneSize, shareFrame, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
 import { makeVideo, savePicture } from '@/components/share/share-export';
 import { File } from 'expo-file-system';
 import { CAN_SAVE_TO_DEVICE, saveFile, shareFile } from '@/lib/save-to-device';
@@ -14,18 +16,29 @@ import { Design } from '@/constants/design';
 import { lyricTextWithRanges } from '@/lib/active-lyric-line';
 import { MAX_VIDEO_MS, shareLines, videoWindow } from '@/lib/share/share-timeline';
 import { canMakeVideo } from '@/lib/share/video-encoder';
+import { pickSharePhoto } from '@/lib/share/pick-photo';
+import { DEFAULT_PLACEMENT, moveSticker, resizeSticker, type StickerPlacement } from '@/lib/share/sticker-placement';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type Mode = 'picture' | 'video';
 /** Up to story-shaped: 1080 wide pictures, 720 wide videos (smaller files, quick to make). The height follows the lyrics. */
 const SIZES = { picture: { width: 1080, maxHeight: 1920 }, video: { width: 720, maxHeight: 1280 } } as const;
 const PREVIEW = { width: 540, maxHeight: 960 };
+type IconName = ComponentProps<typeof Ionicons>['name'];
+const boxOf = (size: { width: number; maxHeight: number }) => ({ width: size.width, height: size.maxHeight });
+const BACKGROUNDS: { value: ShareBackground; label: string; icon: IconName }[] = [
+  { value: 'card', label: 'Card', icon: 'albums-outline' },
+  { value: 'photo', label: 'Photo', icon: 'image-outline' },
+  { value: 'clear', label: 'Clear', icon: 'grid-outline' },
+];
 const LOGO = require('@/assets/images/share-logo.png');
 const DEFAULT_LINES = 4;
 
 /**
  * Share lyrics as a picture or a silent video: pick the lines (tap the first
- * and the last), see the card, then share it through the system share sheet.
+ * and the last), choose how it looks (on the card, over a photo of your own,
+ * or on a clear background; with or without the song details; in videos, lines
+ * that stay or scroll), then share or save it.
  */
 export default function ShareLyricsScreen() {
   const params = useLocalSearchParams<{ line?: string; art?: string }>();
@@ -43,6 +56,10 @@ export default function ShareLyricsScreen() {
     const from = Math.max(0, Math.min(lyrics.length - 1, Number(params.line) || 0));
     return { from, to: Math.min(lyrics.length - 1, from + DEFAULT_LINES - 1) };
   });
+  const [look, setLook] = useState<ShareLook>(DEFAULT_LOOK);
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const photo = useImage(photoUri);
+  const [placement, setPlacement] = useState<StickerPlacement>(DEFAULT_PLACEMENT);
   const [busy, setBusy] = useState<{ label: string; progress: number | null } | null>(null);
   const cancelled = useRef(false);
 
@@ -51,11 +68,15 @@ export default function ShareLyricsScreen() {
   const tooLong = clip.durationMs > MAX_VIDEO_MS;
   const meta = { title: track?.title ?? '', artist: track?.artist ?? '' };
 
+  const background = effectiveBackground(look, mode, photo);
+  const cardOptions = cardLook(look, background);
   // The preview is a half-size card; exports are made at full size when asked.
   const preview = useMemo(() => fonts && lines.length
-    ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated }) : null,
+    ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions }) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist]);
+  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow]);
+  const previewFrame = useMemo(() => preview ? shareFrame(preview, background, photo, placement, boxOf(PREVIEW)) : null,
+    [preview, background, photo, placement]);
 
   // Video preview: loop the clip in real time.
   const [clock, setClock] = useState(0);
@@ -66,20 +87,55 @@ export default function ShareLyricsScreen() {
     return () => clearInterval(timer);
   }, [mode, lines.length, clip.durationMs, busy]);
 
-  // The preview keeps the card's own shape (as tall as its lyrics, up to 9:16).
-  const aspect = preview ? preview.height / preview.width : 16 / 9;
-  const previewWidth = Math.min(screenWidth - 32, (screenHeight * 0.46) / aspect);
+  // The preview keeps the picture's own shape (the card's, or the photo's).
+  const aspect = previewFrame ? previewFrame.height / previewFrame.width : 16 / 9;
+  const previewWidth = Math.min(screenWidth - 32, (screenHeight * 0.42) / aspect);
   const previewHeight = previewWidth * aspect;
   const picture = useMemo(() => {
-    if (!preview) return null;
+    if (!previewFrame) return null;
     const recorder = Skia.PictureRecorder();
     const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, previewWidth, previewHeight));
-    canvas.scale(previewWidth / preview.width, previewHeight / preview.height);
-    drawCard(canvas, preview, mode === 'video' ? clip.start + clock : null);
+    canvas.scale(previewWidth / previewFrame.width, previewHeight / previewFrame.height);
+    previewFrame.draw(canvas, mode === 'video' ? clip.start + clock : null);
     return recorder.finishRecordingAsPicture();
-  }, [preview, previewWidth, previewHeight, mode, clip.start, clock]);
+  }, [previewFrame, previewWidth, previewHeight, mode, clip.start, clock]);
 
-  const fullCard = (): PreparedCard | null => fonts ? prepareCard({ ...SIZES[mode], art, logo, ...meta, lines, fonts, mode, animated }) : null;
+  // On a photo: drag the lyrics to move them, pinch to resize them.
+  const gestureStart = useRef(placement);
+  const placing = useMemo(() => {
+    const scene = preview && photo ? photoSceneSize(photo, boxOf(PREVIEW)) : null;
+    const toScene = scene ? scene.width / previewWidth : 1;
+    const pan = Gesture.Pan().runOnJS(true).enabled(scene != null && busy == null)
+      .onStart(() => { gestureStart.current = placement; })
+      .onUpdate((event) => { if (scene && preview) setPlacement(moveSticker(gestureStart.current, event.translationX * toScene, event.translationY * toScene, scene, preview)); });
+    const pinch = Gesture.Pinch().runOnJS(true).enabled(scene != null && busy == null)
+      .onStart(() => { gestureStart.current = placement; })
+      .onUpdate((event) => { if (scene && preview) setPlacement((current) => resizeSticker({ ...current, scale: gestureStart.current.scale }, event.scale, scene, preview)); });
+    return Gesture.Simultaneous(pan, pinch);
+  }, [preview, photo, previewWidth, busy, placement]);
+
+  const choosePhoto = async () => {
+    try {
+      const uri = await pickSharePhoto();
+      if (!uri) return;
+      setPhotoUri(uri);
+      setPlacement(DEFAULT_PLACEMENT);
+      setLook((current) => ({ ...current, background: 'photo' }));
+    } catch (error) {
+      Alert.alert('Photo not opened', error instanceof Error ? error.message : String(error));
+    }
+  };
+  const chooseBackground = (value: ShareBackground) => {
+    if (value === 'photo' && !photoUri) { void choosePhoto(); return; }
+    setLook((current) => ({ ...current, background: value }));
+  };
+
+  /** The full-size frame to export, built only when asked. */
+  const fullFrame = () => {
+    if (!fonts) return null;
+    const card = prepareCard({ ...SIZES[mode], art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions });
+    return card ? shareFrame(card, background, photo, placement, boxOf(SIZES[mode])) : null;
+  };
 
   // Make the picture or video, then share it or (Android) save it to a folder.
   const deliver = async (action: 'share' | 'save') => {
@@ -90,15 +146,15 @@ export default function ShareLyricsScreen() {
       if (mode === 'picture') {
         setBusy({ label: 'Making the picture…', progress: null });
         await new Promise((resolve) => setTimeout(resolve, 30));
-        const card = fullCard();
-        if (!card) throw new Error('The fonts are still loading. Try again in a moment.');
-        uri = savePicture(card);
+        const frame = fullFrame();
+        if (!frame) throw new Error('The fonts are still loading. Try again in a moment.');
+        uri = savePicture(frame);
       } else {
         setBusy({ label: 'Making the video…', progress: 0 });
         await new Promise((resolve) => setTimeout(resolve, 30));
-        const card = fullCard();
-        if (!card) throw new Error('The fonts are still loading. Try again in a moment.');
-        uri = await makeVideo(card, lines, (progress) => setBusy({ label: 'Making the video…', progress }), () => cancelled.current);
+        const frame = fullFrame();
+        if (!frame) throw new Error('The fonts are still loading. Try again in a moment.');
+        uri = await makeVideo(frame, lines, (progress) => setBusy({ label: 'Making the video…', progress }), () => cancelled.current);
       }
       setBusy(null);
       if (!uri) return;
@@ -122,32 +178,66 @@ export default function ShareLyricsScreen() {
       : videoUnavailable ? 'Video sharing needs the latest app build on this phone.'
         : tooLong ? `That is ${(clip.durationMs / 1000).toFixed(0)} s. Videos can be up to ${MAX_VIDEO_MS / 1000} s: pick fewer lines.`
           : `${(clip.durationMs / 1000).toFixed(1)} s video, no sound. Tap the first and last line you want.`;
+  const lookHint = background === 'photo' ? 'Drag the lyrics to move them, pinch to resize.'
+    : look.background === 'clear' && mode === 'video' ? 'Videos cannot be transparent: the card is used.'
+      : background === 'clear' ? 'A transparent PNG, to place on anything.' : null;
+
+  const segment = <T extends string>(value: T, current: T, label: string, onPress: () => void, icon?: IconName) =>
+    <Pressable key={value} onPress={onPress} disabled={busy != null}
+      style={[styles.segmentItem, current === value && styles.segmentActive]} accessibilityRole="button" accessibilityState={{ selected: current === value }}>
+      {icon ? <Ionicons name={icon} size={15} color={current === value ? Design.accentInk : Design.text} /> : null}
+      <Text style={[styles.segmentText, current === value && styles.segmentTextActive]}>{label}</Text>
+    </Pressable>;
 
   return <View style={styles.screen}><SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
     <View style={styles.header}>
       <Button style={styles.iconButton} onPress={() => router.back()} accessibilityLabel="Back"><Ionicons name="chevron-back" size={22} color={Design.text} /></Button>
       <Text style={[styles.title, styles.flex]} numberOfLines={1}>Share lyrics</Text>
       <View style={styles.segment}>
-        {(['picture', 'video'] as const).map((value) => <Pressable key={value} onPress={() => setMode(value)} disabled={busy != null}
-          style={[styles.segmentItem, mode === value && styles.segmentActive]} accessibilityRole="button" accessibilityState={{ selected: mode === value }}>
-          <Ionicons name={value === 'picture' ? 'image-outline' : 'videocam-outline'} size={15} color={mode === value ? Design.accentInk : Design.text} />
-          <Text style={[styles.segmentText, mode === value && styles.segmentTextActive]}>{value === 'picture' ? 'Picture' : 'Video'}</Text>
-        </Pressable>)}
+        {(['picture', 'video'] as const).map((value) => segment(value, mode, value === 'picture' ? 'Picture' : 'Video', () => setMode(value),
+          value === 'picture' ? 'image-outline' : 'videocam-outline'))}
       </View>
     </View>
 
     {!lyrics.length ? <View style={styles.empty}><Text style={styles.hint}>Play a song with lyrics first.</Text></View> : <>
       <View style={styles.previewWrap}>
-        <View style={[styles.preview, { width: previewWidth, height: previewHeight }]}>
-          {picture ? <Canvas style={{ width: previewWidth, height: previewHeight }}><Picture picture={picture} /></Canvas>
-            : <ActivityIndicator color={Design.text} />}
+        <GestureDetector gesture={placing}>
+          <View style={[styles.preview, background !== 'card' && styles.previewClear, { width: previewWidth, height: previewHeight }]}>
+            {picture ? <Canvas style={{ width: previewWidth, height: previewHeight }}><Picture picture={picture} /></Canvas>
+              : <ActivityIndicator color={Design.text} />}
+          </View>
+        </GestureDetector>
+      </View>
+      <Text style={styles.hint}>{lookHint ?? hint}</Text>
+      <View style={styles.option}>
+        <Text style={[styles.optionText, styles.flex]}>Background</Text>
+        <View style={styles.segment}>
+          {BACKGROUNDS.map(({ value, label, icon }) => segment(value, look.background, label, () => chooseBackground(value), icon))}
         </View>
       </View>
-      <Text style={styles.hint}>{hint}</Text>
-      {mode === 'video' ? <View style={styles.option}>
-        <Text style={[styles.optionText, styles.flex]}>Animated words (like the player)</Text>
-        <Switch value={animated} onValueChange={setAnimated} disabled={busy != null} accessibilityLabel="Animated words" />
+      {look.background === 'photo' && photoUri ? <View style={styles.option}>
+        <Text style={[styles.optionText, styles.flex]}>Your photo</Text>
+        <Button style={styles.smallButton} onPress={() => void choosePhoto()} disabled={busy != null} accessibilityLabel="Choose another photo">
+          <Ionicons name="images-outline" size={15} color={Design.text} /><Text style={styles.buttonText}>Change</Text>
+        </Button>
       </View> : null}
+      <View style={styles.option}>
+        <Text style={[styles.optionText, styles.flex]}>Cover art and title</Text>
+        <Switch value={look.details} onValueChange={(details) => setLook((current) => ({ ...current, details }))} disabled={busy != null} accessibilityLabel="Cover art and title" />
+      </View>
+      {mode === 'video' ? <>
+        <View style={styles.option}>
+          <Text style={[styles.optionText, styles.flex]}>Lines</Text>
+          <View style={styles.segment}>
+            {(['stay', 'scroll'] as ShareFlow[]).map((value) => segment(value, look.flow, value === 'stay' ? 'Stay' : 'Scroll',
+              () => setLook((current) => ({ ...current, flow: value }))))}
+          </View>
+        </View>
+        <View style={styles.option}>
+          <Text style={[styles.optionText, styles.flex]}>Animated words (like the player)</Text>
+          <Switch value={animated} onValueChange={setAnimated} disabled={busy != null} accessibilityLabel="Animated words" />
+        </View>
+      </> : null}
       <View style={styles.actions}>
         {CAN_SAVE_TO_DEVICE ? <Button style={[styles.secondary, styles.saveButton, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null}
           onPress={() => void deliver('save')} accessibilityLabel={mode === 'picture' ? 'Save picture to files' : 'Make and save video to files'}>
@@ -199,8 +289,12 @@ const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   previewWrap: { alignItems: 'center', paddingVertical: 8 },
   preview: { borderRadius: 18, overflow: 'hidden', backgroundColor: Design.surface, alignItems: 'center', justifyContent: 'center' },
+  // A lighter backdrop shows where a clear picture is transparent.
+  previewClear: { backgroundColor: 'rgba(255,255,255,0.14)' },
+  smallButton: { minHeight: 34, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: Design.border },
   hint: { color: Design.muted, fontSize: 13, textAlign: 'center', paddingHorizontal: 16 },
-  option: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 8 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingTop: 8 },
   optionText: { color: Design.text, fontSize: 14, fontWeight: '600' },
   actions: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
   saveButton: { minHeight: 48, flexDirection: 'row', gap: 7, paddingHorizontal: 16, borderRadius: 16 },

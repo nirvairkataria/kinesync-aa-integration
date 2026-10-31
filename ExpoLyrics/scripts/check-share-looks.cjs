@@ -1,0 +1,98 @@
+/* global __dirname */
+// Share looks drawn with Skia's real CPU backend (CanvasKit): clear backgrounds,
+// the song details on and off, lyrics over a photo, and lines that scroll away.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { buildSync } = require('esbuild');
+const CanvasKitInit = require('canvaskit-wasm/bin/full/canvaskit.js');
+const root = path.resolve(__dirname, '..');
+
+// React Native pieces the card's shared lyric modules import but never call here.
+const stub = new Proxy(function stub() {}, { get: (_, key) => (key === '__esModule' ? false : stub), apply: () => stub, construct: () => stub });
+const react = { memo: (fn) => fn, createContext: () => ({}), useMemo: (fn) => fn(), useCallback: (fn) => fn, useRef: (value) => ({ current: value }),
+  useState: (value) => [value, () => {}], useEffect: () => {}, useContext: () => null };
+
+function load(contents, dependencies) {
+  const source = buildSync({
+    stdin: { contents, resolveDir: root, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, logLevel: 'silent',
+    external: ['@shopify/react-native-skia', 'react', 'react/jsx-runtime', 'react-native', 'react-native-*', 'expo-*', '@shopify/flash-list'],
+  }).outputFiles[0].text;
+  const module = { exports: {} };
+  const requireDependency = (name) => Object.hasOwn(dependencies, name) ? dependencies[name]
+    : /^(react-native|expo-|@shopify\/flash-list)/.test(name) ? stub : require(name);
+  // The same JavaScript realm as CanvasKit, which checks arrays with instanceof.
+  vm.runInThisContext(`(function (module, exports, require) {${source}\n})`)(module, module.exports, requireDependency);
+  return module.exports;
+}
+
+(async () => {
+  const kit = await CanvasKitInit({ locateFile: (file) => path.join(path.dirname(require.resolve('canvaskit-wasm/bin/full/canvaskit.js')), file) });
+  const adapter = load(['export { JsiSkApi } from "./node_modules/@shopify/react-native-skia/src/skia/web/JsiSkia";',
+    'export * from "./node_modules/@shopify/react-native-skia/src/skia/types";'].join('\n'), {});
+  const Skia = adapter.JsiSkApi(kit);
+  const share = load(['export * from "./components/share/share-card";', 'export * from "./components/share/share-scene";',
+    'export * from "./lib/share/share-timeline";'].join('\n'),
+  { '@shopify/react-native-skia': { ...adapter, Skia }, react, 'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: 'Fragment' } });
+
+  const fonts = Skia.TypefaceFontProvider.Make();
+  for (const file of ['SF-Pro-Display-Regular.otf', 'SF-Pro-Display-Bold.otf']) {
+    const data = Skia.Data.fromBytes(new Uint8Array(fs.readFileSync(path.join(root, 'assets/fonts', file))));
+    fonts.registerFont(Skia.Typeface.MakeFreeTypeFaceFromData(data), 'SF Pro Display');
+  }
+  const solid = (width, height, color) => {
+    const surface = Skia.Surface.Make(width, height);
+    surface.getCanvas().clear(Skia.Color(color));
+    surface.flush();
+    return surface.makeImageSnapshot();
+  };
+  const art = solid(64, 64, '#7a3cff');
+  const photo = solid(1600, 1200, '#2080ff');
+  const words = (text, start) => text.split(' ').map((word, index, all) =>
+    ({ text: word + (index < all.length - 1 ? ' ' : ''), startTime: start + index * 400, endTime: start + (index + 1) * 400 }));
+  const lyrics = ['First line of words', 'Second line of words', 'Third line of words', 'Fourth line of words'].map((text, index) => {
+    const syllables = words(text, 1000 + index * 3000);
+    return { lineStartTime: syllables[0].startTime, lineEndTime: syllables.at(-1).endTime, syllables };
+  });
+  const lines = share.shareLines(lyrics, 0, 3, {});
+  const card = (options) => share.prepareCard({ width: 540, maxHeight: 960, art, logo: null, title: 'Song', artist: 'Artist', lines, fonts, mode: 'picture', ...options });
+  const pixels = (frame, time = null) => {
+    const image = share.renderFrameImage(frame, time);
+    const data = image.readPixels(0, 0, { width: frame.width, height: frame.height, colorType: adapter.ColorType.RGBA_8888, alphaType: adapter.AlphaType.Unpremul });
+    return { at: (x, y) => Array.from(data.slice((Math.round(y) * frame.width + Math.round(x)) * 4, (Math.round(y) * frame.width + Math.round(x)) * 4 + 4)), data };
+  };
+
+  // The card is opaque; a clear background leaves the corners transparent and keeps the text.
+  const plain = card({});
+  assert.equal(pixels(share.cardFrame(plain)).at(2, 2)[3], 255, 'the card has a solid background');
+  const clear = card({ clear: true });
+  const clearPixels = pixels(share.cardFrame(clear));
+  assert.equal(clearPixels.at(2, 2)[3], 0, 'a clear picture is transparent where nothing is drawn');
+  let opaque = 0;
+  for (let i = 3; i < clearPixels.data.length; i += 4) if (clearPixels.data[i] > 200) opaque++;
+  assert.ok(opaque > 500, 'the lyrics are still drawn on a clear background');
+
+  // Without the details the lyrics start near the top and the card is shorter.
+  const bare = card({ details: false });
+  assert.ok(bare.area.top < plain.area.top && bare.height < plain.height, 'no header: lyrics move up, the card shrinks');
+
+  // Over a photo: the photo's shape, the photo around the lyrics.
+  const onPhoto = share.shareFrame(clear, 'photo', photo, { x: 0.5, y: 0.5, scale: 0.6 }, { width: 1080, height: 1920 });
+  assert.deepEqual([onPhoto.width, onPhoto.height], [1440, 1072], 'a landscape photo keeps its shape');
+  assert.deepEqual(pixels(onPhoto).at(4, 4), [32, 128, 255, 255], 'the photo shows around the lyrics');
+  assert.equal(share.effectiveBackground({ background: 'photo', details: true, flow: 'stay' }, 'picture', null), 'card', 'no photo yet: the card');
+  assert.equal(share.effectiveBackground({ background: 'clear', details: true, flow: 'stay' }, 'video', photo), 'card', 'videos cannot be clear');
+
+  // Scroll: the current line glides to the top; sung lines leave the lyrics area.
+  const video = (flow) => card({ mode: 'video', width: 720, maxHeight: 1280, flow, animated: false });
+  const scrolling = video('scroll');
+  assert.equal(share.scrollOffset(scrolling, 500), 0, 'before the first line nothing moves');
+  assert.equal(share.scrollOffset(scrolling, 7000 + 1000), scrolling.items[2].top, 'the third line sits at the top once it has started');
+  // At the end, 'stay' still shows the fourth line in its place; 'scroll' has moved it to the top, so its place is empty.
+  const lastLineY = scrolling.area.top + scrolling.items[3].top + scrolling.items[3].height / 2;
+  const row = (frame, time) => { const p = pixels(frame, time); let lit = 0; for (let x = 0; x < frame.width; x++) if (p.at(x, lastLineY)[0] > 150) lit++; return lit; };
+  assert.ok(row(share.cardFrame(video('stay')), 11500) > 20, 'stay: the last line is where it started');
+  assert.equal(row(share.cardFrame(scrolling), 11500), 0, 'scroll: the last line has moved up to the top');
+  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines.');
+})().catch((error) => { console.error(error); process.exit(1); });

@@ -7,6 +7,11 @@
  * The card is as tall as its content (header, lyrics, footer), up to 9:16.
  * Animated videos draw each word with the player's Spicy motion (lift, scale,
  * glow, letter waves on held words), stepped frame by frame.
+ *
+ * Options, each independent of the share screen's controls: a clear
+ * background (just the lyrics, to lay over a photo or save as a transparent
+ * PNG), the cover-and-title header on or off, and in videos lines that stay
+ * or that scroll away once sung.
  */
 import {
   ClipOp, Skia, TextAlign, TileMode,
@@ -34,7 +39,14 @@ export type ShareCardInput = {
   mode: 'picture' | 'video';
   /** Video only: words move like the player's Spicy lyrics instead of a plain highlight. */
   animated?: boolean;
+  /** No blurred-artwork background: the lyrics alone, with a soft shadow to stay readable on any picture. */
+  clear?: boolean;
+  /** The header with the cover art, title and artist. Default on. */
+  details?: boolean;
+  /** Video only: 'stay' keeps every line on the card; 'scroll' moves each sung line up and away, as the player does. */
+  flow?: ShareFlow;
 };
+export type ShareFlow = 'stay' | 'scroll';
 
 /** A voice (main line or ad-lib) shaped like the player's Spicy renderer, with its word springs. */
 type AnimatedVoice = {
@@ -61,12 +73,16 @@ export type PreparedCard = {
   height: number;
   mode: 'picture' | 'video';
   background: SkImage;
-  area: { top: number; left: number };
+  /** The lyrics area: where lines are painted, and where scrolled lines are cut off. */
+  area: { top: number; left: number; height: number };
   items: PreparedLine[];
+  clear: boolean;
+  flow: ShareFlow;
 };
 
 const FAMILY = ['SF Pro Display'];
 const DIM = 0.3;
+const CLEAR_DIM = 0.5;
 /** A line already sung stays half lit, so the highlight reads as moving down the card. */
 const SUNG = 0.6;
 /** drawVoice's AMLL-only inputs; the Spicy path does not read them. */
@@ -153,7 +169,7 @@ function coverRect(image: SkImage, x: number, y: number, w: number, h: number) {
 }
 
 /** Header and footer geometry, in card pixels. */
-function frame(width: number) {
+function frame(width: number, details = true) {
   const s = width / 1080;
   const pad = 72 * s;
   const cover = 150 * s;
@@ -161,7 +177,7 @@ function frame(width: number) {
   const logo = 60 * s;
   const footerBottom = 64 * s;
   return { s, pad, cover, headerTop, logo, footerBottom,
-    lyricsTop: headerTop + cover + 64 * s,
+    lyricsTop: details ? headerTop + cover + 64 * s : headerTop,
     /** From the last lyric line to the card's bottom edge. */
     footerSpace: 72 * s + logo + footerBottom };
 }
@@ -169,24 +185,58 @@ function frame(width: number) {
 /** Blurred artwork (or a dark gradient), the header and the footer: everything that never moves. */
 function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, height: number) {
   const { width, art, logo, fonts } = input;
-  const { s, pad, cover, headerTop, logo: logoSize, footerBottom } = frame(width);
-  const paint = Skia.Paint();
-  if (art) {
-    const blurred = Skia.Paint();
-    blurred.setImageFilter(Skia.ImageFilter.MakeBlur(70 * s, 70 * s, TileMode.Clamp, null));
-    const side = Math.max(width, height) * 1.3;
-    const { src, dst } = coverRect(art, (width - side) / 2, (height - side) / 2, side, side);
-    canvas.drawImageRect(art, src, dst, blurred);
-    paint.setColor(Skia.Color('rgba(0,0,0,0.42)'));
-    canvas.drawRect(Skia.XYWHRect(0, 0, width, height), paint);
+  const details = input.details !== false;
+  const { s, pad, logo: logoSize, footerBottom } = frame(width, details);
+  canvas.clear(Skia.Color('transparent'));
+  if (input.clear) {
+    // Nothing behind the text; one soft shadow under everything keeps it readable.
+    canvas.saveLayer(shadowPaint(s));
+  } else {
+    if (art) {
+      const blurred = Skia.Paint();
+      blurred.setImageFilter(Skia.ImageFilter.MakeBlur(70 * s, 70 * s, TileMode.Clamp, null));
+      const side = Math.max(width, height) * 1.3;
+      const { src, dst } = coverRect(art, (width - side) / 2, (height - side) / 2, side, side);
+      canvas.drawImageRect(art, src, dst, blurred);
+      const dim = Skia.Paint();
+      dim.setColor(Skia.Color('rgba(0,0,0,0.42)'));
+      canvas.drawRect(Skia.XYWHRect(0, 0, width, height), dim);
+    }
+    const shade = Skia.Paint();
+    shade.setShader(Skia.Shader.MakeLinearGradient({ x: 0, y: 0 }, { x: 0, y: height },
+      art ? [Skia.Color('rgba(0,0,0,0.25)'), Skia.Color('rgba(0,0,0,0.05)'), Skia.Color('rgba(0,0,0,0.6)')]
+        : [Skia.Color('#1F2A36'), Skia.Color('#121820'), Skia.Color('#07090C')], [0, 0.4, 1], TileMode.Clamp));
+    canvas.drawRect(Skia.XYWHRect(0, 0, width, height), shade);
   }
-  const shade = Skia.Paint();
-  shade.setShader(Skia.Shader.MakeLinearGradient({ x: 0, y: 0 }, { x: 0, y: height },
-    art ? [Skia.Color('rgba(0,0,0,0.25)'), Skia.Color('rgba(0,0,0,0.05)'), Skia.Color('rgba(0,0,0,0.6)')]
-      : [Skia.Color('#1F2A36'), Skia.Color('#121820'), Skia.Color('#07090C')], [0, 0.4, 1], TileMode.Clamp));
-  canvas.drawRect(Skia.XYWHRect(0, 0, width, height), shade);
 
   // Header: cover, title and artist.
+  if (details) drawHeader(canvas, input);
+
+  // Footer, bottom left: the app icon and its name.
+  const logoTop = height - footerBottom - logoSize;
+  let nameLeft = pad;
+  if (logo) {
+    canvas.save();
+    canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(pad, logoTop, logoSize, logoSize), 14 * s, 14 * s), ClipOp.Intersect, true);
+    canvas.drawImageRect(logo, Skia.XYWHRect(0, 0, logo.width(), logo.height()), Skia.XYWHRect(pad, logoTop, logoSize, logoSize), Skia.Paint());
+    canvas.restore();
+    nameLeft = pad + logoSize + 18 * s;
+  }
+  const name = paragraph(fonts, 'KineSync', width - nameLeft - pad, 32 * s, 700, 'rgba(255,255,255,0.8)');
+  name.paint(canvas, nameLeft, logoTop + (logoSize - name.getHeight()) / 2);
+  if (input.clear) canvas.restore();
+}
+
+/** A soft dark shadow under clear-background text and art. */
+function shadowPaint(s: number) {
+  const paint = Skia.Paint();
+  paint.setImageFilter(Skia.ImageFilter.MakeDropShadow(0, 3 * s, 10 * s, 10 * s, Skia.Color('rgba(0,0,0,0.55)'), null));
+  return paint;
+}
+
+function drawHeader(canvas: SkCanvas, input: ShareCardInput) {
+  const { width, art, fonts } = input;
+  const { s, pad, cover, headerTop } = frame(width);
   if (art) {
     canvas.save();
     canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(pad, headerTop, cover, cover), 18 * s, 18 * s), ClipOp.Intersect, true);
@@ -202,19 +252,6 @@ function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, height: number) {
   const blockTop = headerTop + Math.max(0, (cover - block) / 2);
   title.paint(canvas, textLeft, blockTop);
   artist.paint(canvas, textLeft, blockTop + title.getHeight() + 6 * s);
-
-  // Footer, bottom left: the app icon and its name.
-  const logoTop = height - footerBottom - logoSize;
-  let nameLeft = pad;
-  if (logo) {
-    canvas.save();
-    canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(pad, logoTop, logoSize, logoSize), 14 * s, 14 * s), ClipOp.Intersect, true);
-    canvas.drawImageRect(logo, Skia.XYWHRect(0, 0, logo.width(), logo.height()), Skia.XYWHRect(pad, logoTop, logoSize, logoSize), Skia.Paint());
-    canvas.restore();
-    nameLeft = pad + logoSize + 18 * s;
-  }
-  const name = paragraph(fonts, 'KineSync', width - nameLeft - pad, 32 * s, 700, 'rgba(255,255,255,0.8)');
-  name.paint(canvas, nameLeft, logoTop + (logoSize - name.getHeight()) / 2);
 }
 
 function layoutLines(input: ShareCardInput, size: number, width: number, s: number) {
@@ -248,7 +285,7 @@ const roundUp16 = (value: number) => Math.ceil(value / 16) * 16;
 
 export function prepareCard(input: ShareCardInput): PreparedCard | null {
   const { width, maxHeight } = input;
-  const { s, pad, lyricsTop, footerSpace } = frame(width);
+  const { s, pad, lyricsTop, footerSpace } = frame(width, input.details !== false);
   const textWidth = width - pad * 2;
   const room = maxHeight - lyricsTop - footerSpace;
   // Every picked line stays on the card: shrink until they fit, right under the header.
@@ -266,7 +303,24 @@ export function prepareCard(input: ShareCardInput): PreparedCard | null {
   drawBackdrop(surface.getCanvas(), input, height);
   surface.flush();
   const background = surface.makeImageSnapshot();
-  return { width, height, mode: input.mode, background, area: { top: lyricsTop, left: pad }, items };
+  return { width, height, mode: input.mode, background, area: { top: lyricsTop, left: pad, height: height - lyricsTop - footerSpace }, items,
+    clear: Boolean(input.clear), flow: input.mode === 'video' ? input.flow ?? 'stay' : 'stay' };
+}
+
+const SCROLL_MS = 450;
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+
+/**
+ * Scroll mode: how far the lines have moved up at `time`. When a line starts,
+ * the list glides so that line sits at the top of the lyrics area.
+ */
+export function scrollOffset(card: Pick<PreparedCard, 'items'>, time: number) {
+  let index = -1;
+  for (let i = 0; i < card.items.length; i++) if (time >= card.items[i].line.start) index = i;
+  if (index <= 0) return 0;
+  const from = card.items[index - 1].top;
+  const to = card.items[index].top;
+  return from + (to - from) * easeOut(clamp01((time - card.items[index].line.start) / SCROLL_MS));
 }
 
 /** The sung part of a line as clip rectangles: whole words, and the sung share of the word in progress. */
@@ -326,6 +380,12 @@ function drawAnimatedVoice(canvas: SkCanvas, voice: AnimatedVoice, time: number,
  */
 export function drawCard(canvas: SkCanvas, card: PreparedCard, time: number | null) {
   canvas.drawImage(card.background, 0, 0);
+  if (card.clear) canvas.saveLayer(shadowPaint(card.width / 1080));
+  drawLyrics(canvas, card, time);
+  if (card.clear) canvas.restore();
+}
+
+function drawLyrics(canvas: SkCanvas, card: PreparedCard, time: number | null) {
   const { top, left } = card.area;
   if (time == null || card.mode === 'picture') {
     for (const item of card.items) {
@@ -334,17 +394,34 @@ export function drawCard(canvas: SkCanvas, card: PreparedCard, time: number | nu
     }
     return;
   }
-  // Video: the lines stay where they are; each lights up word by word as it is
-  // sung, then stays half lit, so the highlight moves down the card.
+  // Video. 'stay': the lines stay where they are; each lights up word by word
+  // as it is sung, then stays half lit, so the highlight moves down the card.
+  // 'scroll': the current line glides to the top and sung lines leave the
+  // area, as in the player.
+  const scroll = card.flow === 'scroll' ? scrollOffset(card, time) : 0;
+  // Without the card behind them, unsung lines need more light to read on a bright photo.
+  const dim = card.clear ? CLEAR_DIM : DIM;
+  if (scroll) {
+    canvas.save();
+    canvas.clipRect(Skia.XYWHRect(0, top - card.width * 0.02, card.width, card.area.height + card.width * 0.04), ClipOp.Intersect, true);
+  }
   for (const item of card.items) {
-    const y = top + item.top;
+    const y = top + item.top - scroll;
+    // A scrolled-away line fades as it leaves.
+    const leaving = scroll ? clamp01((scroll - item.top) / Math.max(1, item.height)) : 0;
+    if (leaving >= 1 || y > top + card.area.height) continue;
+    if (leaving > 0) {
+      const paint = Skia.Paint();
+      paint.setAlphaf(1 - leaving);
+      canvas.saveLayer(paint);
+    }
     const started = time >= item.line.start;
     const lit = started ? lineGlow(item.line, time) + (1 - lineGlow(item.line, time)) * SUNG : 0;
     if (item.voice) {
       drawAnimatedVoice(canvas, item.voice, time, left, y);
       if (item.adLibVoice) drawAnimatedVoice(canvas, item.adLibVoice.voice, time, left, y + item.adLibVoice.y);
     } else {
-      withAlpha(canvas, DIM, () => item.main.paint(canvas, left, y));
+      withAlpha(canvas, dim, () => item.main.paint(canvas, left, y));
       if (lit > 0) {
         canvas.save();
         if (item.line.wordSynced) canvas.clipPath(sungPath(item, time, left, y), ClipOp.Intersect, true);
@@ -353,16 +430,28 @@ export function drawCard(canvas: SkCanvas, card: PreparedCard, time: number | nu
       }
     }
     for (const extra of item.extras) {
-      withAlpha(canvas, DIM + (0.7 - DIM) * (started ? lit : 0), () => extra.paragraph.paint(canvas, left, y + extra.y));
+      withAlpha(canvas, dim + (0.7 - dim) * (started ? lit : 0), () => extra.paragraph.paint(canvas, left, y + extra.y));
     }
+    if (leaving > 0) canvas.restore();
   }
+  if (scroll) canvas.restore();
 }
 
-/** A finished frame as an image (PNG export). */
-export function renderCardImage(card: PreparedCard, time: number | null) {
-  const surface = Skia.Surface.Make(card.width, card.height);
+/** A finished frame as an image (PNG export, transparent where nothing is drawn). */
+export function renderFrameImage(frame: ShareFrame, time: number | null) {
+  const surface = Skia.Surface.Make(frame.width, frame.height);
   if (!surface) return null;
-  drawCard(surface.getCanvas(), card, time);
+  const canvas = surface.getCanvas();
+  canvas.clear(Skia.Color('transparent'));
+  frame.draw(canvas, time);
   surface.flush();
   return surface.makeImageSnapshot();
 }
+
+/**
+ * Anything the share exports can render: the card itself, or the card laid
+ * over a photo (share-scene.ts). Exports and previews only call `draw`.
+ */
+export type ShareFrame = { width: number; height: number; draw: (canvas: SkCanvas, time: number | null) => void };
+
+export const cardFrame = (card: PreparedCard): ShareFrame => ({ width: card.width, height: card.height, draw: (canvas, time) => drawCard(canvas, card, time) });

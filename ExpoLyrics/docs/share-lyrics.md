@@ -18,7 +18,47 @@ the share screen on the line playing now.
   lit, so the highlight moves down the card (line-synced lyrics light a whole
   line at once). Up to 60 seconds.
 
-Both go out through the system share sheet.
+Both go out through the system share sheet. On Android a **Save** button
+next to it saves the file to a folder you pick instead.
+
+## How it looks
+
+- **Background**:
+  - **Card**: the blurred-cover card described above.
+  - **Photo**: the lyrics alone, with no card behind them, laid over a photo
+    you choose (the system photo picker; no photo permission needed). Drag
+    the lyrics on the preview to move them and pinch to resize them; they
+    always stay inside the photo. The picture or video takes the photo's
+    shape (up to 1080 × 1920 for pictures, 720 × 1280 for videos).
+  - **Clear**: the lyrics alone on a transparent background, as a PNG to
+    place on anything. Videos cannot be transparent, so a video uses the
+    card instead.
+
+  Without a card, a soft shadow under the text keeps it readable on any
+  picture.
+- **Cover art and title**: the header at the top, on or off.
+- **Lines** (video): **Stay** keeps every line in place and lights them in
+  turn, as before. **Scroll** moves each line to the top as it starts, and
+  sung lines leave, as in the player.
+
+## Where things are
+
+The drawing knows nothing about the screen's controls, so they can be
+restyled or replaced without touching it:
+
+- `lib/share/sticker-placement.ts`: where the lyrics sit on a photo, as
+  fractions of the picture (`moveSticker`, `resizeSticker` and
+  `clampPlacement` for any control: drag, pinch, buttons, presets).
+- `components/share/share-scene.ts`: the look (`ShareLook`: background,
+  details, flow) and `shareFrame`, which gives the card or the card over a
+  photo.
+- `components/share/share-card.ts`: the card itself (`clear`, `details` and
+  `flow` options) and `ShareFrame`, the one shape the preview and both
+  exports draw.
+- `lib/share/pick-photo.ts`: choosing the photo.
+- `components/share/share-lyrics-screen.tsx`: the controls.
+- `scripts/check-share-looks.cjs` draws each look with Skia's real CPU
+  backend and checks the pixels.
 
 ## How the video is made
 
