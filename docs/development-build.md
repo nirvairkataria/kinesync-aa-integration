@@ -50,3 +50,10 @@ With Node.js installed and the repository cloned, `npm install` and
 `npx expo start --dev-client` in `ExpoLyrics` serve the JavaScript from your
 computer. Open KineSync Dev on a phone on the same Wi-Fi network (or add
 `--tunnel`), and every saved change reloads on the phone.
+
+## When a feature is finished
+
+The regular test APK (**Actions > Android test APK > Run workflow**) only
+builds when you start it, once a feature is finished and stable. It is the
+app as people install it, without the development tools. Day to day, the
+development build and its updates are all you need.

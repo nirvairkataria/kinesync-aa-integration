@@ -26,9 +26,9 @@ next to it saves the file to a folder you pick instead.
 - **Background**:
   - **Card**: the blurred-cover card described above.
   - **Photo**: the lyrics alone, with no card behind them, laid over a photo
-    you choose (the system photo picker; no photo permission needed). Drag
-    the lyrics on the preview to move them and pinch to resize them; they
-    always stay inside the photo. The picture or video takes the photo's
+    you choose (the system photo picker, so no photo permission is needed).
+    Drag the lyrics on the preview to move them and pinch to resize them.
+    They always stay inside the photo. The picture or video takes the photo's
     shape (up to 1080 × 1920 for pictures, 720 × 1280 for videos).
   - **Clear**: the lyrics alone on a transparent background, as a PNG to
     place on anything. Videos cannot be transparent, so a video uses the

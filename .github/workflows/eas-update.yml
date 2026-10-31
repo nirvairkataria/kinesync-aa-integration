@@ -11,6 +11,9 @@ name: Expo update (development)
 
 on:
   push:
+    # Dependabot's package updates are checked by CI on their pull requests.
+    branches-ignore:
+      - "dependabot/**"
     paths:
       - "ExpoLyrics/**"
       - ".github/workflows/eas-update.yml"

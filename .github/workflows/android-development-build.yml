@@ -12,6 +12,9 @@ name: Android development build
 
 on:
   push:
+    # Dependabot's package updates are checked by CI on their pull requests.
+    branches-ignore:
+      - "dependabot/**"
     paths:
       - "ExpoLyrics/package.json"
       - "ExpoLyrics/package-lock.json"

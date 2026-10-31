@@ -9,6 +9,8 @@ on:
   push:
     branches-ignore:
       - main
+      # Dependabot's package updates are checked by CI on their pull requests.
+      - "dependabot/**"
     paths:
       - "DesktopBridge/**"
       - ".github/workflows/desktop-test-build.yml"

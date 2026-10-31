@@ -6,19 +6,9 @@
 name: Android test APK
 
 on:
-  push:
-    branches-ignore:
-      - main
-    # Pushes that only change the Desktop Bridge, docs or website have nothing to build here.
-    paths-ignore:
-      - "DesktopBridge/**"
-      - "docs/**"
-      - "website/**"
-      - "**/*.md"
-      - ".github/workflows/desktop-test-build.yml"
-      # Builds only the Desktop Bridge lyrics frames.
-      - "ExpoLyrics/scripts/build-desktop-lyrics-view.mjs"
-  pull_request:
+  # Started by hand (Actions > Android test APK > Run workflow) when a feature
+  # is finished. Day to day, changes reach the phone through the development
+  # build and Expo updates (docs/development-build.md), which take minutes.
   workflow_dispatch:
 
 permissions:
