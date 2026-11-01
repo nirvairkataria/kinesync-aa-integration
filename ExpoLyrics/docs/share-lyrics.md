@@ -43,6 +43,11 @@ next to it saves the file to a folder you pick instead.
 - **Align**: the lyrics, the header and the logo to the left, centre or
   right. With no card behind them the side margins are thin, so right-aligned
   lyrics can sit against the right edge of a photo.
+- **Text** (Photo and Clear): the colour of the lyrics, title, artist and app
+  name. White, grey, black, red, orange, yellow, green, teal, blue, purple,
+  pink and brown, plus the album art's most vivid colour (the swatch with a
+  note on it). The cover and the logo keep their own colours. Light text gets
+  a dark shadow and dark text a light glow, so either reads on a busy photo.
 - **Cover art and title**: the header at the top, on or off.
 - **Lines** (video): **Stay** keeps every line in place and lights them in
   turn, as before. **Scroll** moves each line to the top as it starts, and
@@ -61,10 +66,11 @@ restyled or replaced without touching it:
   fractions of the picture (`moveSticker`, `resizeSticker` and
   `clampPlacement` for any control: drag, pinch, buttons, presets).
 - `components/share/share-scene.ts`: the look (`ShareLook`: background,
-  details, flow, next lines only, alignment) and `shareFrame`, which gives the card or the card over a
+  details, flow, next lines only, alignment, text colour, the colour
+  presets and `albumColor`) and `shareFrame`, which gives the card or the card over a
   photo.
 - `components/share/share-card.ts`: the card itself (`clear`, `details`,
-  `flow`, `nextOnly` and `align` options) and `ShareFrame`, the one shape the preview and both
+  `flow`, `nextOnly`, `align` and `textColor` options) and `ShareFrame`, the one shape the preview and both
   exports draw.
 - `components/share/use-sticker-gesture.ts`: drag and pinch for placing
   the lyrics, as one gesture to attach to any view of the picture.

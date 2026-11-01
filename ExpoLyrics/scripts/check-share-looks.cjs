@@ -104,6 +104,16 @@ function load(contents, dependencies) {
   assert.ok(right.max > 540 * 0.94, 'clear, right: the text ends near the edge');
   assert.ok(Math.abs((centre.min + centre.max) / 2 - 270) < 6, 'centred text is centred');
 
+  // Text colour without the card: the lyrics take the colour; the album swatch comes from the art.
+  const coloured = pixels(share.cardFrame(card({ clear: true, details: false, textColor: '#FF0000' })));
+  let red = 0, other = 0;
+  for (let i = 0; i < coloured.data.length; i += 4) if (coloured.data[i + 3] > 230) {
+    if (coloured.data[i] > 200 && coloured.data[i + 1] < 60 && coloured.data[i + 2] < 60) red++; else other++;
+  }
+  assert.ok(red > 500 && red > other * 4, 'red text is drawn red');
+  assert.equal(share.albumColor(art), '#7A3CFF', 'the album colour is the art\'s most vivid colour');
+  assert.equal(share.TEXT_COLORS.length, 12);
+
   // Next lines only: three short lines at a time, so the lyrics take less room, and the window moves with the song.
   const windowed = card({ mode: 'video', width: 720, maxHeight: 1280, flow: 'stay', nextOnly: true, animated: false });
   assert.deepEqual(windowed.windowEnds, [2, 3, 3, 3], 'each line shows with the next two that fit');
@@ -115,5 +125,5 @@ function load(contents, dependencies) {
   const next = drawn({ flow: 'stay', nextOnly: true });
   assert.ok(next < all * 0.9 && next > all * 0.5, 'before the song moves on, three of the four lines show');
   assert.equal(share.cardLook({ background: 'photo', details: false, flow: 'scroll', nextOnly: true }, 'photo').nextOnly, false, 'next lines only goes with lines that stay');
-  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment.');
+  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment, text colour.');
 })().catch((error) => { console.error(error); process.exit(1); });

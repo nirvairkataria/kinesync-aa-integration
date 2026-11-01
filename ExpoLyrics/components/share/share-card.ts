@@ -14,7 +14,7 @@
  * or that scroll away once sung.
  */
 import {
-  ClipOp, Skia, TextAlign, TileMode,
+  BlendMode, ClipOp, Skia, TextAlign, TileMode,
   type SkCanvas, type SkImage, type SkParagraph, type SkTypefaceFontProvider,
 } from '@shopify/react-native-skia';
 import { drawVoice, shapeGlyphWords, type PictureWord, type ShapedGlyphWord } from '@/components/lyrics/native/native-glyph-picture';
@@ -53,6 +53,12 @@ export type ShareCardInput = {
   nextOnly?: boolean;
   /** Where the lyrics, the header and the logo sit across the card. Default left. */
   align?: ShareAlign;
+  /**
+   * With a clear background: the colour of the lyrics, title, artist and app
+   * name (a CSS colour, white by default). Covers and the logo keep their own
+   * colours. Dark colours get a light glow instead of a dark shadow.
+   */
+  textColor?: string;
 };
 export type ShareFlow = 'stay' | 'scroll';
 export type ShareAlign = 'left' | 'center' | 'right';
@@ -86,6 +92,7 @@ export type PreparedCard = {
   area: { top: number; left: number; height: number };
   items: PreparedLine[];
   clear: boolean;
+  textColor: string;
   flow: ShareFlow;
   nextOnly: boolean;
   /** Next lines only: for each line, the last line shown with it. */
@@ -214,7 +221,7 @@ function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, height: number) {
   canvas.clear(Skia.Color('transparent'));
   if (input.clear) {
     // Nothing behind the text; one soft shadow under everything keeps it readable.
-    canvas.saveLayer(shadowPaint(s));
+    canvas.saveLayer(shadowPaint(s, input.textColor));
   } else {
     if (art) {
       const blurred = Skia.Paint();
@@ -238,7 +245,7 @@ function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, height: number) {
 
   // Footer: the app icon and its name, aligned with the lyrics.
   const logoTop = height - footerBottom - logoSize;
-  const name = paragraph(fonts, 'KineSync', width - pad * 2, 32 * s, 700, 'rgba(255,255,255,0.8)');
+  const name = paragraph(fonts, 'KineSync', width - pad * 2, 32 * s, 700, textTone(input, 0.8));
   const logoWidth = logo ? logoSize + 18 * s : 0;
   const footerLeft = alignedLeft(input.align, logoWidth + name.getLongestLine(), width, pad);
   if (logo) {
@@ -251,10 +258,30 @@ function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, height: number) {
   if (input.clear) canvas.restore();
 }
 
-/** A soft dark shadow under clear-background text and art. */
-function shadowPaint(s: number) {
+const WHITE = '#FFFFFF';
+
+/** Text colour for a clear background (white on the card), at `alpha`. */
+function textTone(input: Pick<ShareCardInput, 'clear' | 'textColor'>, alpha: number) {
+  const color = Skia.Color(input.clear && input.textColor ? input.textColor : WHITE);
+  return `rgba(${Math.round(color[0] * 255)},${Math.round(color[1] * 255)},${Math.round(color[2] * 255)},${alpha * color[3]})`;
+}
+
+/** How light a colour is (0 to 1), as the eye sees it. */
+function lightness(color: string | undefined) {
+  const [r, g, b] = Skia.Color(color ?? WHITE);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * The soft shadow under clear-background text: a dark shadow under light text,
+ * a light glow under dark text, and a lighter, tighter shadow under colours in
+ * between, which a heavy one would make look blurred.
+ */
+function shadowPaint(s: number, textColor?: string) {
+  const light = lightness(textColor);
+  const [shade, blur] = light < 0.3 ? ['rgba(255,255,255,0.6)', 10] : light > 0.62 ? ['rgba(0,0,0,0.55)', 10] : ['rgba(0,0,0,0.3)', 5];
   const paint = Skia.Paint();
-  paint.setImageFilter(Skia.ImageFilter.MakeDropShadow(0, 3 * s, 10 * s, 10 * s, Skia.Color('rgba(0,0,0,0.55)'), null));
+  paint.setImageFilter(Skia.ImageFilter.MakeDropShadow(0, 2 * s, blur * s, blur * s, Skia.Color(shade), null));
   return paint;
 }
 
@@ -263,8 +290,8 @@ function drawHeader(canvas: SkCanvas, input: ShareCardInput) {
   const { s, pad, cover, headerTop } = frame(width, true, input.clear);
   const artWidth = art ? cover + 34 * s : 0;
   const textWidth = width - pad * 2 - artWidth;
-  const title = paragraph(fonts, input.title || 'Unknown song', textWidth, 46 * s, 700, 'white', { maxLines: 2 });
-  const artist = paragraph(fonts, input.artist || '', textWidth, 36 * s, 400, 'rgba(255,255,255,0.72)', { maxLines: 1 });
+  const title = paragraph(fonts, input.title || 'Unknown song', textWidth, 46 * s, 700, textTone(input, 1), { maxLines: 2 });
+  const artist = paragraph(fonts, input.artist || '', textWidth, 36 * s, 400, textTone(input, 0.72), { maxLines: 1 });
   // The cover and the text move together, aligned with the lyrics.
   const left = alignedLeft(input.align, artWidth + Math.max(title.getLongestLine(), artist.getLongestLine()), width, pad);
   if (art) {
@@ -339,7 +366,7 @@ export function prepareCard(input: ShareCardInput): PreparedCard | null {
   surface.flush();
   const background = surface.makeImageSnapshot();
   return { width, height, mode: input.mode, background, area: { top: lyricsTop, left: pad, height: height - lyricsTop - footerSpace }, items,
-    clear: Boolean(input.clear), flow: input.mode === 'video' ? input.flow ?? 'stay' : 'stay', nextOnly, windowEnds };
+    clear: Boolean(input.clear), textColor: input.clear && input.textColor ? input.textColor : WHITE, flow: input.mode === 'video' ? input.flow ?? 'stay' : 'stay', nextOnly, windowEnds };
 }
 
 /** Next lines only: about this many rows of lyrics on screen at once. */
@@ -433,9 +460,19 @@ function drawAnimatedVoice(canvas: SkCanvas, voice: AnimatedVoice, time: number,
  */
 export function drawCard(canvas: SkCanvas, card: PreparedCard, time: number | null) {
   canvas.drawImage(card.background, 0, 0);
-  if (card.clear) canvas.saveLayer(shadowPaint(card.width / 1080));
+  if (!card.clear) {
+    drawLyrics(canvas, card, time);
+    return;
+  }
+  canvas.saveLayer(shadowPaint(card.width / 1080, card.textColor));
+  // The lyrics are drawn white (as in the player); one layer recolours them,
+  // keeping each line's own brightness as transparency.
+  const tint = Skia.Paint();
+  if (card.textColor !== WHITE) tint.setColorFilter(Skia.ColorFilter.MakeBlend(Skia.Color(card.textColor), BlendMode.SrcIn));
+  canvas.saveLayer(tint);
   drawLyrics(canvas, card, time);
-  if (card.clear) canvas.restore();
+  canvas.restore();
+  canvas.restore();
 }
 
 function drawLyrics(canvas: SkCanvas, card: PreparedCard, time: number | null) {

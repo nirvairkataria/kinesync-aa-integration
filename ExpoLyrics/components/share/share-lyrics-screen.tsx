@@ -10,7 +10,7 @@ import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-f
 import { prepareCard, type ShareAlign, type ShareFlow } from '@/components/share/share-card';
 import { fitPreview, SharePreview } from '@/components/share/share-preview';
 import { useStickerGesture } from '@/components/share/use-sticker-gesture';
-import { cardLook, DEFAULT_LOOK, effectiveBackground, photoSceneSize, shareFrame, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
+import { albumColor, cardLook, DEFAULT_LOOK, effectiveBackground, photoSceneSize, shareFrame, TEXT_COLORS, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
 import { makeVideo, savePicture } from '@/components/share/share-export';
 import { File } from 'expo-file-system';
 import { CAN_SAVE_TO_DEVICE, saveFile, shareFile } from '@/lib/save-to-device';
@@ -34,6 +34,11 @@ const BACKGROUNDS: { value: ShareBackground; label: string; icon: IconName }[] =
   { value: 'photo', label: 'Photo', icon: 'image-outline' },
   { value: 'clear', label: 'Clear', icon: 'grid-outline' },
 ];
+/** Whether a #RRGGBB colour is light enough to need a dark mark on it. */
+const isLightHex = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55;
+};
 const LOGO = require('@/assets/images/share-logo.png');
 const DEFAULT_LINES = 4;
 
@@ -74,12 +79,15 @@ export default function ShareLyricsScreen() {
   const meta = { title: track?.title ?? '', artist: track?.artist ?? '' };
 
   const background = effectiveBackground(look, mode, photo);
+  const fromAlbum = useMemo(() => albumColor(art), [art]);
+  const swatches = useMemo(() => [...(fromAlbum ? [{ name: 'From the album', value: fromAlbum, album: true }] : []),
+    ...TEXT_COLORS.map((color) => ({ ...color, album: false }))], [fromAlbum]);
   const cardOptions = cardLook(look, background);
   // The preview is a half-size card; exports are made at full size when asked.
   const preview = useMemo(() => fonts && lines.length
     ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions }) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly, cardOptions.align]);
+  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly, cardOptions.align, cardOptions.textColor]);
   const previewFrame = useMemo(() => preview ? shareFrame(preview, background, photo, placement, boxOf(PREVIEW)) : null,
     [preview, background, photo, placement]);
 
@@ -246,6 +254,19 @@ export default function ShareLyricsScreen() {
                   () => setLook((current) => ({ ...current, align: value }))))}
               </View>
             </View>
+            {background !== 'card' ? <View style={styles.option}>
+              <Text style={styles.optionText}>Text</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.flex} contentContainerStyle={styles.swatches}>
+                {swatches.map(({ name, value, album }) => {
+                  const selected = look.textColor.toUpperCase() === value.toUpperCase();
+                  return <Pressable key={name} onPress={() => setLook((current) => ({ ...current, textColor: value }))} disabled={busy != null}
+                    style={[styles.swatch, { backgroundColor: value }, selected && styles.swatchSelected]}
+                    accessibilityRole="button" accessibilityLabel={`${name} text`} accessibilityState={{ selected }}>
+                    {album ? <Ionicons name="musical-notes" size={13} color={isLightHex(value) ? '#111111' : '#FFFFFF'} /> : null}
+                  </Pressable>;
+                })}
+              </ScrollView>
+            </View> : null}
             <View style={styles.option}>
               <Text style={[styles.optionText, styles.flex]}>Cover art and title</Text>
               <Switch value={look.details} onValueChange={(details) => setLook((current) => ({ ...current, details }))} disabled={busy != null} accessibilityLabel="Cover art and title" />
@@ -321,6 +342,9 @@ const styles = StyleSheet.create({
   panelClosed: { alignItems: 'center', gap: 6, paddingTop: 10, paddingBottom: 14 },
   handleArea: { alignItems: 'center', paddingVertical: 10 },
   handle: { width: 44, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.28)' },
+  swatches: { gap: 10, paddingVertical: 4, paddingLeft: 6, paddingRight: 4, alignItems: 'center' },
+  swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' },
+  swatchSelected: { borderWidth: 3, borderColor: Design.accent },
   preview: { borderRadius: 18, overflow: 'hidden', backgroundColor: Design.surface, alignItems: 'center', justifyContent: 'center' },
   // A lighter backdrop shows where a clear picture is transparent.
   previewClear: { backgroundColor: 'rgba(255,255,255,0.14)' },

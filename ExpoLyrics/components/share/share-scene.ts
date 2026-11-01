@@ -4,7 +4,7 @@
  * ShareFrame like the card itself, so the preview and both exports draw it
  * the same way.
  */
-import { Skia, type SkImage } from '@shopify/react-native-skia';
+import { AlphaType, ColorType, Skia, type SkImage } from '@shopify/react-native-skia';
 import { cardFrame, drawCard, type PreparedCard, type ShareAlign, type ShareFlow, type ShareFrame } from '@/components/share/share-card';
 import { sceneSize, stickerRect, type Size, type StickerPlacement } from '@/lib/share/sticker-placement';
 
@@ -46,8 +46,52 @@ export type ShareLook = {
   nextOnly: boolean;
   /** Lyrics, header and logo to the left, centre or right. */
   align: ShareAlign;
+  /** Text colour without the card (photo or clear). */
+  textColor: string;
 };
-export const DEFAULT_LOOK: ShareLook = { background: 'card', details: true, flow: 'stay', nextOnly: false, align: 'left' };
+export const DEFAULT_LOOK: ShareLook = { background: 'card', details: true, flow: 'stay', nextOnly: false, align: 'left', textColor: '#FFFFFF' };
+
+/** Text colours offered for lyrics without the card: the basic colours, tuned to stay readable. */
+export const TEXT_COLORS: { name: string; value: string }[] = [
+  { name: 'White', value: '#FFFFFF' },
+  { name: 'Grey', value: '#A1A1AA' },
+  { name: 'Black', value: '#111111' },
+  { name: 'Red', value: '#FF4D4F' },
+  { name: 'Orange', value: '#FF9A3C' },
+  { name: 'Yellow', value: '#FFD93D' },
+  { name: 'Green', value: '#4ADE80' },
+  { name: 'Teal', value: '#2DD4BF' },
+  { name: 'Blue', value: '#3B82F6' },
+  { name: 'Purple', value: '#A78BFA' },
+  { name: 'Pink', value: '#F472B6' },
+  { name: 'Brown', value: '#A0673A' },
+];
+
+/**
+ * The album art's most vivid colour, as #RRGGBB (null without art): the art is
+ * shrunk to 8 by 8 and the pixel with the most colour wins, so a muddy average
+ * of everything is avoided.
+ */
+export function albumColor(art: SkImage | null): string | null {
+  if (!art) return null;
+  const surface = Skia.Surface.Make(8, 8);
+  if (!surface) return null;
+  surface.getCanvas().drawImageRect(art, Skia.XYWHRect(0, 0, art.width(), art.height()), Skia.XYWHRect(0, 0, 8, 8), Skia.Paint());
+  surface.flush();
+  const pixels = surface.makeImageSnapshot().readPixels(0, 0, { width: 8, height: 8, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Unpremul });
+  if (!(pixels instanceof Uint8Array)) return null;
+  let best = [255, 255, 255];
+  let bestScore = -1;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    // Saturated and not too dark.
+    const score = (max - min) * (max / 255);
+    if (score > bestScore) { bestScore = score; best = [r, g, b]; }
+  }
+  return `#${best.map((value) => value.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+}
 
 /** A video has no transparency, so a clear background falls back to the card there; a photo needs a photo. */
 export function effectiveBackground(look: ShareLook, mode: 'picture' | 'video', photo: SkImage | null): ShareBackground {
@@ -58,7 +102,7 @@ export function effectiveBackground(look: ShareLook, mode: 'picture' | 'video', 
 
 /** The card options for a look: everything but the card background draws the lyrics alone. */
 export const cardLook = (look: ShareLook, background: ShareBackground) =>
-  ({ clear: background !== 'card', details: look.details, flow: look.flow, nextOnly: look.flow === 'stay' && look.nextOnly, align: look.align });
+  ({ clear: background !== 'card', details: look.details, flow: look.flow, nextOnly: look.flow === 'stay' && look.nextOnly, align: look.align, textColor: look.textColor });
 
 /** The frame to preview or export: the card itself, or the card over the photo. */
 export function shareFrame(card: PreparedCard, background: ShareBackground, photo: SkImage | null, placement: StickerPlacement, box: Size): ShareFrame {
