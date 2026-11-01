@@ -51,8 +51,11 @@ export type ShareCardInput = {
    * fade in, so the lyrics take little room, on a photo especially.
    */
   nextOnly?: boolean;
+  /** Where the lyrics, the header and the logo sit across the card. Default left. */
+  align?: ShareAlign;
 };
 export type ShareFlow = 'stay' | 'scroll';
+export type ShareAlign = 'left' | 'center' | 'right';
 
 /** A voice (main line or ad-lib) shaped like the player's Spicy renderer, with its word springs. */
 type AnimatedVoice = {
@@ -112,11 +115,12 @@ function paragraph(fonts: SkTypefaceFontProvider, text: string, width: number, s
  * Shape a voice the way the player's Spicy renderer does (native-skia-voice):
  * Spicy word gaps, Spicy wrapping, then per-word and per-letter glyph slices.
  */
-function shapeVoice(fonts: SkTypefaceFontProvider, voice: NativeVoice, width: number, fontSize: number, background: boolean): AnimatedVoice {
+function shapeVoice(fonts: SkTypefaceFontProvider, voice: NativeVoice, width: number, fontSize: number, background: boolean,
+  align = TextAlign.Left): AnimatedVoice {
   const weight = background ? 500 : 700;
   const lineHeight = fontSize * 1.2;
   const style = {
-    textAlign: TextAlign.Left,
+    textAlign: align,
     strutStyle: { strutEnabled: true, forceStrutHeight: true, halfLeading: true, fontFamilies: FAMILY, fontSize,
       fontStyle: { weight }, heightMultiplier: lineHeight / fontSize },
     textStyle: { fontFamilies: FAMILY, fontSize, fontStyle: { weight }, color: Skia.Color('white'),
@@ -178,24 +182,35 @@ function coverRect(image: SkImage, x: number, y: number, w: number, h: number) {
 }
 
 /** Header and footer geometry, in card pixels. */
-function frame(width: number, details = true) {
+function frame(width: number, details = true, clear = false) {
   const s = width / 1080;
-  const pad = 72 * s;
+  // Without a card the margins are only room for the text's shadow, so the
+  // lyrics can sit close to the edge of a photo.
+  const pad = (clear ? 24 : 72) * s;
   const cover = 150 * s;
-  const headerTop = 96 * s;
+  const headerTop = (clear ? 32 : 96) * s;
   const logo = 60 * s;
-  const footerBottom = 64 * s;
+  const footerBottom = (clear ? 24 : 64) * s;
   return { s, pad, cover, headerTop, logo, footerBottom,
     lyricsTop: details ? headerTop + cover + 64 * s : headerTop,
     /** From the last lyric line to the card's bottom edge. */
-    footerSpace: 72 * s + logo + footerBottom };
+    footerSpace: (clear ? 48 : 72) * s + logo + footerBottom };
 }
+
+/** The left edge of a block `blockWidth` wide, aligned across the card. */
+function alignedLeft(align: ShareAlign | undefined, blockWidth: number, width: number, pad: number) {
+  if (align === 'center') return (width - blockWidth) / 2;
+  if (align === 'right') return width - pad - blockWidth;
+  return pad;
+}
+
+const textAlignOf = (align: ShareAlign | undefined) => align === 'center' ? TextAlign.Center : align === 'right' ? TextAlign.Right : TextAlign.Left;
 
 /** Blurred artwork (or a dark gradient), the header and the footer: everything that never moves. */
 function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, height: number) {
   const { width, art, logo, fonts } = input;
   const details = input.details !== false;
-  const { s, pad, logo: logoSize, footerBottom } = frame(width, details);
+  const { s, pad, logo: logoSize, footerBottom } = frame(width, details, input.clear);
   canvas.clear(Skia.Color('transparent'));
   if (input.clear) {
     // Nothing behind the text; one soft shadow under everything keeps it readable.
@@ -221,18 +236,18 @@ function drawBackdrop(canvas: SkCanvas, input: ShareCardInput, height: number) {
   // Header: cover, title and artist.
   if (details) drawHeader(canvas, input);
 
-  // Footer, bottom left: the app icon and its name.
+  // Footer: the app icon and its name, aligned with the lyrics.
   const logoTop = height - footerBottom - logoSize;
-  let nameLeft = pad;
+  const name = paragraph(fonts, 'KineSync', width - pad * 2, 32 * s, 700, 'rgba(255,255,255,0.8)');
+  const logoWidth = logo ? logoSize + 18 * s : 0;
+  const footerLeft = alignedLeft(input.align, logoWidth + name.getLongestLine(), width, pad);
   if (logo) {
     canvas.save();
-    canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(pad, logoTop, logoSize, logoSize), 14 * s, 14 * s), ClipOp.Intersect, true);
-    canvas.drawImageRect(logo, Skia.XYWHRect(0, 0, logo.width(), logo.height()), Skia.XYWHRect(pad, logoTop, logoSize, logoSize), Skia.Paint());
+    canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(footerLeft, logoTop, logoSize, logoSize), 14 * s, 14 * s), ClipOp.Intersect, true);
+    canvas.drawImageRect(logo, Skia.XYWHRect(0, 0, logo.width(), logo.height()), Skia.XYWHRect(footerLeft, logoTop, logoSize, logoSize), Skia.Paint());
     canvas.restore();
-    nameLeft = pad + logoSize + 18 * s;
   }
-  const name = paragraph(fonts, 'KineSync', width - nameLeft - pad, 32 * s, 700, 'rgba(255,255,255,0.8)');
-  name.paint(canvas, nameLeft, logoTop + (logoSize - name.getHeight()) / 2);
+  name.paint(canvas, footerLeft + logoWidth, logoTop + (logoSize - name.getHeight()) / 2);
   if (input.clear) canvas.restore();
 }
 
@@ -245,42 +260,45 @@ function shadowPaint(s: number) {
 
 function drawHeader(canvas: SkCanvas, input: ShareCardInput) {
   const { width, art, fonts } = input;
-  const { s, pad, cover, headerTop } = frame(width);
+  const { s, pad, cover, headerTop } = frame(width, true, input.clear);
+  const artWidth = art ? cover + 34 * s : 0;
+  const textWidth = width - pad * 2 - artWidth;
+  const title = paragraph(fonts, input.title || 'Unknown song', textWidth, 46 * s, 700, 'white', { maxLines: 2 });
+  const artist = paragraph(fonts, input.artist || '', textWidth, 36 * s, 400, 'rgba(255,255,255,0.72)', { maxLines: 1 });
+  // The cover and the text move together, aligned with the lyrics.
+  const left = alignedLeft(input.align, artWidth + Math.max(title.getLongestLine(), artist.getLongestLine()), width, pad);
   if (art) {
     canvas.save();
-    canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(pad, headerTop, cover, cover), 18 * s, 18 * s), ClipOp.Intersect, true);
-    const { src, dst } = coverRect(art, pad, headerTop, cover, cover);
+    canvas.clipRRect(Skia.RRectXY(Skia.XYWHRect(left, headerTop, cover, cover), 18 * s, 18 * s), ClipOp.Intersect, true);
+    const { src, dst } = coverRect(art, left, headerTop, cover, cover);
     canvas.drawImageRect(art, src, dst, Skia.Paint());
     canvas.restore();
   }
-  const textLeft = art ? pad + cover + 34 * s : pad;
-  const textWidth = width - textLeft - pad;
-  const title = paragraph(fonts, input.title || 'Unknown song', textWidth, 46 * s, 700, 'white', { maxLines: 2 });
-  const artist = paragraph(fonts, input.artist || '', textWidth, 36 * s, 400, 'rgba(255,255,255,0.72)', { maxLines: 1 });
   const block = title.getHeight() + 6 * s + artist.getHeight();
   const blockTop = headerTop + Math.max(0, (cover - block) / 2);
-  title.paint(canvas, textLeft, blockTop);
-  artist.paint(canvas, textLeft, blockTop + title.getHeight() + 6 * s);
+  title.paint(canvas, left + artWidth, blockTop);
+  artist.paint(canvas, left + artWidth, blockTop + title.getHeight() + 6 * s);
 }
 
 function layoutLines(input: ShareCardInput, size: number, width: number, s: number) {
   const animate = input.mode === 'video' && input.animated;
   let y = 0;
   return input.lines.map((line) => {
-    const main = paragraph(input.fonts, line.text, width, size, 800);
+    const align = textAlignOf(input.align);
+    const main = paragraph(input.fonts, line.text, width, size, 800, 'white', { align });
     const extras: PreparedLine['extras'] = [];
     const leadVoice = animate && line.wordSynced ? voiceFrom(line.syllables) : null;
-    const voice = leadVoice ? shapeVoice(input.fonts, leadVoice, width, size, false) : undefined;
+    const voice = leadVoice ? shapeVoice(input.fonts, leadVoice, width, size, false, align) : undefined;
     let height = voice ? voice.height : main.getHeight();
     let adLibVoice: PreparedLine['adLibVoice'];
     const adLibSource = voice && line.adLibSyllables ? voiceFrom(line.adLibSyllables) : null;
     if (adLibSource) {
-      adLibVoice = { voice: shapeVoice(input.fonts, adLibSource, width, size * 0.62, true), y: height + 6 * s };
+      adLibVoice = { voice: shapeVoice(input.fonts, adLibSource, width, size * 0.62, true, align), y: height + 6 * s };
       height += 6 * s + adLibVoice.voice.height;
     }
     for (const [text, scale, weight] of [[adLibVoice ? undefined : line.adLib, 0.62, 600], [line.translation, 0.56, 500]] as const) {
       if (!text) continue;
-      const extra = paragraph(input.fonts, text, width, size * scale, weight);
+      const extra = paragraph(input.fonts, text, width, size * scale, weight, 'white', { align });
       extras.push({ paragraph: extra, y: height + 6 * s });
       height += 6 * s + extra.getHeight();
     }
@@ -294,7 +312,7 @@ const roundUp16 = (value: number) => Math.ceil(value / 16) * 16;
 
 export function prepareCard(input: ShareCardInput): PreparedCard | null {
   const { width, maxHeight } = input;
-  const { s, pad, lyricsTop, footerSpace } = frame(width, input.details !== false);
+  const { s, pad, lyricsTop, footerSpace } = frame(width, input.details !== false, input.clear);
   const textWidth = width - pad * 2;
   const room = maxHeight - lyricsTop - footerSpace;
   const nextOnly = input.mode === 'video' && Boolean(input.nextOnly);

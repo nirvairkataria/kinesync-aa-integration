@@ -83,6 +83,12 @@ assert.equal(P.resizeSticker({ x: 0.5, y: 0.5, scale: 0.5 }, 0.1, scene, { width
 const moved = P.moveSticker({ x: 0.5, y: 0.5, scale: 0.5 }, 100, -50, scene, { width: 1000, height: 500 });
 assert.deepEqual([moved.x, moved.y], [0.6, 0.45], 'a drag in picture pixels moves the lyrics by the same share');
 
+// Placing on a photo: each drag or pinch event changes the current placement, so the two never undo each other.
+const gesture = readFileSync(new URL('../components/share/use-sticker-gesture.ts', import.meta.url), 'utf8');
+assert.match(gesture, /moveSticker\(current, event\.changeX \* toScene, event\.changeY \* toScene, s, c\)/);
+assert.match(gesture, /resizeSticker\(current, event\.scaleChange, s, c\)/);
+assert.match(gesture, /\}, \[enabled\]\);/, 'the gesture is not rebuilt while the fingers move');
+
 // Android keeps saving to a folder apart from sharing to an app: both are offered there.
 const saving = readFileSync(new URL('../lib/save-to-device.ts', import.meta.url), 'utf8');
 assert.match(saving, /export const CAN_SAVE_TO_DEVICE = Platform\.OS === 'android';/);

@@ -94,6 +94,16 @@ function load(contents, dependencies) {
   const row = (frame, time) => { const p = pixels(frame, time); let lit = 0; for (let x = 0; x < frame.width; x++) if (p.at(x, lastLineY)[0] > 150) lit++; return lit; };
   assert.ok(row(share.cardFrame(video('stay')), 11500) > 20, 'stay: the last line is where it started');
   assert.equal(row(share.cardFrame(scrolling), 11500), 0, 'scroll: the last line has moved up to the top');
+  // Alignment: the lyrics' ink sits left, centred or right; clear cards keep only a thin margin.
+  const inkSpan = (frame) => { const p = pixels(frame); let min = frame.width, max = 0;
+    for (let y = 0; y < frame.height; y++) for (let x = 0; x < frame.width; x++) if (p.data[(y * frame.width + x) * 4 + 3] > 200) { min = Math.min(min, x); max = Math.max(max, x); }
+    return { min, max }; };
+  const aligned = (align) => inkSpan(share.cardFrame(card({ clear: true, details: false, align })));
+  const left = aligned('left'), centre = aligned('center'), right = aligned('right');
+  assert.ok(left.min < 540 * 0.06, 'clear, left: the text starts near the edge');
+  assert.ok(right.max > 540 * 0.94, 'clear, right: the text ends near the edge');
+  assert.ok(Math.abs((centre.min + centre.max) / 2 - 270) < 6, 'centred text is centred');
+
   // Next lines only: three short lines at a time, so the lyrics take less room, and the window moves with the song.
   const windowed = card({ mode: 'video', width: 720, maxHeight: 1280, flow: 'stay', nextOnly: true, animated: false });
   assert.deepEqual(windowed.windowEnds, [2, 3, 3, 3], 'each line shows with the next two that fit');
@@ -105,5 +115,5 @@ function load(contents, dependencies) {
   const next = drawn({ flow: 'stay', nextOnly: true });
   assert.ok(next < all * 0.9 && next > all * 0.5, 'before the song moves on, three of the four lines show');
   assert.equal(share.cardLook({ background: 'photo', details: false, flow: 'scroll', nextOnly: true }, 'photo').nextOnly, false, 'next lines only goes with lines that stay');
-  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only.');
+  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment.');
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -5,7 +5,7 @@
  * the same way.
  */
 import { Skia, type SkImage } from '@shopify/react-native-skia';
-import { cardFrame, drawCard, type PreparedCard, type ShareFlow, type ShareFrame } from '@/components/share/share-card';
+import { cardFrame, drawCard, type PreparedCard, type ShareAlign, type ShareFlow, type ShareFrame } from '@/components/share/share-card';
 import { sceneSize, stickerRect, type Size, type StickerPlacement } from '@/lib/share/sticker-placement';
 
 /** The picture's size for a photo, fitted inside `box` (the card's own size limits). */
@@ -44,8 +44,10 @@ export type ShareLook = {
   flow: ShareFlow;
   /** With lines that stay: show only the current line and the next one or two, so the lyrics cover less of a photo. */
   nextOnly: boolean;
+  /** Lyrics, header and logo to the left, centre or right. */
+  align: ShareAlign;
 };
-export const DEFAULT_LOOK: ShareLook = { background: 'card', details: true, flow: 'stay', nextOnly: false };
+export const DEFAULT_LOOK: ShareLook = { background: 'card', details: true, flow: 'stay', nextOnly: false, align: 'left' };
 
 /** A video has no transparency, so a clear background falls back to the card there; a photo needs a photo. */
 export function effectiveBackground(look: ShareLook, mode: 'picture' | 'video', photo: SkImage | null): ShareBackground {
@@ -56,7 +58,7 @@ export function effectiveBackground(look: ShareLook, mode: 'picture' | 'video', 
 
 /** The card options for a look: everything but the card background draws the lyrics alone. */
 export const cardLook = (look: ShareLook, background: ShareBackground) =>
-  ({ clear: background !== 'card', details: look.details, flow: look.flow, nextOnly: look.flow === 'stay' && look.nextOnly });
+  ({ clear: background !== 'card', details: look.details, flow: look.flow, nextOnly: look.flow === 'stay' && look.nextOnly, align: look.align });
 
 /** The frame to preview or export: the card itself, or the card over the photo. */
 export function shareFrame(card: PreparedCard, background: ShareBackground, photo: SkImage | null, placement: StickerPlacement, box: Size): ShareFrame {

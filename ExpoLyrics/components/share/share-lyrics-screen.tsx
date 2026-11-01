@@ -1,12 +1,15 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { Canvas, Picture, Skia, useImage } from '@shopify/react-native-skia';
+import { useImage } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-fonts';
-import { prepareCard, type ShareFlow } from '@/components/share/share-card';
+import { prepareCard, type ShareAlign, type ShareFlow } from '@/components/share/share-card';
+import { fitPreview, SharePreview } from '@/components/share/share-preview';
+import { useStickerGesture } from '@/components/share/use-sticker-gesture';
 import { cardLook, DEFAULT_LOOK, effectiveBackground, photoSceneSize, shareFrame, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
 import { makeVideo, savePicture } from '@/components/share/share-export';
 import { File } from 'expo-file-system';
@@ -17,7 +20,7 @@ import { lyricTextWithRanges } from '@/lib/active-lyric-line';
 import { MAX_VIDEO_MS, shareLines, videoWindow } from '@/lib/share/share-timeline';
 import { canMakeVideo } from '@/lib/share/video-encoder';
 import { pickSharePhoto } from '@/lib/share/pick-photo';
-import { DEFAULT_PLACEMENT, moveSticker, resizeSticker, type StickerPlacement } from '@/lib/share/sticker-placement';
+import { DEFAULT_PLACEMENT, type StickerPlacement } from '@/lib/share/sticker-placement';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type Mode = 'picture' | 'video';
@@ -48,7 +51,7 @@ export default function ShareLyricsScreen() {
   const fonts = useNativeLyricsFonts();
   const art = useImage(params.art || track?.artworkUrl || null);
   const logo = useImage(LOGO);
-  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const { height: screenHeight } = useWindowDimensions();
   const [mode, setMode] = useState<Mode>('picture');
   /** Video: words move like the player's Spicy lyrics (lift, glow) instead of a plain highlight. */
   const [animated, setAnimated] = useState(true);
@@ -61,6 +64,8 @@ export default function ShareLyricsScreen() {
   const photo = useImage(photoUri);
   const [placement, setPlacement] = useState<StickerPlacement>(DEFAULT_PLACEMENT);
   const [busy, setBusy] = useState<{ label: string; progress: number | null } | null>(null);
+  // Two steps: pick the lines, then design the picture or video.
+  const [step, setStep] = useState<'lines' | 'design'>('lines');
   const cancelled = useRef(false);
 
   const lines = useMemo(() => shareLines(lyrics, range.from, range.to, { translation: translated }), [lyrics, range, translated]);
@@ -74,45 +79,31 @@ export default function ShareLyricsScreen() {
   const preview = useMemo(() => fonts && lines.length
     ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions }) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly]);
+  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly, cardOptions.align]);
   const previewFrame = useMemo(() => preview ? shareFrame(preview, background, photo, placement, boxOf(PREVIEW)) : null,
     [preview, background, photo, placement]);
 
   // Video preview: loop the clip in real time.
   const [clock, setClock] = useState(0);
   useEffect(() => {
-    if (mode !== 'video' || !lines.length || busy) return;
+    if (mode !== 'video' || !lines.length || busy || step !== 'design') return;
     const began = Date.now();
     const timer = setInterval(() => setClock((Date.now() - began) % Math.max(1, clip.durationMs)), 33);
     return () => clearInterval(timer);
-  }, [mode, lines.length, clip.durationMs, busy]);
+  }, [mode, lines.length, clip.durationMs, busy, step]);
 
-  // The preview keeps the picture's own shape (the card's, or the photo's).
-  const aspect = previewFrame ? previewFrame.height / previewFrame.width : 16 / 9;
-  const previewWidth = Math.min(screenWidth - 32, (screenHeight * 0.42) / aspect);
-  const previewHeight = previewWidth * aspect;
-  const picture = useMemo(() => {
-    if (!previewFrame) return null;
-    const recorder = Skia.PictureRecorder();
-    const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, previewWidth, previewHeight));
-    canvas.scale(previewWidth / previewFrame.width, previewHeight / previewFrame.height);
-    previewFrame.draw(canvas, mode === 'video' ? clip.start + clock : null);
-    return recorder.finishRecordingAsPicture();
-  }, [previewFrame, previewWidth, previewHeight, mode, clip.start, clock]);
+  // The options panel swipes down to show the picture full size, and back up.
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [stage, setStage] = useState({ width: 0, height: 0 });
+  const previewSize = fitPreview(previewFrame, { width: stage.width - 32, height: stage.height - 16 });
+  const previewTime = mode === 'video' ? clip.start + clock : null;
 
   // On a photo: drag the lyrics to move them, pinch to resize them.
-  const gestureStart = useRef(placement);
-  const placing = useMemo(() => {
-    const scene = preview && photo ? photoSceneSize(photo, boxOf(PREVIEW)) : null;
-    const toScene = scene ? scene.width / previewWidth : 1;
-    const pan = Gesture.Pan().runOnJS(true).enabled(scene != null && busy == null)
-      .onStart(() => { gestureStart.current = placement; })
-      .onUpdate((event) => { if (scene && preview) setPlacement(moveSticker(gestureStart.current, event.translationX * toScene, event.translationY * toScene, scene, preview)); });
-    const pinch = Gesture.Pinch().runOnJS(true).enabled(scene != null && busy == null)
-      .onStart(() => { gestureStart.current = placement; })
-      .onUpdate((event) => { if (scene && preview) setPlacement((current) => resizeSticker({ ...current, scale: gestureStart.current.scale }, event.scale, scene, preview)); });
-    return Gesture.Simultaneous(pan, pinch);
-  }, [preview, photo, previewWidth, busy, placement]);
+  const scene = useMemo(() => photo ? photoSceneSize(photo, boxOf(PREVIEW)) : null, [photo]);
+  const placing = useStickerGesture({ enabled: background === 'photo' && busy == null, scene, card: preview,
+    viewWidth: previewSize.width, placement, onChange: setPlacement });
+  const panelSwipe = useMemo(() => Gesture.Pan().runOnJS(true).activeOffsetY([-12, 12])
+    .onEnd((event) => { if (event.translationY > 40) setPanelOpen(false); else if (event.translationY < -40) setPanelOpen(true); }), []);
 
   const choosePhoto = async () => {
     try {
@@ -189,85 +180,115 @@ export default function ShareLyricsScreen() {
       <Text style={[styles.segmentText, current === value && styles.segmentTextActive]}>{label}</Text>
     </Pressable>;
 
+  const backPress = () => (step === 'design' ? setStep('lines') : router.back());
+
   return <View style={styles.screen}><SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
     <View style={styles.header}>
-      <Button style={styles.iconButton} onPress={() => router.back()} accessibilityLabel="Back"><Ionicons name="chevron-back" size={22} color={Design.text} /></Button>
-      <Text style={[styles.title, styles.flex]} numberOfLines={1}>Share lyrics</Text>
+      <Button style={styles.iconButton} onPress={backPress} accessibilityLabel={step === 'design' ? 'Back to the lines' : 'Back'}>
+        <Ionicons name="chevron-back" size={22} color={Design.text} />
+      </Button>
+      <Text style={[styles.title, styles.flex]} numberOfLines={1}>{step === 'lines' ? 'Pick lines' : 'Share lyrics'}</Text>
       <View style={styles.segment}>
         {(['picture', 'video'] as const).map((value) => segment(value, mode, value === 'picture' ? 'Picture' : 'Video', () => setMode(value),
           value === 'picture' ? 'image-outline' : 'videocam-outline'))}
       </View>
     </View>
 
-    {!lyrics.length ? <View style={styles.empty}><Text style={styles.hint}>Play a song with lyrics first.</Text></View> : <>
-      <View style={styles.previewWrap}>
-        <GestureDetector gesture={placing}>
-          <View style={[styles.preview, background !== 'card' && styles.previewClear, { width: previewWidth, height: previewHeight }]}>
-            {picture ? <Canvas style={{ width: previewWidth, height: previewHeight }}><Picture picture={picture} /></Canvas>
-              : <ActivityIndicator color={Design.text} />}
-          </View>
-        </GestureDetector>
-      </View>
-      <Text style={styles.hint}>{lookHint ?? hint}</Text>
-      <View style={styles.option}>
-        <Text style={[styles.optionText, styles.flex]}>Background</Text>
-        <View style={styles.segment}>
-          {BACKGROUNDS.map(({ value, label, icon }) => segment(value, look.background, label, () => chooseBackground(value), icon))}
+    {!lyrics.length ? <View style={styles.empty}><Text style={styles.hint}>Play a song with lyrics first.</Text></View>
+      : step === 'lines' ? <>
+        <Text style={styles.hint}>{hint}</Text>
+        <ScrollView style={styles.flex} contentContainerStyle={styles.list}>
+          {lyrics.map((line, index) => {
+            const text = lyricTextWithRanges(line.syllables || []).text;
+            if (!text) return null;
+            const selected = index >= range.from && index <= range.to;
+            return <Pressable key={index} onPress={() => choose(index)}
+              style={[styles.lineItem, selected && styles.lineItemSelected]} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}>
+              <Text style={[styles.lineText, selected && styles.lineTextSelected]}>{text}</Text>
+            </Pressable>;
+          })}
+        </ScrollView>
+        <View style={styles.actions}>
+          <Button style={[styles.primary, styles.flex, blocked && styles.disabled]} disabled={blocked} onPress={() => { setPanelOpen(true); setStep('design'); }}>
+            <Text style={styles.primaryText}>Next</Text>
+            <Ionicons name="arrow-forward" size={18} color={Design.accentInk} />
+          </Button>
         </View>
-      </View>
-      {look.background === 'photo' && photoUri ? <View style={styles.option}>
-        <Text style={[styles.optionText, styles.flex]}>Your photo</Text>
-        <Button style={styles.smallButton} onPress={() => void choosePhoto()} disabled={busy != null} accessibilityLabel="Choose another photo">
-          <Ionicons name="images-outline" size={15} color={Design.text} /><Text style={styles.buttonText}>Change</Text>
-        </Button>
-      </View> : null}
-      <View style={styles.option}>
-        <Text style={[styles.optionText, styles.flex]}>Cover art and title</Text>
-        <Switch value={look.details} onValueChange={(details) => setLook((current) => ({ ...current, details }))} disabled={busy != null} accessibilityLabel="Cover art and title" />
-      </View>
-      {mode === 'video' ? <>
-        <View style={styles.option}>
-          <Text style={[styles.optionText, styles.flex]}>Lines</Text>
-          <View style={styles.segment}>
-            {(['stay', 'scroll'] as ShareFlow[]).map((value) => segment(value, look.flow, value === 'stay' ? 'Stay' : 'Scroll',
-              () => setLook((current) => ({ ...current, flow: value }))))}
-          </View>
+      </> : <>
+        <View style={styles.stage} onLayout={(event) => setStage({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
+          <SharePreview frame={previewFrame} time={previewTime} width={previewSize.width} height={previewSize.height}
+            clear={background !== 'card'} gesture={background === 'photo' ? placing : undefined} />
         </View>
-        {look.flow === 'stay' ? <View style={styles.option}>
-          <Text style={[styles.optionText, styles.flex]}>Show</Text>
-          <View style={styles.segment}>
-            {([false, true] as const).map((value) => segment(String(value), String(look.nextOnly), value ? 'Next lines' : 'All lines',
-              () => setLook((current) => ({ ...current, nextOnly: value }))))}
+        {panelOpen ? <Animated.View style={styles.panel} entering={SlideInDown.duration(220)} exiting={SlideOutDown.duration(180)}>
+          <GestureDetector gesture={panelSwipe}>
+            <Pressable style={styles.handleArea} onPress={() => setPanelOpen(false)} accessibilityLabel="Hide the options">
+              <View style={styles.handle} />
+            </Pressable>
+          </GestureDetector>
+          <ScrollView style={{ maxHeight: screenHeight * 0.36 }} contentContainerStyle={styles.panelContent}>
+            <Text style={styles.hint}>{lookHint ?? (mode === 'video' ? hint : 'Swipe this panel down to see the picture full size.')}</Text>
+            <View style={styles.option}>
+              <Text style={[styles.optionText, styles.flex]}>Background</Text>
+              <View style={styles.segment}>
+                {BACKGROUNDS.map(({ value, label, icon }) => segment(value, look.background, label, () => chooseBackground(value), icon))}
+              </View>
+            </View>
+            {look.background === 'photo' && photoUri ? <View style={styles.option}>
+              <Text style={[styles.optionText, styles.flex]}>Your photo</Text>
+              <Button style={styles.smallButton} onPress={() => void choosePhoto()} disabled={busy != null} accessibilityLabel="Choose another photo">
+                <Ionicons name="images-outline" size={15} color={Design.text} /><Text style={styles.buttonText}>Change</Text>
+              </Button>
+            </View> : null}
+            <View style={styles.option}>
+              <Text style={[styles.optionText, styles.flex]}>Align</Text>
+              <View style={styles.segment}>
+                {(['left', 'center', 'right'] as ShareAlign[]).map((value) => segment(value, look.align, value === 'left' ? 'Left' : value === 'center' ? 'Center' : 'Right',
+                  () => setLook((current) => ({ ...current, align: value }))))}
+              </View>
+            </View>
+            <View style={styles.option}>
+              <Text style={[styles.optionText, styles.flex]}>Cover art and title</Text>
+              <Switch value={look.details} onValueChange={(details) => setLook((current) => ({ ...current, details }))} disabled={busy != null} accessibilityLabel="Cover art and title" />
+            </View>
+            {mode === 'video' ? <>
+              <View style={styles.option}>
+                <Text style={[styles.optionText, styles.flex]}>Lines</Text>
+                <View style={styles.segment}>
+                  {(['stay', 'scroll'] as ShareFlow[]).map((value) => segment(value, look.flow, value === 'stay' ? 'Stay' : 'Scroll',
+                    () => setLook((current) => ({ ...current, flow: value }))))}
+                </View>
+              </View>
+              {look.flow === 'stay' ? <View style={styles.option}>
+                <Text style={[styles.optionText, styles.flex]}>Show</Text>
+                <View style={styles.segment}>
+                  {([false, true] as const).map((value) => segment(String(value), String(look.nextOnly), value ? 'Next lines' : 'All lines',
+                    () => setLook((current) => ({ ...current, nextOnly: value }))))}
+                </View>
+              </View> : null}
+              <View style={styles.option}>
+                <Text style={[styles.optionText, styles.flex]}>Animated words (like the player)</Text>
+                <Switch value={animated} onValueChange={setAnimated} disabled={busy != null} accessibilityLabel="Animated words" />
+              </View>
+            </> : null}
+          </ScrollView>
+          <View style={styles.actions}>
+            {CAN_SAVE_TO_DEVICE ? <Button style={[styles.secondary, styles.saveButton, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null}
+              onPress={() => void deliver('save')} accessibilityLabel={mode === 'picture' ? 'Save picture to files' : 'Make and save video to files'}>
+              <Ionicons name="download-outline" size={18} color={Design.text} />
+              <Text style={styles.buttonText}>Save</Text>
+            </Button> : null}
+            <Button style={[styles.primary, styles.flex, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null} onPress={() => void deliver('share')}>
+              <Ionicons name="share-outline" size={18} color={Design.accentInk} />
+              <Text style={styles.primaryText}>{mode === 'picture' ? 'Share picture' : 'Make and share video'}</Text>
+            </Button>
           </View>
-        </View> : null}
-        <View style={styles.option}>
-          <Text style={[styles.optionText, styles.flex]}>Animated words (like the player)</Text>
-          <Switch value={animated} onValueChange={setAnimated} disabled={busy != null} accessibilityLabel="Animated words" />
-        </View>
-      </> : null}
-      <View style={styles.actions}>
-        {CAN_SAVE_TO_DEVICE ? <Button style={[styles.secondary, styles.saveButton, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null}
-          onPress={() => void deliver('save')} accessibilityLabel={mode === 'picture' ? 'Save picture to files' : 'Make and save video to files'}>
-          <Ionicons name="download-outline" size={18} color={Design.text} />
-          <Text style={styles.buttonText}>Save</Text>
-        </Button> : null}
-        <Button style={[styles.primary, styles.flex, (blocked || busy) && styles.disabled]} disabled={blocked || busy != null} onPress={() => void deliver('share')}>
-          <Ionicons name="share-outline" size={18} color={Design.accentInk} />
-          <Text style={styles.primaryText}>{mode === 'picture' ? 'Share picture' : 'Make and share video'}</Text>
-        </Button>
-      </View>
-      <ScrollView style={styles.flex} contentContainerStyle={styles.list}>
-        {lyrics.map((line, index) => {
-          const text = lyricTextWithRanges(line.syllables || []).text;
-          if (!text) return null;
-          const selected = index >= range.from && index <= range.to;
-          return <Pressable key={index} onPress={() => choose(index)} disabled={busy != null}
-            style={[styles.lineItem, selected && styles.lineItemSelected]} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}>
-            <Text style={[styles.lineText, selected && styles.lineTextSelected]}>{text}</Text>
-          </Pressable>;
-        })}
-      </ScrollView>
-    </>}
+        </Animated.View> : <GestureDetector gesture={panelSwipe}>
+          <Pressable style={styles.panelClosed} onPress={() => setPanelOpen(true)} accessibilityLabel="Show the options">
+            <View style={styles.handle} />
+            <Text style={styles.hint}>Swipe up for the options</Text>
+          </Pressable>
+        </GestureDetector>}
+      </>}
 
     {busy ? <View style={styles.busy}>
       <View style={styles.busyCard}>
@@ -294,7 +315,12 @@ const styles = StyleSheet.create({
   segmentText: { color: Design.text, fontSize: 13, fontWeight: '600' },
   segmentTextActive: { color: Design.accentInk },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  previewWrap: { alignItems: 'center', paddingVertical: 8 },
+  stage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  panel: { borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: Design.surface, paddingBottom: 4 },
+  panelContent: { paddingBottom: 6 },
+  panelClosed: { alignItems: 'center', gap: 6, paddingTop: 10, paddingBottom: 14 },
+  handleArea: { alignItems: 'center', paddingVertical: 10 },
+  handle: { width: 44, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.28)' },
   preview: { borderRadius: 18, overflow: 'hidden', backgroundColor: Design.surface, alignItems: 'center', justifyContent: 'center' },
   // A lighter backdrop shows where a clear picture is transparent.
   previewClear: { backgroundColor: 'rgba(255,255,255,0.14)' },

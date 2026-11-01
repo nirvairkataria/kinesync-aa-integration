@@ -4,8 +4,12 @@ The share button sits with the player's bottom buttons (next to auto-scroll
 and translate, and in the full-screen album view next to settings). It opens
 the share screen on the line playing now.
 
-- **Pick lines**: tap the first and the last line you want (four lines are
-  picked to start). Translations are included when they are shown.
+- **Pick lines** (the first step): tap the first and the last line you want
+  (four lines are picked to start), then **Next**. Translations are included
+  when they are shown.
+- **Design** (the second step): the preview fills the screen above an
+  options panel. Swipe the panel down to see the picture full size (and
+  place lyrics on a photo there), and swipe it up again for the options.
 - **Picture**: a 1080-wide PNG with the blurred cover, the cover, title and
   artist at the top, the picked lines right under them, and the KineSync
   logo at the bottom left. The card is only as tall as its lyrics (up to
@@ -36,6 +40,9 @@ next to it saves the file to a folder you pick instead.
 
   Without a card, a soft shadow under the text keeps it readable on any
   picture.
+- **Align**: the lyrics, the header and the logo to the left, centre or
+  right. With no card behind them the side margins are thin, so right-aligned
+  lyrics can sit against the right edge of a photo.
 - **Cover art and title**: the header at the top, on or off.
 - **Lines** (video): **Stay** keeps every line in place and lights them in
   turn, as before. **Scroll** moves each line to the top as it starts, and
@@ -54,11 +61,15 @@ restyled or replaced without touching it:
   fractions of the picture (`moveSticker`, `resizeSticker` and
   `clampPlacement` for any control: drag, pinch, buttons, presets).
 - `components/share/share-scene.ts`: the look (`ShareLook`: background,
-  details, flow, next lines only) and `shareFrame`, which gives the card or the card over a
+  details, flow, next lines only, alignment) and `shareFrame`, which gives the card or the card over a
   photo.
 - `components/share/share-card.ts`: the card itself (`clear`, `details`,
-  `flow` and `nextOnly` options) and `ShareFrame`, the one shape the preview and both
+  `flow`, `nextOnly` and `align` options) and `ShareFrame`, the one shape the preview and both
   exports draw.
+- `components/share/use-sticker-gesture.ts`: drag and pinch for placing
+  the lyrics, as one gesture to attach to any view of the picture.
+- `components/share/share-preview.tsx`: a frame drawn on screen at any size
+  (`fitPreview` keeps its shape), with an optional gesture.
 - `lib/share/pick-photo.ts`: choosing the photo.
 - `components/share/share-lyrics-screen.tsx`: the controls.
 - `scripts/check-share-looks.cjs` draws each look with Skia's real CPU
