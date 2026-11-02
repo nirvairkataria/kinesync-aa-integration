@@ -73,7 +73,10 @@ export default function ShareLyricsScreen() {
   const [step, setStep] = useState<'lines' | 'design'>('lines');
   const cancelled = useRef(false);
 
-  const lines = useMemo(() => shareLines(lyrics, range.from, range.to, { translation: translated }), [lyrics, range, translated]);
+  // Translations start as the player shows them and can be turned on or off for the share alone.
+  const [withTranslation, setWithTranslation] = useState(translated);
+  const hasTranslation = useMemo(() => lyrics.slice(range.from, range.to + 1).some((line) => Boolean(line.translatedText?.trim())), [lyrics, range]);
+  const lines = useMemo(() => shareLines(lyrics, range.from, range.to, { translation: withTranslation }), [lyrics, range, withTranslation]);
   const clip = videoWindow(lines);
   const tooLong = clip.durationMs > MAX_VIDEO_MS;
   const meta = { title: track?.title ?? '', artist: track?.artist ?? '' };
@@ -266,6 +269,10 @@ export default function ShareLyricsScreen() {
                   </Pressable>;
                 })}
               </ScrollView>
+            </View> : null}
+            {hasTranslation ? <View style={styles.option}>
+              <Text style={[styles.optionText, styles.flex]}>Translation</Text>
+              <Switch value={withTranslation} onValueChange={setWithTranslation} disabled={busy != null} accessibilityLabel="Show the translation" />
             </View> : null}
             <View style={styles.option}>
               <Text style={[styles.optionText, styles.flex]}>Cover art and title</Text>

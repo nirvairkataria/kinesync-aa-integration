@@ -89,6 +89,14 @@ assert.match(gesture, /moveSticker\(current, event\.changeX \* toScene, event\.c
 assert.match(gesture, /resizeSticker\(current, event\.scaleChange, s, c\)/);
 assert.match(gesture, /\}, \[enabled\]\);/, 'the gesture is not rebuilt while the fingers move');
 
+// The share has its own Translation switch, starting as the player shows them, offered when the picked lines have one.
+{
+  const screen = readFileSync(new URL('../components/share/share-lyrics-screen.tsx', import.meta.url), 'utf8');
+  assert.match(screen, /const \[withTranslation, setWithTranslation\] = useState\(translated\);/);
+  assert.match(screen, /shareLines\(lyrics, range\.from, range\.to, \{ translation: withTranslation \}\)/);
+  assert.match(screen, /\{hasTranslation \? <View style=\{styles\.option\}>/);
+}
+
 // Android keeps saving to a folder apart from sharing to an app: both are offered there.
 const saving = readFileSync(new URL('../lib/save-to-device.ts', import.meta.url), 'utf8');
 assert.match(saving, /export const CAN_SAVE_TO_DEVICE = Platform\.OS === 'android';/);

@@ -5,8 +5,7 @@ and translate, and in the full-screen album view next to settings). It opens
 the share screen on the line playing now.
 
 - **Pick lines** (the first step): tap the first and the last line you want
-  (four lines are picked to start), then **Next**. Translations are included
-  when they are shown.
+  (four lines are picked to start), then **Next**.
 - **Design** (the second step): the preview fills the screen above an
   options panel. Swipe the panel down to see the picture full size (and
   place lyrics on a photo there), and swipe it up again for the options.
@@ -48,6 +47,9 @@ next to it saves the file to a folder you pick instead.
   pink and brown, plus the album art's most vivid colour (the swatch with a
   note on it). The cover and the logo keep their own colours. Light text gets
   a dark shadow and dark text a light glow, so either reads on a busy photo.
+- **Translation**: each line's translation under it, on or off. It starts
+  as the player shows translations and only appears when the picked lines
+  have one.
 - **Cover art and title**: the header at the top, on or off.
 - **Lines** (video): **Stay** keeps every line in place and lights them in
   turn, as before. **Scroll** moves each line to the top as it starts, and
