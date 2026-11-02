@@ -12,7 +12,9 @@ settings and vault.
 
 Only when native code changes: a new or updated native module
 (`ExpoLyrics/modules/*/android`), a config plugin, `app.json`, or a package
-update. A push that changes one of these builds a new development APK on its
+update. Expo also counts anything in `ExpoLyrics/package.json` as native,
+even the test commands under "scripts", so an edit there needs a new APK
+too. New checks are run from an existing check file instead. A push that changes one of these builds a new development APK on its
 own. Screens, settings and lyrics behaviour are JavaScript, and need only an
 update.
 
