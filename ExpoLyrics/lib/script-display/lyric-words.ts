@@ -9,10 +9,33 @@ import type { LyricLine, LyricSyllable } from '@/types/bridge';
 
 type Token = { text: string; start: number; end: number };
 
-/** The words of a run of syllables, with their place in the joined text. */
+/**
+ * The words of a run of syllables, with their place in the joined text.
+ * Words end at spaces and, as in the player (active-lyric-line.ts), after a
+ * syllable marked `isPartOfWord: false`: Spicy's syllables carry no spaces,
+ * only that flag. Unflagged Latin syllables that meet letter to letter are
+ * separate words too.
+ */
 export function syllableWords(syllables: LyricSyllable[]): Token[] {
-  const joined = syllables.map((syllable) => String(syllable.text ?? '')).join('');
-  return Array.from(joined.matchAll(/\S+/g), (match) => ({ text: match[0], start: match.index ?? 0, end: (match.index ?? 0) + match[0].length }));
+  const tokens: Token[] = [];
+  let open: Token | null = null;
+  let position = 0;
+  syllables.forEach((syllable, index) => {
+    const text = String(syllable.text ?? '');
+    const previous = syllables[index - 1];
+    const boundary = previous && (previous.isPartOfWord === false
+      || (typeof previous.isPartOfWord !== 'boolean' && /[A-Za-z0-9]$/.test(String(previous.text ?? '')) && /^[A-Za-z0-9]/.test(text)));
+    if (boundary) open = null;
+    for (const match of text.matchAll(/\S+|\s+/g)) {
+      const start = position + (match.index ?? 0);
+      if (/^\s/.test(match[0])) { open = null; continue; }
+      if (open && open.end === start) { open.text += match[0]; open.end += match[0].length; continue; }
+      open = { text: match[0], start, end: start + match[0].length };
+      tokens.push(open);
+    }
+    position += text.length;
+  });
+  return tokens;
 }
 
 const graphemes = (text: string): string[] => {

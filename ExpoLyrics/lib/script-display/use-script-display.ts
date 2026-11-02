@@ -1,9 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useState } from 'react';
 import { acceptLine, convertible, convertWords, type ScriptTarget } from '@/lib/hindi-script';
-import { getCachedMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
+import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { hasDevanagari, lineVoices, respellLine, syllableWords } from '@/lib/script-display/lyric-words';
-import { useBilingualMode, type BilingualMode } from '@/lib/script-display/setting';
+import { setScriptDisplayStatus, useBilingualMode, type BilingualMode } from '@/lib/script-display/setting';
 import type { LyricLine } from '@/types/bridge';
 
 /**
@@ -44,6 +44,12 @@ function saveCache() {
   }, 1000);
 }
 
+/** The Gemini key used for translations on this phone (settings, then the build's environment). */
+async function geminiKey() {
+  const settings = await getMobileLyricsSettings().catch(() => null);
+  return String(settings?.geminiApiKey || process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
+}
+
 /** The voices of the lyrics that have words to convert and no answer yet. */
 function missing(lyrics: LyricLine[], target: ScriptTarget) {
   const out = new Map<string, string[]>();
@@ -74,27 +80,39 @@ export function useScriptDisplay(lyrics: LyricLine[], track?: { title?: string; 
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    if (!relevant || !target) return;
+    if (!target) { setScriptDisplayStatus(''); return; }
+    if (!relevant) { setScriptDisplayStatus(lyrics.length ? 'This song has no Hindi in Devanagari, so it shows as it is.' : ''); return; }
     let cancelled = false;
     void (async () => {
       await loadCache();
       if (cancelled) return;
       setVersion((value) => value + 1);
       const wanted = missing(lyrics, target);
-      if (!wanted.size) return;
+      if (!wanted.size) { if (!pending.size) setScriptDisplayStatus('This song is converted.'); return; }
+      const key = await geminiKey();
+      if (cancelled) return;
+      if (!key) { setScriptDisplayStatus('Needs a Gemini API key on this phone: Settings > Gemini API Key (the one used for translations).'); return; }
       const keys = Array.from(wanted.keys());
       const lines = Array.from(wanted.values());
-      keys.forEach((key) => pending.add(key));
+      keys.forEach((entry) => pending.add(entry));
+      setScriptDisplayStatus(`Converting ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} with Gemini…`);
       try {
-        const answers = await convertWords(lines, target, getCachedMobileLyricsSettings().geminiApiKey, { title: track?.title, artist: track?.artist });
+        const answers = await convertWords(lines, target, key, { title: track?.title, artist: track?.artist });
         // Unsafe answers are remembered as "keep", so the line is not asked again.
-        keys.forEach((key, i) => cache.set(key, acceptLine(lines[i], answers[i], target) ?? lines[i]));
+        let kept = 0;
+        keys.forEach((entry, i) => {
+          const accepted = acceptLine(lines[i], answers[i], target);
+          if (!accepted) kept++;
+          cache.set(entry, accepted ?? lines[i]);
+        });
         saveCache();
+        setScriptDisplayStatus(kept ? `Converted. ${kept} ${kept === 1 ? 'line was' : 'lines were'} left as they were, to be safe.` : 'This song is converted.');
         if (!cancelled) setVersion((value) => value + 1);
-      } catch {
-        // No key or no answer: the original stays, and it is tried again next time.
+      } catch (error) {
+        // The original stays, and it is tried again next time.
+        setScriptDisplayStatus(`Could not convert: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
-        keys.forEach((key) => pending.delete(key));
+        keys.forEach((entry) => pending.delete(entry));
       }
     })();
     return () => { cancelled = true; };

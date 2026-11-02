@@ -25,7 +25,10 @@ syllables is shared between them by length.
 
 Each line is converted once per mode and remembered on the device, so a song
 asks Gemini only the first time. The original shows until the answer comes.
-Without a key the original stays.
+A line under the setting says what is happening: converting, done, no Gemini
+key on this phone (the key in the Desktop Bridge is not used), or Gemini's
+error. Words are read the way the player reads them: at spaces, and at
+Spicy's word flags, whose syllables carry no spaces.
 
 ## Files
 

@@ -39,3 +39,23 @@ export function useBilingualMode(): BilingualMode {
   }, []);
   return value;
 }
+
+/** What the display is doing, for a line under the setting (empty when there is nothing to say). */
+let status = '';
+const statusListeners = new Set<(value: string) => void>();
+
+export function setScriptDisplayStatus(next: string) {
+  if (next === status) return;
+  status = next;
+  statusListeners.forEach((listener) => listener(status));
+}
+
+export function useScriptDisplayStatus(): string {
+  const [value, setValue] = useState(status);
+  useEffect(() => {
+    statusListeners.add(setValue);
+    setValue(status);
+    return () => { statusListeners.delete(setValue); };
+  }, []);
+  return value;
+}

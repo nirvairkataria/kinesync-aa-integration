@@ -17,7 +17,7 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveOrShareFile } from '@/lib/save-to-device';
 import { TTML_FILE_MIME } from '@/lib/vault-files';
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
-import { getCachedMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
+import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { applyScript, convertScript, scriptLines, type ScriptTarget } from '@/lib/sync-studio/script-convert';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
@@ -1373,7 +1373,9 @@ function ScriptModal({ index, project, apply, onClose, onDone }: {
   const run = async () => {
     setBusy(true);
     try {
-      const converted = await convertScript(lines, target, getCachedMobileLyricsSettings().geminiApiKey, { title: project.title, artist: project.artist });
+      const settings = await getMobileLyricsSettings().catch(() => null);
+      const key = String(settings?.geminiApiKey || process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
+      const converted = await convertScript(lines, target, key, { title: project.title, artist: project.artist });
       const result = applyScript(project, lines, converted, target);
       if (result.changedWords) apply((p) => applyScript(p, lines, converted, target).project);
       const kept = result.keptLines ? ` ${result.keptLines} ${result.keptLines === 1 ? 'line was' : 'lines were'} left as they were, to be safe.` : '';

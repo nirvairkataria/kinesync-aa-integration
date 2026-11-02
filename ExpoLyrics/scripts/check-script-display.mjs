@@ -24,6 +24,15 @@ assert.equal(text(mixed), 'baby तू मेरी जान');
 assert.deepEqual(mixed.map((s) => [s.startTime, s.endTime]), words.map((s) => [s.startTime, s.endTime]), 'timing is kept');
 assert.equal(mixed[1], words[1], 'unchanged syllables are the same objects');
 
+// Spicy's syllables: no spaces, words ended by isPartOfWord: false (one word over two syllables here).
+const spicy = [syl('बे', 0, 200, { isPartOfWord: true }), syl('बी', 200, 400, { isPartOfWord: false }), syl('तू', 400, 600, { isPartOfWord: false }), syl('जान', 600, 900, { isPartOfWord: false })];
+assert.deepEqual(W.syllableWords(spicy).map((w) => w.text), ['बेबी', 'तू', 'जान'], 'Spicy word flags end words without spaces');
+const spicyMixed = W.respellSyllables(spicy, ['baby', 'तू', 'जान']);
+assert.deepEqual(spicyMixed.map((s) => s.text), ['ba', 'by', 'तू', 'जान']);
+assert.deepEqual(spicyMixed.map((s) => s.isPartOfWord), [true, false, false, false], 'word flags are kept');
+// Unflagged Latin syllables meeting letter to letter are separate words, as in the player.
+assert.deepEqual(W.syllableWords([syl('hello', 0, 1), syl('world', 1, 2)]).map((w) => w.text), ['hello', 'world']);
+
 // One word over several syllables (karaoke): shared by length, each part non-empty.
 const split = [syl('पा', 0, 200, { isPartOfWord: true, graphemes: ['पा'] }), syl('र्टी ', 200, 500), syl('करो', 500, 900)];
 const party = W.respellSyllables(split, ['party', 'करो']);

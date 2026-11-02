@@ -17,7 +17,7 @@ import { getLyricsTimingLabel } from "@/lib/lyrics-timing";
 import type { PlaybackMode } from "@/lib/playback-source";
 import type { LyricsSourcePreference } from "@/lib/lyrics-sync";
 import { usePlaybackStore, type LyricsStyle } from "@/store/playback-store";
-import { setBilingualMode, useBilingualMode, type BilingualMode } from "@/lib/script-display/setting";
+import { setBilingualMode, useBilingualMode, useScriptDisplayStatus, type BilingualMode } from "@/lib/script-display/setting";
 import type { BridgeTimingDiagnostics, ConnectionStatus, LyricLine } from "@/types/bridge";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { saveBridgeSettings } from "@/lib/bridge-settings";
@@ -501,6 +501,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   const insets = useSafeAreaInsets();
   const isLandscape = width > height;
   const bilingualMode = useBilingualMode();
+  const bilingualStatus = useScriptDisplayStatus();
   const landscapeOverlayStyle = isLandscape
     ? {
         paddingTop: Math.max(insets.top, 12),
@@ -619,6 +620,7 @@ export const SettingsMenu = memo(function SettingsMenu({
                       onPress={() => setBilingualMode(option.id)} compact={isLandscape} />
                   ))}
                 </View>
+                {bilingualMode !== "original" && bilingualStatus ? <Text style={styles.rendererDescription}>{bilingualStatus}</Text> : null}
               </MenuSection>
 
               <MenuSection title="Connection">
