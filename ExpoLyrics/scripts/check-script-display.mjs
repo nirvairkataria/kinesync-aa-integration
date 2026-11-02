@@ -1,0 +1,58 @@
+// "Bilingual songs" display and the shared Hindi / English script checks:
+// words read across syllables, respelled with every syllable's timing kept.
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const load = async (file) => {
+  const out = await build({ entryPoints: [path.join(root, file)], bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent', alias: { '@': root } });
+  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
+};
+const W = await load('lib/script-display/lyric-words.ts');
+const H = await load('lib/hindi-script.ts');
+const syl = (text, startTime, endTime, extra = {}) => ({ text, startTime, endTime, ...extra });
+const text = (syllables) => syllables.map((s) => s.text).join('');
+
+// Word-synced: one syllable per word, trailing spaces kept.
+const words = [syl('बेबी ', 0, 400), syl('तू ', 400, 600), syl('मेरी ', 600, 900), syl('जान', 900, 1300)];
+assert.deepEqual(W.syllableWords(words).map((w) => w.text), ['बेबी', 'तू', 'मेरी', 'जान']);
+const mixed = W.respellSyllables(words, ['baby', 'तू', 'मेरी', 'जान']);
+assert.equal(text(mixed), 'baby तू मेरी जान');
+assert.deepEqual(mixed.map((s) => [s.startTime, s.endTime]), words.map((s) => [s.startTime, s.endTime]), 'timing is kept');
+assert.equal(mixed[1], words[1], 'unchanged syllables are the same objects');
+
+// One word over several syllables (karaoke): shared by length, each part non-empty.
+const split = [syl('पा', 0, 200, { isPartOfWord: true, graphemes: ['पा'] }), syl('र्टी ', 200, 500), syl('करो', 500, 900)];
+const party = W.respellSyllables(split, ['party', 'करो']);
+assert.equal(text(party), 'party करो');
+assert.ok(party[0].text && party[1].text.trim(), 'both syllables of the word get part of it');
+assert.equal(party[0].isPartOfWord, true);
+assert.equal(party[0].graphemes, undefined, 'cached graphemes of a respelled syllable are dropped');
+
+// Line-synced: several words in one syllable.
+const line = [syl('दिल है बेबी', 0, 3000)];
+assert.equal(text(W.respellSyllables(line, ['dil', 'hai', 'baby'])), 'dil hai baby');
+assert.equal(W.respellSyllables(line, ['dil', 'hai']), line, 'a different number of words changes nothing');
+
+// Whole lines: the lead, its ad-lib and Spicy's ad-lib blocks.
+const lyricLine = { lineStartTime: 0, lineEndTime: 3000, syllables: line, backgroundSyllables: [syl('(बेबी)', 2000, 2500)],
+  spicyBackgrounds: [{ lineStartTime: 2000, lineEndTime: 2500, syllables: [syl('(बेबी)', 2000, 2500)] }] };
+const roman = W.respellLine(lyricLine, (ws) => ws.map((w) => ({ 'दिल': 'dil', 'है': 'hai', 'बेबी': 'baby', '(बेबी)': '(baby)' })[w] ?? w));
+assert.equal(text(roman.syllables), 'dil hai baby');
+assert.equal(text(roman.backgroundSyllables), '(baby)');
+assert.equal(text(roman.spicyBackgrounds[0].syllables), '(baby)');
+assert.equal(W.respellLine(lyricLine, () => null), lyricLine, 'nothing to change: the same line');
+assert.equal(W.hasDevanagari([lyricLine]), true);
+assert.equal(W.hasDevanagari([{ lineStartTime: 0, lineEndTime: 1, syllables: [syl('hello', 0, 1)] }]), false);
+
+// The shared checks for each target.
+assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['dil', 'hai', 'baby'], 'roman'), ['dil', 'hai', 'baby'], 'romanized converts every Hindi word');
+assert.equal(H.acceptLine(['दिल', 'है', 'बेबी'], ['dil', 'hai', 'baby'], 'english'), null, 'mixed keeps common Hindi words in Devanagari');
+assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['दिल', 'है', 'baby'], 'english'), ['दिल', 'है', 'baby']);
+assert.equal(H.acceptLine(['दिल', 'है'], ['dil'], 'roman'), null, 'a different number of words is refused');
+assert.equal(H.acceptLine(['दिल', 'hello'], ['dil', 'हेलो'], 'roman'), null, 'a word may only move to the target script');
+
+console.log('Bilingual display checks passed: words across syllables, timing kept, ad-libs, mixed and romanized checks.');

@@ -1,0 +1,142 @@
+/**
+ * The script of Hindi and English words in lyrics, word by word. Shared by
+ * Sync Studio's "Hindi / English script" (lib/sync-studio/script-convert.ts)
+ * and the "Bilingual songs" display option (lib/script-display), which don't
+ * depend on each other.
+ *
+ * Targets:
+ * - 'english': English words written in Devanagari ("बेबी") back to English
+ *   letters ("baby"). Hindi words stay in Devanagari.
+ * - 'devanagari': Hindi words written in Latin letters ("dil") to Devanagari
+ *   ("दिल"). English words stay as they are.
+ * - 'roman': every word in Latin letters. Hindi in the usual Hinglish spelling
+ *   ("दिल है" becomes "dil hai"), English words in English spelling.
+ *
+ * Telling an English loanword from a Hindi word needs a language model, so
+ * Gemini (the translation key) picks the words. Its answer is only trusted
+ * where it is safe (acceptLine): the same number of words, changed words now
+ * in the target script, and very common words of the language that should
+ * stay left alone.
+ */
+export type ScriptTarget = 'english' | 'devanagari' | 'roman';
+
+export const DEVANAGARI = /[ऀ-ॿ]/;
+const LATIN = /[A-Za-z]/;
+/** The script each target converts words from, and to. */
+const FROM: Record<ScriptTarget, RegExp> = { english: DEVANAGARI, devanagari: LATIN, roman: DEVANAGARI };
+const TO: Record<ScriptTarget, RegExp> = { english: LATIN, devanagari: DEVANAGARI, roman: LATIN };
+
+/** Whether a word is in the script a target converts from. */
+export const convertible = (word: string, target: ScriptTarget) => FROM[target].test(word);
+
+/**
+ * Words that are never the ones to convert: very common Hindi words (which
+ * must stay in Devanagari) and very common English words (which must stay in
+ * Latin letters). If the model changes one of them, it has misread the line.
+ * Full romanization converts every Hindi word, so it has no such list.
+ */
+const KEEP: Record<ScriptTarget, Set<string>> = {
+  english: new Set(('है हैं था थी थे हो हूँ हूं मैं मै तू तुम तुझे तुझको मुझे मुझको मेरा मेरी मेरे तेरा तेरी तेरे हम हमें हमारा '
+    + 'वो वह ये यह का की के को से में पे पर ने ना न नहीं और भी तो ही जो क्या कैसे कहाँ कब यहाँ वहाँ दिल जान प्यार '
+    + 'इश्क़ इश्क रात दिन बात साथ आज कल अब फिर सब कुछ कोई एक दो हाँ जब तक बस यार सोना').split(' ')),
+  devanagari: new Set(('i me my you your we our they he she it is am are was were be the a an and or but to of in on at '
+    + 'for with love baby oh yeah no yes so do don\'t can just like all this that what when where why how night '
+    + 'heart girl boy one time').split(' ')),
+  roman: new Set(),
+};
+const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{M}']/gu, '');
+
+/**
+ * Check one line's answer. Returns the words to use (same length as `before`),
+ * or null when the line should stay as it was.
+ */
+export function acceptLine(before: string[], after: string[] | undefined, target: ScriptTarget): string[] | null {
+  if (!after || after.length !== before.length) return null;
+  const out: string[] = [];
+  for (let i = 0; i < before.length; i++) {
+    const old = before[i];
+    const next = String(after[i] ?? '').replace(/\s+/g, ' ').trim();
+    if (next === old) { out.push(old); continue; }
+    // Only words in the script being converted may change, only into the other
+    // script, and never one of the language's common words.
+    const ok = FROM[target].test(old) && next && TO[target].test(next) && !FROM[target].test(next) && !KEEP[target].has(bare(old));
+    if (!ok) return null;
+    out.push(next);
+  }
+  return out;
+}
+
+const PROMPTS: Record<ScriptTarget, string> = {
+  english: [
+    'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
+    'Some words are English words written in Devanagari script (for example बेबी = baby, लव = love, आई = I, फ़ोन = phone, पार्टी = party).',
+    'Rewrite only those English words in normal English spelling with Latin letters.',
+    'Leave every Hindi, Urdu or Punjabi word exactly as it is, in Devanagari, even if it sounds like an English word.',
+    'Keep any punctuation that is attached to a word.',
+  ].join(' '),
+  devanagari: [
+    'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
+    'Some words are Hindi, Urdu or Punjabi words written in Latin letters (for example dil = दिल, hai = है, pyaar = प्यार, tujhe = तुझे).',
+    'Rewrite only those words in standard Hindi Devanagari spelling.',
+    'Leave every English word exactly as it is, in Latin letters, and leave words already in Devanagari unchanged.',
+    'Keep any punctuation that is attached to a word.',
+  ].join(' '),
+  roman: [
+    'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
+    'Write every word in Latin letters.',
+    'English words written in Devanagari get their normal English spelling (बेबी = baby, लव = love).',
+    'Hindi, Urdu or Punjabi words get the romanization Indian listeners commonly use, without diacritics (दिल = dil, है = hai, प्यार = pyaar, मैं = main, क्या = kya).',
+    'Words already in Latin letters stay as they are. Keep any punctuation that is attached to a word.',
+  ].join(' '),
+};
+const RULES = 'Return the same number of words for every line, in the same order. Never translate, merge, split, add or remove words. Return JSON only: {"lines":[{"i":0,"words":["..."]}]}.';
+
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: { lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { i: { type: 'INTEGER' }, words: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['i', 'words'] } } },
+  required: ['lines'],
+};
+/** The same Gemini models the translations use, in order. */
+const MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'];
+const BATCH = 40;
+
+/** Ask Gemini for converted words, one array per line (undefined where it gave none). Check each with acceptLine. */
+export async function convertWords(lines: string[][], target: ScriptTarget, apiKey: string,
+  context: { title?: string; artist?: string } = {}): Promise<(string[] | undefined)[]> {
+  if (!apiKey) throw new Error('Add a Gemini API key in Settings first (the one used for translations).');
+  const out: (string[] | undefined)[] = [];
+  for (let start = 0; start < lines.length; start += BATCH) {
+    const batch = lines.slice(start, start + BATCH);
+    const payload = { song: { title: context.title || null, artist: context.artist || null },
+      lines: batch.map((words, i) => ({ i, words })) };
+    const result = await requestGemini(apiKey, payload, target);
+    const byIndex = new Map(result.map((line) => [line.i, line.words]));
+    batch.forEach((_, i) => out.push(byIndex.get(i)));
+  }
+  return out;
+}
+
+async function requestGemini(key: string, payload: unknown, target: ScriptTarget) {
+  let lastError: unknown = null;
+  for (const model of MODELS) {
+    try {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: `${PROMPTS[target]} ${RULES}` }] },
+          contents: [{ role: 'user', parts: [{ text: JSON.stringify(payload) }] }],
+          generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA, thinkingConfig: { thinkingBudget: 0 } },
+        }),
+      });
+      if (!response.ok) throw new Error(`Gemini answered ${response.status}.`);
+      const body = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+      const text = body.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('') ?? '';
+      const parsed = JSON.parse(text) as { lines?: { i: number; words: string[] }[] };
+      return Array.isArray(parsed.lines) ? parsed.lines.filter((line) => Number.isInteger(line.i) && Array.isArray(line.words)) : [];
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Gemini did not answer.');
+}

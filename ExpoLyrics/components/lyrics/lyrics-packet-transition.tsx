@@ -4,6 +4,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, 
 import { scheduleOnRN } from 'react-native-worklets';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlaybackStore } from '@/store/playback-store';
+import { useScriptDisplay } from '@/lib/script-display/use-script-display';
 import type { LyricLine, LyricsMetadata, Track } from '@/types/bridge';
 
 type Packet = {
@@ -23,8 +24,11 @@ const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
 /** Keep the previous renderer alive until the replacement has laid out its lyrics. */
 export function withLyricsPacketTransition<Props extends { demoLyrics?: LyricLine[]; active?: boolean }>(Renderer: ComponentType<Props>) {
   const LiveTransition = memo(function LiveTransition(props: Props) {
-    const packet = usePlaybackStore(useShallow(state => ({ lyrics: state.lyrics, lyricsSource: state.lyricsSource,
+    const stored = usePlaybackStore(useShallow(state => ({ lyrics: state.lyrics, lyricsSource: state.lyricsSource,
       lyricsMetadata: state.lyricsMetadata, lyricsStatusMessage: state.lyricsStatusMessage, currentTrack: state.currentTrack })));
+    // "Bilingual songs" display setting (lib/script-display): the shown text only.
+    const shownLyrics = useScriptDisplay(stored.lyrics, stored.currentTrack);
+    const packet = useMemo(() => (shownLyrics === stored.lyrics ? stored : { ...stored, lyrics: shownLyrics }), [stored, shownLyrics]);
     const reducedMotion = useReducedMotion();
     const isActive = props.active !== false;
     const duration = reducedMotion || !isActive ? 0 : FADE_MS;

@@ -17,6 +17,7 @@ import { getLyricsTimingLabel } from "@/lib/lyrics-timing";
 import type { PlaybackMode } from "@/lib/playback-source";
 import type { LyricsSourcePreference } from "@/lib/lyrics-sync";
 import { usePlaybackStore, type LyricsStyle } from "@/store/playback-store";
+import { setBilingualMode, useBilingualMode, type BilingualMode } from "@/lib/script-display/setting";
 import type { BridgeTimingDiagnostics, ConnectionStatus, LyricLine } from "@/types/bridge";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { saveBridgeSettings } from "@/lib/bridge-settings";
@@ -72,6 +73,13 @@ type SourceOption = {
   label: string;
   icon: IoniconName;
 };
+
+/** How songs with Hindi in Devanagari are shown (lib/script-display). */
+const BILINGUAL_OPTIONS: { id: BilingualMode; label: string; icon: IoniconName }[] = [
+  { id: "original", label: "Original", icon: "document-text-outline" },
+  { id: "mixed", label: "Mixed", icon: "swap-horizontal-outline" },
+  { id: "roman", label: "Romanized", icon: "text-outline" },
+];
 
 const SOURCE_OPTIONS: SourceOption[] = [
   { id: "auto", label: "Auto", icon: "sparkles" },
@@ -492,6 +500,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   const reduceMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const isLandscape = width > height;
+  const bilingualMode = useBilingualMode();
   const landscapeOverlayStyle = isLandscape
     ? {
         paddingTop: Math.max(insets.top, 12),
@@ -599,6 +608,15 @@ export const SettingsMenu = memo(function SettingsMenu({
                       onPress={() => onRefetchLyricsFromSource(option.id)}
                       compact={isLandscape}
                     />
+                  ))}
+                </View>
+              </MenuSection>
+
+              <MenuSection title="Bilingual songs (Hindi)">
+                <View style={[styles.sourceGrid, isLandscape && styles.sourceGridLandscape]}>
+                  {BILINGUAL_OPTIONS.map((option) => (
+                    <SourceChip key={option.id} icon={option.icon} label={option.label} active={bilingualMode === option.id}
+                      onPress={() => setBilingualMode(option.id)} compact={isLandscape} />
                   ))}
                 </View>
               </MenuSection>

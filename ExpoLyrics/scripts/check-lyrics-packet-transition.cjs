@@ -7,7 +7,7 @@ const { buildSync } = require('esbuild');
 // Run the production host with deterministic hooks and UI animation completions.
 const code = buildSync({ entryPoints: [path.resolve(__dirname, '../components/lyrics/lyrics-packet-transition.tsx')],
   bundle: true, platform: 'node', format: 'cjs', write: false, tsconfigRaw: { compilerOptions: { jsx: 'react' } },
-  external: ['react', 'react-native', 'react-native-reanimated', 'react-native-worklets', 'zustand/react/shallow', '@/store/playback-store'],
+  external: ['react', 'react-native', 'react-native-reanimated', 'react-native-worklets', 'zustand/react/shallow', '@/store/playback-store', '@/lib/script-display/use-script-display'],
 }).outputFiles[0].text;
 function harness(reduced = false, active = true) {
   let packet = { lyrics: [], lyricsSource: '', lyricsMetadata: {}, lyricsStatusMessage: '', currentTrack: { id: 'song' } };
@@ -57,6 +57,7 @@ function harness(reduced = false, active = true) {
     },
     'react-native-worklets': { scheduleOnRN: (fn, ...args) => fn(...args) },
     'zustand/react/shallow': { useShallow: fn => fn }, '@/store/playback-store': { usePlaybackStore: () => packet },
+    '@/lib/script-display/use-script-display': { useScriptDisplay: lyrics => lyrics },
   })[name], setTimeout: () => { throw new Error('Fades must finish on the UI runtime, not a JS timer'); } });
   const Wrapped = module.exports.withLyricsPacketTransition('renderer');
   const Live = Wrapped({}).type;
