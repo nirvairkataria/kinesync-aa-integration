@@ -125,6 +125,19 @@ to it), then Duet or Main singer. Duet lines show "DUET" and sit on the right.
 Their ad-libs go with them, a line added below a duet line is sung by the
 same singer, and the TTML marks them as the second singer (`ttm:agent="v2"`).
 
+Hindi and English script: hold a row and choose "Hindi / English script…".
+"English words in English letters" turns English words written in Devanagari
+back into English (बेबी आई लव यू becomes baby I love you), and "Hindi words
+in Devanagari" turns Hindi written in English letters into Devanagari (tera
+dil becomes तेरा दिल). It works on that line, or on the whole song with
+"Whole song". Gemini (the Gemini API key in Settings, the same one used for
+translations) decides which words are English and which are Hindi. Its answer
+is only used where it is safe: the line must keep the same number of words,
+a changed word must end up in the other script, very common Hindi or English
+words must not change, and a word split into syllables is never touched.
+Otherwise that line stays as it was. Every word keeps its timing, and Undo
+puts the old spelling back.
+
 Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into an ad-lib (tap the
 first and last word, bracketed words are pre-selected, every word keeps its

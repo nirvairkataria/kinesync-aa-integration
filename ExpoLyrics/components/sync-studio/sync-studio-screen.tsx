@@ -17,6 +17,8 @@ import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export
 import { saveOrShareFile } from '@/lib/save-to-device';
 import { TTML_FILE_MIME } from '@/lib/vault-files';
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
+import { getCachedMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
+import { applyScript, convertScript, scriptLines, type ScriptTarget } from '@/lib/sync-studio/script-convert';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, nextWordRow, insertLineAfter, isLineWordSynced, leadInPosition, lineAtTime, lineText, lyricsFromProject,
   canBeDuet, endLastWord, endUnit, joinWordGroup, restartUnit, setDuet, openUnit, tapEnd, toggleSplit, unitSeparator, wordGroups, markLineEnd, markLineStart, nextIndexToSync, nextUntimedWord, setLineTiming, nudgeFirstWord, parseTimeInput, rowWindows, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, previousLeadIndex, progress, rowStart, setBackground, setLineText, shiftAll,
@@ -91,6 +93,8 @@ export default function SyncStudioScreen() {
   /** The local file speed slider stays folded away until asked for. */
   const [speedOpen, setSpeedOpen] = useState(false);
   const [syllables, setSyllables] = useState<number | null>(null);
+  /** The line whose Hindi / English script sheet is open. */
+  const [scriptFor, setScriptFor] = useState<number | null>(null);
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** Row to bring into view once the list has laid it out (returning from the preview). */
   const pendingScroll = useRef<number | null>(null);
@@ -698,6 +702,7 @@ export default function SyncStudioScreen() {
       onLineTiming={(index) => setLineTimer(index)}
       onPickDuet={(index) => setBatch({ mode: 'duet', picked: [index], include: false, anchor: index })}
       onSyllables={(index) => setSyllables(index)}
+      onScript={(index) => setScriptFor(index)}
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
@@ -722,6 +727,8 @@ export default function SyncStudioScreen() {
           } }]);
       }} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
+    <ScriptModal index={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
+      onDone={(message) => { setScriptFor(null); setNotice(message); }} />
     <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)}
       onPickInList={(index) => { setSimilar(null); setBatch({ mode: 'timing', picked: [index], include: false, anchor: index }); }}
       onConfirm={({ index, kind }, include) => {
@@ -921,9 +928,11 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onApplySimilar, onPickDuet }: {
+function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onScript, onApplySimilar, onPickDuet }: {
   index: number | null; project: StudioProject; stage: StudioStage; onClose: () => void; onLineTiming: (index: number) => void;
   onSyllables: (index: number) => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
+  /** Hindi / English script: English words back to English letters, or Hindi words to Devanagari. */
+  onScript: (index: number) => void;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
   onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void; onApplySimilar: (index: number) => void;
   /** Mark several lines as duet at once, picked in the lyrics list. */
@@ -954,6 +963,7 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
           ? <MenuItem icon="time-outline" label="Adjust timing" onPress={act(() => onLineTiming(index))} />
           : !instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
         {!instrumental && row.words.length ? <MenuItem icon="cut-outline" label="Split syllables" onPress={act(() => onSyllables(index))} /> : null}
+        {!instrumental && row.words.length ? <MenuItem icon="language-outline" label="Hindi / English script…" onPress={act(() => onScript(index))} /> : null}
         {!instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
@@ -1340,6 +1350,70 @@ type SimilarKind = 'timing' | 'splits';
  * the same words. The checkbox brings in lines that already have their own:
  * synced lines for timing, lines split differently for splits.
  */
+/**
+ * Hindi / English script: English words written in Devanagari back to English
+ * letters, or Hindi words in Latin letters to Devanagari, for this line or the
+ * whole song (lib/sync-studio/script-convert.ts). Timing stays.
+ */
+function ScriptModal({ index, project, apply, onClose, onDone }: {
+  index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
+  onClose: () => void; onDone: (message: string) => void;
+}) {
+  const [target, setTarget] = useState<ScriptTarget>('english');
+  const [whole, setWhole] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (index != null) { setBusy(false); } }, [index]);
+  if (index == null || !project.lines[index]) return null;
+  const indices = whole ? project.lines.map((_, i) => i) : [index];
+  const lines = scriptLines(project, indices, target);
+  const choices: { value: ScriptTarget; label: string; example: string }[] = [
+    { value: 'english', label: 'English words in English letters', example: 'बेबी आई लव यू → baby I love you' },
+    { value: 'devanagari', label: 'Hindi words in Devanagari', example: 'tera dil → तेरा दिल' },
+  ];
+  const run = async () => {
+    setBusy(true);
+    try {
+      const converted = await convertScript(lines, target, getCachedMobileLyricsSettings().geminiApiKey, { title: project.title, artist: project.artist });
+      const result = applyScript(project, lines, converted, target);
+      if (result.changedWords) apply((p) => applyScript(p, lines, converted, target).project);
+      const kept = result.keptLines ? ` ${result.keptLines} ${result.keptLines === 1 ? 'line was' : 'lines were'} left as they were, to be safe.` : '';
+      onDone(result.changedWords
+        ? `Changed ${result.changedWords} ${result.changedWords === 1 ? 'word' : 'words'} in ${result.changedLines} ${result.changedLines === 1 ? 'line' : 'lines'}. Undo puts them back.${kept}`
+        : `Nothing to change.${kept}`);
+    } catch (error) {
+      setBusy(false);
+      Alert.alert('Script not changed', error instanceof Error ? error.message : String(error));
+    }
+  };
+  return <Modal visible transparent animationType="fade" onRequestClose={busy ? undefined : onClose}>
+    <Pressable style={styles.backdrop} onPress={busy ? undefined : onClose}>
+      <Pressable style={styles.sheet}>
+        <Text style={styles.sheetTitle}>Hindi / English script</Text>
+        <Text style={styles.dockHint}>Gemini (your translation key) tells English words from Hindi ones. Only whole words change, and their timing stays.</Text>
+        {choices.map((choice) => <Pressable key={choice.value} onPress={() => setTarget(choice.value)} style={styles.checkRow} disabled={busy}
+          accessibilityRole="radio" accessibilityState={{ checked: target === choice.value }}>
+          <Ionicons name={target === choice.value ? 'radio-button-on' : 'radio-button-off'} size={22} color={target === choice.value ? Design.accent : Design.muted} />
+          <View style={styles.flex}>
+            <Text style={styles.buttonText}>{choice.label}</Text>
+            <Text style={styles.dockHint}>{choice.example}</Text>
+          </View>
+        </Pressable>)}
+        <Pressable onPress={() => setWhole((value) => !value)} style={styles.checkRow} disabled={busy}
+          accessibilityRole="checkbox" accessibilityState={{ checked: whole }}>
+          <Ionicons name={whole ? 'checkbox' : 'square-outline'} size={22} color={whole ? Design.accent : Design.muted} />
+          <Text style={[styles.buttonText, styles.flex]}>Whole song, not just this line</Text>
+        </Pressable>
+        <Text style={styles.dockHint}>{lines.length ? `${lines.length} ${lines.length === 1 ? 'line has' : 'lines have'} words to check.` : 'No words in that script here.'}</Text>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex]} onPress={onClose} disabled={busy}><Text style={styles.buttonText}>Cancel</Text></Button>
+          <Button style={[styles.primary, styles.flex, (!lines.length || busy) && styles.disabled]} disabled={!lines.length || busy}
+            onPress={() => void run()}><Text style={styles.primaryText}>{busy ? 'Converting…' : 'Convert'}</Text></Button>
+        </View>
+      </Pressable>
+    </Pressable>
+  </Modal>;
+}
+
 function SimilarLinesModal({ request, project, onClose, onConfirm, onPickInList }: {
   request: { index: number; kind: SimilarKind } | null; project: StudioProject; onClose: () => void;
   onConfirm: (request: { index: number; kind: SimilarKind }, include: boolean) => void;

@@ -595,4 +595,42 @@ assert.ok(!/useEffect\(\(\) => \{ tappingRow\.current = -1; \}, \[cursor\]\)/.te
 assert.match(screenSource, /if \(index !== cursorRef\.current\) \{ tappingRow\.current = -1;/);
 assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor, setCursor] = useState(0);', '')), 'every move goes through moveCursor');
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML.');
+// Hindi / English script: Gemini's answer is applied only where it is safe, word by word, timing kept.
+{
+  const scriptBundle = await build({ entryPoints: [path.join(root, 'lib/sync-studio/script-convert.ts')], bundle: true, format: 'esm',
+    platform: 'node', write: false, logLevel: 'silent', alias: { '@': root } });
+  const C = await import(`data:text/javascript;base64,${Buffer.from(scriptBundle.outputFiles[0].text).toString('base64')}`);
+  const song = S.projectFromPlainText('बेबी तू मेरी जान\nदिल है लव में\nमेरा हार्ट', { title: 'T', artist: 'A' });
+  // Give the first line word timings to check they survive.
+  song.lines[0].words = song.lines[0].words.map((word, i) => ({ ...word, start: 1000 + i * 300, end: 1250 + i * 300 }));
+  // The third line's second word is split into syllables: it must never change.
+  song.lines[2].words = [{ text: 'मेरा ', start: null, end: null }, { text: 'हा', start: null, end: null, joinNext: true }, { text: 'र्ट', start: null, end: null }];
+  const lines = C.scriptLines(song, [0, 1, 2], 'english');
+  assert.deepEqual(lines.map((line) => line.words), [['बेबी', 'तू', 'मेरी', 'जान'], ['दिल', 'है', 'लव', 'में'], ['मेरा', 'हार्ट']]);
+  const result = C.applyScript(song, lines, [
+    ['baby', 'तू', 'मेरी', 'जान'],
+    ['दिल', 'hai', 'love', 'में'],      // a common Hindi word changed too: the whole line stays
+    ['मेरा', 'heart'],                  // a syllable-split word: the line stays
+  ], 'english');
+  assert.equal(S.lineText(result.project.lines[0]), 'baby तू मेरी जान');
+  assert.deepEqual(result.project.lines[0].words.map((word) => [word.start, word.end]), song.lines[0].words.map((word) => [word.start, word.end]), 'timing is kept');
+  assert.equal(S.lineText(result.project.lines[1]), 'दिल है लव में');
+  assert.equal(S.lineText(result.project.lines[2]), 'मेरा हार्ट');
+  assert.deepEqual([result.changedWords, result.changedLines, result.keptLines], [1, 1, 2]);
+  // A line that comes back with a different number of words, or none, stays.
+  const short = C.applyScript(song, lines.slice(0, 1), [['baby', 'तू', 'मेरी']], 'english');
+  assert.equal(short.changedWords, 0); assert.equal(short.keptLines, 1);
+  assert.equal(C.applyScript(song, lines.slice(0, 1), [undefined], 'english').keptLines, 1);
+  // The other way: Hindi in Latin letters to Devanagari; English words stay.
+  const roman = S.projectFromPlainText('tera dil baby', { title: 'T', artist: 'A' });
+  const romanLines = C.scriptLines(roman, [0], 'devanagari');
+  const back = C.applyScript(roman, romanLines, [['तेरा', 'दिल', 'baby']], 'devanagari');
+  assert.equal(S.lineText(back.project.lines[0]), 'तेरा दिल baby');
+  assert.equal(C.applyScript(roman, romanLines, [['तेरा', 'दिल', 'बेबी']], 'devanagari').keptLines, 1, 'a common English word turned to Devanagari: the line stays');
+  const rare = S.projectFromPlainText('khwaab sajna', { title: 'T', artist: 'A' });
+  assert.equal(C.applyScript(rare, C.scriptLines(rare, [0], 'devanagari'), [['ख़्वाब', 'सजना']], 'devanagari').changedWords, 2, 'words outside the lists are the model\'s call');
+  assert.equal(C.scriptLines(roman, [0], 'english').length, 0, 'nothing in Devanagari: nothing to send');
+  await assert.rejects(C.convertScript(romanLines, 'devanagari', ''), /Gemini API key/);
+}
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script.');
