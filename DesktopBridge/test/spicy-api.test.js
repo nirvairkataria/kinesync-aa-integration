@@ -88,12 +88,15 @@ for (const mobile of [false, true]) {
     assert.equal(vm.runInContext('expiryService.getMusixmatchRuntimeStatus().publishedLyricsCacheEntries', context), 0);
   });
 
-  test(`${mobile ? "mobile" : "desktop"} rejects non-community replies instead of caching commercial Spicy copies`, async () => {
-    for (const source of ['apple_music', 'spotify', 'unknown']) {
+  // FORK ONLY: upstream rejects these replies; this build keeps Spicy's Spotify and Apple Music copies.
+  test(`${mobile ? "mobile" : "desktop"} accepts Spicy's Spotify and Apple Music copies, labelled with their provider`, async () => {
+    for (const source of ['apple_music', 'spotify']) {
       const context = load(async () => new Response(JSON.stringify({ Body: { ...body, source }, Status: 200 })), mobile);
       context.track = { spotifyTrackId: trackId, title: 'Hello', artist: 'Artist', durationMs: 4000 };
       context.key = key;
-      await assert.rejects(vm.runInContext('fetchFromSpicyLyrics(track, { spicyLyricsPublishableKey: key })', context), error => error.sourceFailureReason?.endsWith('-no-match'));
+      const result = await vm.runInContext('fetchFromSpicyLyrics(track, { spicyLyricsPublishableKey: key })', context);
+      assert.ok(result.lyrics.length > 0, source);
+      assert.notEqual(result.metadata.attribution.provider, 'Spicy Lyrics', `${source} keeps its own provider label`);
     }
   });
 

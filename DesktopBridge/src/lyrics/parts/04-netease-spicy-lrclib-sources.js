@@ -256,11 +256,10 @@ async function fetchFromSpicyLyrics(
       continue;
     }
 
-    // Only community syncs come from Spicy. Other recordings use lrc.red
-    // and the normal provider fallbacks, without retaining Spicy's copies.
-    if (extractSpicyPayloadMetadata(spicyLyricsData).attribution.provider !== "Spicy Lyrics") {
-      continue;
-    }
+    // FORK ONLY (personal build; keep out of pull requests to Kineticron/KineSync):
+    // Spicy's copies of Spotify and Apple Music lyrics are used as well as its
+    // community syncs. Upstream skips any reply whose provider is not
+    // "Spicy Lyrics" here.
 
     const parseStartedAt = Date.now();
     const sourceLabel = getSpicySourceLabel(
