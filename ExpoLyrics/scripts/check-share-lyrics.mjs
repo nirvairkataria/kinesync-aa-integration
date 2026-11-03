@@ -48,7 +48,10 @@ assert.equal(T.activeLineAt(picked, 500), 0);
 assert.equal(T.activeLineAt(picked, 3200), 1);
 assert.equal(T.wordProgress(picked[0].words[0], 1250), 0.5);
 assert.equal(T.lineGlow(picked[0], 1500), 1);
-assert.equal(T.lineGlow(picked[0], 2000 + 400), 0, 'a line fades out after it ends');
+assert.equal(T.lineGlow(picked[0], 2000 + 250), 1, 'a line stays lit for a moment after it ends');
+assert.ok(T.lineGlow(picked[0], 2000 + 300 + 450) > 0.4 && T.lineGlow(picked[0], 2000 + 300 + 450) < 0.6, 'then lets go gently');
+assert.ok(T.lineGlow(picked[0], 2000 + 300 + 100) > 0.95, 'easing in, with no sudden drop');
+assert.equal(T.lineGlow(picked[0], 2000 + 300 + 900), 0, 'and has let go fully');
 
 // The share button sits with the bottom player buttons, in both layouts and the full-screen album view.
 const controls = readFileSync(path.join(root, 'components/lyrics/playback-controls.tsx'), 'utf8');

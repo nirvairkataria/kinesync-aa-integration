@@ -22,7 +22,7 @@ import { buildNativeVoice, type NativePaintWord, type NativeVoice } from '@/comp
 import { clamp01 } from '@/components/lyrics/native/reference-motion';
 import { advanceReferenceWordMotion, initialWordSpringState, type WordSpringState } from '@/components/lyrics/native/reference-word-motion';
 import { wrapSpicyText } from '@/components/lyrics/native/spicy-native-layout';
-import { lineGlow, wordProgress, type ShareLine } from '@/lib/share/share-timeline';
+import { lineGlow, lineRelease, wordProgress, type ShareLine } from '@/lib/share/share-timeline';
 import type { LyricSyllable } from '@/types/bridge';
 
 export type ShareCardInput = {
@@ -462,9 +462,10 @@ function drawAnimatedVoice(canvas: SkCanvas, voice: AnimatedVoice, time: number,
   voice.states = next.map((step) => step.state);
   voice.lastTime = time;
   const active = time >= voice.start && time <= voice.end;
-  // The player fades a voice in and out over 200 ms around its active time.
+  // The player fades a voice in over 200 ms. On the card a sung line stays in
+  // view, so it lets go of its brightness gently instead (lineRelease).
   const opacity = active ? 0.51 + 0.49 * clamp01((time - voice.start) / 200)
-    : time > voice.end ? 1 - 0.503 * clamp01((time - voice.end) / 200) : 0.51;
+    : time > voice.end ? 1 - 0.503 * lineRelease(voice.end, time) : 0.51;
   withAlpha(canvas, opacity, () => {
     canvas.save();
     canvas.translate(x, y);

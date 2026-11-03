@@ -52,7 +52,9 @@ next to it saves the file to a folder you pick instead.
   have one.
 - **Cover art and title**: the header at the top, on or off.
 - **Lines** (video): **Stay** keeps every line in place and lights them in
-  turn, as before. **Scroll** moves each line to the top as it starts, and
+  turn, as before. A sung line stays fully lit for 0.3 s after it ends, then
+  eases down over 0.9 s, so the highlight never drops off suddenly.
+  **Scroll** moves each line to the top as it starts, and
   sung lines leave, as in the player. It shows the current line and the
   whole lines after it that fit in four rows (a line is never cut off to
   fill them), so the next line almost always shows, and the card is only as

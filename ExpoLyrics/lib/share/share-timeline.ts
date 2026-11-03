@@ -84,9 +84,18 @@ export function activeLineAt(lines: ShareLine[], time: number) {
 /** How much of a word is sung at `time`, 0..1. */
 export const wordProgress = (word: ShareWord, time: number) => Math.max(0, Math.min(1, (time - word.start) / Math.max(1, word.end - word.start)));
 
-/** How lit a line is at `time`: 1 while sung, fading in as it starts and out after it ends. */
+/** A sung line stays fully lit this long after it ends, then eases down over LINE_RELEASE_MS. */
+export const LINE_HOLD_MS = 300;
+export const LINE_RELEASE_MS = 900;
+/** 0 while held, then 0..1 along an ease-in-out curve: how far a line has let go of its highlight. */
+export function lineRelease(end: number, time: number) {
+  const t = Math.max(0, Math.min(1, (time - end - LINE_HOLD_MS) / LINE_RELEASE_MS));
+  return t * t * (3 - 2 * t);
+}
+
+/** How lit a line is at `time`: 1 while sung, fading in as it starts, and letting go gently after it ends. */
 export function lineGlow(line: ShareLine, time: number) {
   if (time < line.start) return Math.max(0, 1 - (line.start - time) / 250) * 0.15;
   if (time <= line.end) return 1;
-  return Math.max(0, 1 - (time - line.end) / 400);
+  return 1 - lineRelease(line.end, time);
 }
