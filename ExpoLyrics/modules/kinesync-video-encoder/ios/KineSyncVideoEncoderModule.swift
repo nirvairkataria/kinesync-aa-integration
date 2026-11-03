@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import ExpoModulesCore
+import UIKit
 
 /**
  Turns BGRA frames drawn by the app into an H.264 MP4 with AVAssetWriter.
@@ -10,9 +11,41 @@ import ExpoModulesCore
  */
 public class KineSyncVideoEncoderModule: Module {
   private var session: VideoSession?
+  /** iOS gives an app in the background a little time to finish; this asks for it while a video is made. */
+  private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+  private func endBackgroundTask() {
+    DispatchQueue.main.async {
+      if self.backgroundTask != .invalid {
+        UIApplication.shared.endBackgroundTask(self.backgroundTask)
+        self.backgroundTask = .invalid
+      }
+    }
+  }
 
   public func definition() -> ModuleDefinition {
     Name("KineSyncVideoEncoder")
+    Events("onCancelRequested")
+
+    // Same API as Android. iOS has no foreground service: the app gets only the
+    // short time iOS allows, and the video is cancelled if that runs out.
+    Function("startBackground") { (_: String) in
+      DispatchQueue.main.async {
+        if self.backgroundTask != .invalid { return }
+        self.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Lyrics video") {
+          self.sendEvent("onCancelRequested", [:])
+          self.endBackgroundTask()
+        }
+      }
+    }
+
+    Function("updateBackground") { (_: Double) in }
+
+    Function("finishBackground") { (_: String, _: String) in
+      self.endBackgroundTask()
+    }
+
+    AsyncFunction("nextStep") { () in }
 
     Function("start") { (path: String, width: Int, height: Int, fps: Int, bitRate: Int) throws in
       self.session?.cancel()
@@ -44,6 +77,7 @@ public class KineSyncVideoEncoderModule: Module {
     }
 
     OnDestroy {
+      self.endBackgroundTask()
       self.session?.cancel()
       self.session = nil
     }

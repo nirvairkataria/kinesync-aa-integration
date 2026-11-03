@@ -18,7 +18,7 @@ import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { lyricTextWithRanges } from '@/lib/active-lyric-line';
 import { MAX_VIDEO_MS, shareLines, videoWindow } from '@/lib/share/share-timeline';
-import { canMakeVideo } from '@/lib/share/video-encoder';
+import { allowProgressNotifications, canMakeVideo } from '@/lib/share/video-encoder';
 import { pickSharePhoto } from '@/lib/share/pick-photo';
 import { DEFAULT_PLACEMENT, type StickerPlacement } from '@/lib/share/sticker-placement';
 import { usePlaybackStore } from '@/store/playback-store';
@@ -152,6 +152,8 @@ export default function ShareLyricsScreen() {
         const frame = fullFrame();
         if (!frame) throw new Error('The fonts are still loading. Try again in a moment.');
         const clipLines = lines;
+        // Android 13+: the progress shows as a notification while KineSync is in the background.
+        await allowProgressNotifications();
         startShareJob('video', action, (onProgress, cancelled) => makeVideo(frame, clipLines, onProgress, cancelled));
         return;
       }
@@ -176,10 +178,10 @@ export default function ShareLyricsScreen() {
   const hint = !lines.length ? 'Pick at least one line with words.'
     : mode === 'picture' ? `${lines.length} ${lines.length === 1 ? 'line' : 'lines'}. Tap the first and last line you want.`
       : videoUnavailable ? 'Video sharing needs the latest app build on this phone.'
-        : making ? 'A video is being made. You can keep using the app: it shows at the top when ready.'
+        : making ? 'A video is being made. You can keep using KineSync or leave it: it shows at the top when ready.'
         : tooLong ? `That is ${(clip.durationMs / 1000).toFixed(0)} s. Videos can be up to ${MAX_VIDEO_MS / 1000} s: pick fewer lines.`
           : `${(clip.durationMs / 1000).toFixed(1)} s video, no sound. Tap the first and last line you want.`;
-  const lookHint = making && mode === 'video' ? 'A video is being made. You can keep using the app: it shows at the top when ready.'
+  const lookHint = making && mode === 'video' ? 'A video is being made. You can keep using KineSync or leave it: it shows at the top when ready.'
     : background === 'photo' ? 'Drag the lyrics to move them, pinch to resize.'
     : look.background === 'clear' && mode === 'video' ? 'Videos cannot be transparent: the card is used.'
       : background === 'clear' ? 'A transparent PNG, to place on anything.' : null;

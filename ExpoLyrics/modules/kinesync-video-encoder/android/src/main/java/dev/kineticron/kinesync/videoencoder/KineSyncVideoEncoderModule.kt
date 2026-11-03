@@ -21,6 +21,30 @@ class KineSyncVideoEncoderModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("KineSyncVideoEncoder")
+    Events("onCancelRequested")
+
+    OnCreate {
+      // Cancel in the progress notification stops the video in JavaScript.
+      VideoJobService.onCancelRequested = { sendEvent("onCancelRequested", mapOf<String, Any>()) }
+    }
+
+    // Keep KineSync going in the background while a video is made (VideoJobService).
+    Function("startBackground") { title: String ->
+      val context = appContext.reactContext ?: throw CodedException("ERR_NO_CONTEXT", "KineSync is not ready yet.", null)
+      VideoJobService.start(context.applicationContext, title)
+    }
+
+    Function("updateBackground") { fraction: Double ->
+      VideoJobService.progress(fraction)
+    }
+
+    /** `message` empty: cancelled or failed, so no "ready" notification. */
+    Function("finishBackground") { title: String, message: String ->
+      VideoJobService.done(title.ifEmpty { null }, message.ifEmpty { null })
+    }
+
+    // Lets the drawing loop step aside without timers, which React Native pauses in the background.
+    AsyncFunction("nextStep") { -> }
 
     Function("start") { path: String, width: Int, height: Int, fps: Int, bitRate: Int ->
       session?.release(deleteFile = true)
@@ -62,6 +86,7 @@ class KineSyncVideoEncoderModule : Module() {
     }
 
     OnDestroy {
+      VideoJobService.onCancelRequested = null
       session?.release(deleteFile = true)
       session = null
     }

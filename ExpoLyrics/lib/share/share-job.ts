@@ -4,8 +4,13 @@
  * small pill (components/share/share-job-pill.tsx) shows the progress and
  * offers Share or Save when it is ready. No UI here: any front end can read
  * `useShareJob()` and call the functions below.
+ *
+ * It keeps going with KineSync in the background: on Android a foreground
+ * service shows the progress as a notification (with Cancel) and a "ready"
+ * notification at the end (lib/share/video-encoder.ts).
  */
 import { create } from 'zustand';
+import { finishBackgroundWork, onBackgroundCancel, startBackgroundWork, updateBackgroundWork } from '@/lib/share/video-encoder';
 
 export type ShareJobKind = 'picture' | 'video';
 export type ShareJobAction = 'share' | 'save';
@@ -28,6 +33,7 @@ export type ShareJobWork = (onProgress: (fraction: number) => void, cancelled: (
 const useStore = create<{ job: ShareJob | null }>(() => ({ job: null }));
 let cancelRequested = false;
 let nextId = 1;
+let stopListening: (() => void) | null = null;
 
 export const useShareJob = () => useStore((state) => state.job);
 export const getShareJob = () => useStore.getState().job;
@@ -42,18 +48,30 @@ export function startShareJob(kind: ShareJobKind, action: ShareJobAction, work: 
   const id = nextId++;
   cancelRequested = false;
   useStore.setState({ job: { id, kind, action, status: 'working', progress: 0 } });
+  const what = kind === 'picture' ? 'picture' : 'video';
+  startBackgroundWork(`Making the lyrics ${what}`);
+  stopListening?.();
+  stopListening = onBackgroundCancel(cancelShareJob);
+  const end = (message = '') => {
+    stopListening?.();
+    stopListening = null;
+    finishBackgroundWork(message ? `Lyrics ${what} ready` : '', message);
+  };
   let shown = 0;
   const onProgress = (fraction: number) => {
     // Whole percents only, so the pill redraws about a hundred times at most.
     if (Math.floor(fraction * 100) === Math.floor(shown * 100) && fraction < 1) return;
     shown = fraction;
     update(id, { progress: fraction });
+    updateBackgroundWork(fraction);
   };
   void work(onProgress, () => cancelRequested).then((uri) => {
-    if (getShareJob()?.id !== id) return;
-    if (!uri) useStore.setState({ job: null });
-    else update(id, { status: 'ready', progress: 1, uri });
+    if (getShareJob()?.id !== id) { end(); return; }
+    if (!uri) { end(); useStore.setState({ job: null }); return; }
+    end(action === 'save' ? 'Open KineSync to save it.' : 'Open KineSync to share it.');
+    update(id, { status: 'ready', progress: 1, uri });
   }).catch((error: unknown) => {
+    end();
     update(id, { status: 'failed', error: error instanceof Error ? error.message : String(error) });
   });
   return true;

@@ -115,7 +115,23 @@ for (const file of ['../app/(tabs)/vault.tsx', '../components/sync-studio/use-st
 }
 
 // A video is made in the background: one at a time, with progress, cancel, ready and failure.
-const J = await load('lib/share/share-job.ts');
+// The native side (the Android foreground service) is stubbed: it records what the job asks of it.
+const background = [];
+let notificationCancel = null;
+const J = await (async () => {
+  const out = await build({ entryPoints: [path.join(root, 'lib/share/share-job.ts')], bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent',
+    plugins: [{ name: 'stub-encoder', setup(b) {
+      b.onResolve({ filter: /video-encoder$/ }, () => ({ path: 'video-encoder', namespace: 'stub' }));
+      b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ loader: 'js', contents: `
+        export const startBackgroundWork = (title) => globalThis.__background.push(['start', title]);
+        export const updateBackgroundWork = (fraction) => globalThis.__background.push(['progress', fraction]);
+        export const finishBackgroundWork = (title, message) => globalThis.__background.push(['finish', title, message]);
+        export const onBackgroundCancel = (listener) => { globalThis.__cancel(listener); return () => globalThis.__cancel(null); };` }));
+    } }] });
+  globalThis.__background = background;
+  globalThis.__cancel = (listener) => { notificationCancel = listener; };
+  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
+})();
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 let finish;
 assert.equal(J.startShareJob('video', 'share', (onProgress) => { onProgress(0.5); return new Promise((resolve) => { finish = resolve; }); }), true);
@@ -125,16 +141,32 @@ assert.equal(J.startShareJob('video', 'save', async () => 'x'), false, 'one vide
 finish('file:///made.mp4');
 await tick();
 assert.deepEqual([J.getShareJob().status, J.getShareJob().uri, J.getShareJob().action], ['ready', 'file:///made.mp4', 'share']);
+assert.deepEqual(background, [['start', 'Making the lyrics video'], ['progress', 0.5], ['finish', 'Lyrics video ready', 'Open KineSync to share it.']],
+  'the notification follows the video and says when it is ready');
+assert.equal(notificationCancel, null, 'the notification Cancel is let go once the video is done');
 J.cancelShareJob();
 assert.equal(J.getShareJob(), null, 'a ready video can be dismissed');
+background.length = 0;
 J.startShareJob('video', 'save', async (onProgress, cancelled) => { for (;;) { if (cancelled()) return null; await tick(); } });
-J.cancelShareJob();
+notificationCancel();
 await tick(); await tick();
-assert.equal(J.getShareJob(), null, 'cancelling drops the video');
+assert.equal(J.getShareJob(), null, 'Cancel in the notification drops the video');
+assert.deepEqual(background.at(-1), ['finish', '', ''], 'nothing is shown after a cancelled video');
 J.startShareJob('video', 'share', async () => { throw new Error('encoder broke'); });
 await tick();
 assert.deepEqual([J.getShareJob().status, J.getShareJob().error], ['failed', 'encoder broke']);
 J.clearShareJob();
+const encoderDir = path.join(root, 'modules/kinesync-video-encoder/android/src/main');
+const manifest = readFileSync(path.join(encoderDir, 'AndroidManifest.xml'), 'utf8');
+assert.match(manifest, /android:name="dev\.kineticron\.kinesync\.videoencoder\.VideoJobService"[\s\S]*android:foregroundServiceType="dataSync\|mediaProcessing"/, 'the video service is declared');
+for (const permission of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'FOREGROUND_SERVICE_MEDIA_PROCESSING', 'POST_NOTIFICATIONS']) {
+  assert.match(manifest, new RegExp(`android\\.permission\\.${permission}"`), permission);
+}
+const encoderModule = readFileSync(path.join(encoderDir, 'java/dev/kineticron/kinesync/videoencoder/KineSyncVideoEncoderModule.kt'), 'utf8');
+for (const name of ['startBackground', 'updateBackground', 'finishBackground']) assert.match(encoderModule, new RegExp(`Function\\("${name}"\\)`), name);
+assert.match(encoderModule, /AsyncFunction\("nextStep"\)/, 'a timer-free step for the background');
+assert.match(readFileSync(path.join(root, 'components/share/share-export.ts'), 'utf8'), /await nextStep\(AppState\.currentState !== 'active'\)/,
+  'in the background the drawing steps aside without timers');
 const screen = readFileSync(path.join(root, 'components/share/share-lyrics-screen.tsx'), 'utf8');
 assert.match(screen, /startShareJob\('video', action/, 'the share screen hands the video to the background job');
 assert.match(readFileSync(path.join(root, 'app/_layout.tsx'), 'utf8'), /<ShareJobPill \/>/, 'the progress pill shows over every screen');

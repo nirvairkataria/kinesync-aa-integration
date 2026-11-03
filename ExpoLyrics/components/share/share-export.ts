@@ -8,7 +8,8 @@ import { renderFrameImage, type ShareFrame } from '@/components/share/share-card
 import { frameCount, VIDEO_FPS, videoWindow, type ShareLine } from '@/lib/share/share-timeline';
 import { saveFile, shareFile } from '@/lib/save-to-device';
 import type { ShareJobAction, ShareJobKind } from '@/lib/share/share-job';
-import { addVideoFrame, cancelVideo, finishVideo, startVideo, videoFrameOrder } from '@/lib/share/video-encoder';
+import { AppState } from 'react-native';
+import { addVideoFrame, cancelVideo, finishVideo, nextStep, startVideo, videoFrameOrder } from '@/lib/share/video-encoder';
 
 const stamp = () => new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
 
@@ -65,7 +66,8 @@ export async function makeVideo(frame: ShareFrame, lines: ShareLine[], onProgres
       // Let the app (and the progress pill and its Cancel button) run in between.
       if (Date.now() - stepped >= YIELD_EVERY_MS) {
         onProgress(index / frames);
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        // In the background (KineSync kept going by a foreground service) timers are paused.
+        await nextStep(AppState.currentState !== 'active');
         stepped = Date.now();
       }
     }

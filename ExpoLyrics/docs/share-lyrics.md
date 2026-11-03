@@ -110,5 +110,16 @@ A video is made in the background: the share screen can be left at once and
 the rest of the app keeps working (drawing steps aside every 16 ms so taps,
 scrolling and animations keep up). A small pill at the top of every screen
 shows the progress with a Cancel button, then **Share** or **Save** (whichever
-was tapped) when the video is ready. One video is made at a time. It is made
-while KineSync is open: leaving the app may pause it until you come back.
+was tapped) when the video is ready. One video is made at a time.
+
+It keeps going with KineSync in the background. On Android a foreground
+service (`VideoJobService` in `modules/kinesync-video-encoder`) keeps the app
+running and shows the progress as a notification with **Cancel**, then a
+"Lyrics video ready" notification that opens KineSync to share or save it.
+The first video asks for the notification permission on Android 13 and later.
+Without it the video is still made and the pill still shows, only the
+notifications are hidden. React Native pauses timers in the background, so
+there the drawing steps aside with a native call (`nextStep`) instead. If
+KineSync is swiped away from the recent apps, Android ends it and the video
+with it. iOS has no such service: it gets the short extra time iOS allows,
+and the video is cancelled if that runs out.
