@@ -9,7 +9,9 @@ import { build } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const screenSourceFor = () => require('node:fs').readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
+// The screen's layout and its session hook (use-studio-session.ts), read together.
+const screenSourceFor = () => ['sync-studio-screen.tsx', 'use-studio-session.ts']
+  .map((file) => require('node:fs').readFileSync(path.join(root, 'components/sync-studio', file), 'utf8')).join('\n');
 const bundled = await build({ entryPoints: [path.join(root, 'lib/sync-studio/engine.ts')], bundle: true, format: 'esm',
   platform: 'node', write: false, logLevel: 'silent' });
 const S = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
@@ -577,7 +579,7 @@ assert.equal(S.lineText(songGuess.project.lines[0]), 'Something beautiful', 'the
 assert.equal(SY.guessLineSyllables(songGuess.project, 0).words, 0, 'guessing again changes nothing');
 
 // A finished line moves on at once; a delayed move let a quick Commit restart the finished line later in time.
-const screenSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/sync-studio-screen.tsx'), 'utf8');
+const screenSource = screenSourceFor();
 assert.ok(!/setTimeout\(advanceWords/.test(screenSource), 'no delayed move to the next line');
 assert.match(screenSource, /const cursor = cursorRef\.current;/);
 // "Last G: End": Commit on the last word ends the line like End instead of carrying on.
@@ -633,8 +635,28 @@ assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor
   await assert.rejects(C.convertScript(romanLines, 'devanagari', ''), /Gemini API key/);
 }
 
+// Every bracketed part of the song to ad-libs at once, timing kept.
+{
+  const song = S.projectFromPlainText('Hold on (hey) to me (yeah yeah)\n(Ooh baby)\nNo brackets here', { title: 'T', artist: 'A' });
+  song.lines[0].words = song.lines[0].words.map((word, i) => ({ ...word, start: 1000 + i * 200, end: 1150 + i * 200 }));
+  // Pasted text already makes a bracketed line an ad-lib; lyrics opened from the player keep it as a main line.
+  assert.equal(song.lines[1].background, true);
+  song.lines[1] = { ...song.lines[1], background: false, words: song.lines[1].words.map((word, i) => (i === 0 ? { ...word, text: `(${word.text}` } : { ...word, text: `${word.text})` })) };
+  assert.equal(S.lineText(song.lines[1]), '(Ooh baby)');
+  assert.deepEqual(S.bracketGroups(song.lines[0]), [{ from: 2, to: 2 }, { from: 5, to: 6 }]);
+  const result = S.extractAllBracketed(song);
+  assert.deepEqual([result.adLibs, result.lines], [3, 2]);
+  const rows = result.project.lines.map((row) => [row.background, S.lineText(row)]);
+  assert.deepEqual(rows, [[false, 'Hold on to me'], [true, 'hey'], [true, 'yeah yeah'], [true, 'Ooh baby'], [false, 'No brackets here']],
+    'each part an ad-lib under its line, in order; a whole bracketed line becomes an ad-lib line');
+  const hey = result.project.lines[1].words[0];
+  assert.deepEqual([hey.start, hey.end], [1400, 1550], 'words keep their timing');
+  assert.equal(S.extractAllBracketed(result.project).adLibs, 0, 'running it again changes nothing');
+  assert.equal(S.extractAllBracketed(S.projectFromPlainText('(Intro)', { title: 'T', artist: 'A' })).adLibs, 0, 'a bracketed first line has no line to follow');
+}
+
 // The bilingual display checks run here so the test command in package.json
 // (part of the app's native fingerprint for Expo updates) never changes for them.
 await import('./check-script-display.mjs');
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script.');
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs.');

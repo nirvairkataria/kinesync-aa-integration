@@ -787,6 +787,57 @@ export function bracketedWords(lineValue: StudioLine): { from: number; to: numbe
   return null;
 }
 
+/** Every bracketed run of words in a line, left to right: "(hey)" or "(oh my)". */
+export function bracketGroups(lineValue: StudioLine): { from: number; to: number }[] {
+  const groups: { from: number; to: number }[] = [];
+  let from = -1;
+  lineValue.words.forEach((word, i) => {
+    if (from < 0 && /^\s*\(/.test(word.text)) from = i;
+    if (from >= 0 && /\)\s*$/.test(word.text)) { groups.push({ from, to: i }); from = -1; }
+  });
+  return groups;
+}
+
+/**
+ * Turn every bracketed part of the song's main lines into ad-libs at once:
+ * each "(...)" in a line becomes an ad-lib under it, in order, and a line that
+ * is all in brackets becomes an ad-lib line itself (the brackets dropped).
+ * Every word keeps its timing. `indices` limits it to some lines.
+ */
+export function extractAllBracketed(project: StudioProject, indices?: number[]) {
+  const rows = (indices ?? project.lines.map((_, i) => i)).slice().sort((a, b) => b - a);
+  let next = project;
+  let adLibs = 0;
+  let lines = 0;
+  // Bottom up, so the rows added under a line do not move the ones still to do.
+  for (const index of rows) {
+    const row = next.lines[index];
+    if (!row || row.background || row.instrumental) continue;
+    const groups = bracketGroups(row);
+    if (!groups.length) continue;
+    if (groups.length === 1 && groups[0].from === 0 && groups[0].to === row.words.length - 1) {
+      // A whole line in brackets is the ad-lib: it follows the line before it.
+      if (index === 0) continue;
+      const words = row.words.map((word, i, all) => {
+        let text = word.text;
+        if (i === 0) text = text.replace(/^(\s*)\(/, '$1');
+        if (i === all.length - 1) text = text.replace(/\)(\s*)$/, '$1');
+        return { ...word, text };
+      });
+      next = setBackground(replaceLine(next, index, { ...row, words }), index, true);
+      adLibs++;
+      lines++;
+      continue;
+    }
+    // Right to left: each new ad-lib goes just under the line, so they end up in order.
+    const before = next;
+    for (const group of groups.slice().reverse()) next = extractAdLib(next, index, group.from, group.to);
+    const added = next.lines.length - before.lines.length;
+    if (added) { adLibs += added; lines++; }
+  }
+  return { project: next, adLibs, lines };
+}
+
 /**
  * Move words `from`..`to` of a main line into a new ad-lib row right below it.
  * Every word keeps its timing (all stay adjustable). Words on either side stay

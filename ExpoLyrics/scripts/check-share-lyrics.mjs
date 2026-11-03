@@ -105,7 +105,7 @@ assert.match(saving, /\{ text: 'Save to files', onPress: settle\(\(\) => saveFil
 assert.match(saving, /Directory\.pickDirectoryAsync\(lastFolder \?\? undefined\)/, 'the folder picker opens where the last file went');
 const shareScreen = readFileSync(new URL('../components/share/share-lyrics-screen.tsx', import.meta.url), 'utf8');
 assert.match(shareScreen, /\{CAN_SAVE_TO_DEVICE \? <Button[^>]*\n?[^>]*onPress=\{\(\) => void deliver\('save'\)\}/, 'the share screen has a Save button on Android');
-for (const file of ['../app/(tabs)/vault.tsx', '../components/sync-studio/sync-studio-screen.tsx']) {
+for (const file of ['../app/(tabs)/vault.tsx', '../components/sync-studio/use-studio-session.ts']) {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8');
   assert.match(source, /await saveOrShareFile\(file, \{ title: 'Export TTML'/, `${file}: TTML export offers saving`);
   assert.doesNotMatch(source, /shareAsync\(/, `${file}: no share-only TTML export`);

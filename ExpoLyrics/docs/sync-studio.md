@@ -142,7 +142,11 @@ Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into an ad-lib (tap the
 first and last word, bracketed words are pre-selected, every word keeps its
 timing, including the main-line words on both sides of a mid-line ad-lib),
-nudge it, redo its words or delete it. Undo/redo cover every edit. The draft
+nudge it, redo its words or delete it. The ad-lib sheet also has "All
+(brackets) in the song → ad-libs", which does the same for every bracketed part
+of every line at once: a part inside a line becomes an ad-lib below it, a whole
+line in brackets becomes an ad-lib itself, and each word keeps its timing.
+Undo/redo cover every edit. The draft
 is kept on the device.
 
 ## Timing
@@ -163,5 +167,24 @@ to the first line, which then starts when the ad-lib does. The TTML has word spa
 (`itunes:timing="Word"`), title, artist, and `<amll:meta key="spotifyId">`
 when the Spotify track ID is known. Rows that were never synced are left out.
 
-Code: `lib/sync-studio/` (engine, swipe hit-testing, playback, storage) and
-`components/sync-studio/`. Checks: `node scripts/check-sync-studio.mjs`.
+## Code
+
+The parts are kept apart so another front end can reuse them as they are:
+
+- `lib/sync-studio/engine.ts`: every edit, as pure functions that take a
+  project and return a new one (`extractAllBracketed`, `tapWord`,
+  `markLineStart` and the rest). No React.
+- `lib/sync-studio/` also holds swipe hit-testing, playback, storage,
+  syllables and the script conversion.
+- `components/sync-studio/use-sync-studio.ts`: the open project with undo,
+  drafts and settings.
+- `components/sync-studio/use-studio-session.ts`: a whole session without any
+  layout. It holds the stage, the highlighted line, the song clock and every
+  action the buttons call (tap keys, slide passes, copy / cut / paste, save to
+  the vault, TTML export). `saveToVault` and `exportTtml` throw when there is
+  nothing to save, so a front end shows the message its own way.
+- `components/sync-studio/sync-studio-screen.tsx`: the current layout. It
+  only arranges the session and keeps track of which sheet is open. A new
+  design can replace it and call `useStudioSession()` directly.
+
+Checks: `node scripts/check-sync-studio.mjs`.
