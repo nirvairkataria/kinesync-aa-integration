@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" />
+    <title>Lyrics · KineSync</title>
+    <link rel="icon" type="image/png" href="assets/R.png" />
+    <link rel="stylesheet" href="lyrics-view/lyrics-view.css" />
+    <link rel="stylesheet" href="lyrics-view/lyrics-popout.css" />
+  </head>
+  <!--
+    The lyrics in their own window (Pop out in the bridge's Lyrics page). The
+    same view as the main window (lyrics-view.js), laid out to shrink: the
+    lyrics fill the window and the controls float over them while the cursor
+    is in it. Keep the markup in step with index.html's #lyrics-view (a test checks the IDs).
+  -->
+  <body class="lyrics-popout lyrics-mode">
+    <section id="lyrics-view" class="lyrics-view" aria-label="Lyrics">
+      <div class="lv-backdrop" aria-hidden="true">
+        <img id="lv-backdrop-fallback" alt="" hidden />
+        <canvas id="lv-backdrop-canvas"></canvas>
+      </div>
+      <header class="lv-header">
+        <div class="lv-art-wrap">
+          <div class="lv-art-placeholder" aria-hidden="true">♪</div>
+          <img id="lv-art" alt="" hidden />
+        </div>
+        <div class="lv-meta">
+          <p class="lv-title" id="lv-title">Waiting for Spotify...</p>
+          <p class="lv-artist" id="lv-artist"></p>
+          <p class="lv-album" id="lv-album"></p>
+        </div>
+        <div class="lv-tools">
+          <select id="lv-source" class="lv-select" aria-label="Lyrics source">
+            <option value="auto">Auto</option>
+            <option value="local-vault">Local vault</option>
+            <option value="lrc-red">lrc.red</option>
+            <option value="spicy-lyrics">Spicy Lyrics</option>
+            <option value="kugou">Kugou</option>
+            <option value="netease">NetEase</option>
+            <option value="qq-direct">QQ Music</option>
+            <option value="musixmatch">Musixmatch</option>
+            <option value="lrclib">LRCLIB</option>
+          </select>
+          <div class="lv-segment" role="group" aria-label="Lyrics style">
+            <button type="button" data-style="spicy" aria-pressed="true">Spicy</button>
+            <button type="button" data-style="amll" aria-pressed="false">AMLL</button>
+          </div>
+          <button type="button" class="lv-chip" id="lv-translate" aria-pressed="false" title="Show translations">Translate</button>
+          <button type="button" class="lv-chip" id="lv-smaller" aria-label="Smaller lyrics" title="Smaller lyrics">A−</button>
+          <button type="button" class="lv-chip" id="lv-larger" aria-label="Larger lyrics" title="Larger lyrics">A+</button>
+          <button type="button" class="lv-chip" id="lv-pin" aria-pressed="false" title="Keep this window on top of other windows">Pin on top</button>
+          <button type="button" class="lv-chip" id="lv-dock-back" title="Show the lyrics in the main bridge window again">Back in window</button>
+          <button type="button" class="lv-chip lv-close" id="lv-close" aria-label="Close" title="Close the lyrics window">✕</button>
+        </div>
+      </header>
+      <div class="lv-stage">
+        <iframe id="lv-frame" title="Lyrics"></iframe>
+        <button type="button" class="lv-chip lv-resume" id="lv-resume" hidden>Back to the current line</button>
+      </div>
+      <footer class="lv-dock">
+        <div class="lv-progress">
+          <span id="lv-elapsed">0:00</span>
+          <input type="range" id="lv-seek" min="0" max="1000" value="0" aria-label="Song position" />
+          <span id="lv-duration">0:00</span>
+        </div>
+        <div class="lv-buttons">
+          <button type="button" class="lv-round" id="lv-previous" aria-label="Previous">
+            <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM9.5 12 19 5v14z" /></svg>
+          </button>
+          <button type="button" class="lv-round lv-play" id="lv-play" aria-label="Play">
+            <svg viewBox="0 0 24 24" id="lv-play-icon"><path d="M8 5v14l11-7z" /></svg>
+          </button>
+          <button type="button" class="lv-round" id="lv-next" aria-label="Next">
+            <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM14.5 12 5 19V5z" /></svg>
+          </button>
+        </div>
+        <p class="lv-status" id="lv-status"></p>
+      </footer>
+    </section>
+    <script src="lyrics-view/lyrics-shared.js"></script>
+    <script src="lyrics-view/kawarp.js"></script>
+    <script src="lyrics-view/lyrics-view.js"></script>
+  </body>
+</html>

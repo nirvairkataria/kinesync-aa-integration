@@ -14,8 +14,11 @@
 
   const $ = (id) => document.getElementById(id);
   const frame = $("lv-frame");
+  // The lyrics in their own window (lyrics-popout.html) instead of a page of the bridge window.
+  const popout = document.body.classList.contains("lyrics-popout");
   const navLink = $("nav-lyrics");
-  const PREFS_KEY = "kinesync.lyricsView";
+  // The pop-out keeps its own style, text size and pin, so a small window can have small text.
+  const PREFS_KEY = popout ? "kinesync.lyricsView.popout" : "kinesync.lyricsView";
   const FRAMES = { spicy: "lyrics-view/spicy-frame.html", amll: "lyrics-view/amll-frame.html" };
   // A new anchor only restarts the renderer's clock when it moves this far from where it is.
   const RESYNC_THRESHOLD_MS = 250;
@@ -47,6 +50,12 @@
     }
   };
   const prefs = readPrefs();
+  // The pop-out is always showing; Focus belongs to the main window.
+  if (popout) {
+    // A small window starts with smaller text (A− and A+ change it, down to 0.4).
+    if (!localStorage.getItem(PREFS_KEY)) prefs.fontScale = 0.85;
+    Object.assign(prefs, { open: true, focus: false });
+  }
   const savePrefs = () => {
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -165,7 +174,8 @@
   // The lyrics run under the dock; it covers exactly its own height.
   const dock = view.querySelector(".lv-dock");
   new ResizeObserver(() => {
-    if (dock.offsetHeight) view.style.setProperty("--lv-dock-height", `${dock.offsetHeight}px`);
+    // The pop-out hides its dock entirely when tiny: then the lyrics run to the bottom.
+    if (dock.offsetHeight || popout) view.style.setProperty("--lv-dock-height", `${dock.offsetHeight}px`);
   }).observe(dock);
   document.addEventListener("mousemove", showControls);
   document.documentElement.addEventListener("mouseleave", hideControlsSoon);
@@ -398,7 +408,8 @@
   });
 
   const setFontScale = (scale) => {
-    prefs.fontScale = Math.round(Math.max(0.6, Math.min(1.8, scale)) * 100) / 100;
+    // A small pop-out window can go smaller still.
+    prefs.fontScale = Math.round(Math.max(popout ? 0.4 : 0.6, Math.min(1.8, scale)) * 100) / 100;
     savePrefs();
     sendOptions();
   };
@@ -419,13 +430,14 @@
 
   const focusButton = $("lv-focus");
   const setFocus = (focus) => {
+    if (!focusButton) return;
     prefs.focus = Boolean(focus) && state.open;
     document.body.classList.toggle("lyrics-focus", prefs.focus);
     window.KineSyncWindowChrome?.setHidden(prefs.focus);
     focusButton.setAttribute("aria-pressed", String(prefs.focus));
     savePrefs();
   };
-  focusButton.addEventListener("click", () => setFocus(!prefs.focus));
+  focusButton?.addEventListener("click", () => setFocus(!prefs.focus));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && prefs.focus) setFocus(false);
   });
@@ -438,7 +450,7 @@
     state.open = Boolean(show);
     view.hidden = !state.open;
     document.body.classList.toggle("lyrics-mode", state.open);
-    navLink.classList.toggle("is-active", state.open);
+    navLink?.classList.toggle("is-active", state.open);
     if (state.open) otherNavLinks().forEach((link) => link.classList.remove("is-active"));
     prefs.open = state.open;
     if (!state.open) setFocus(false);
@@ -450,7 +462,30 @@
     runProgress();
   };
 
-  navLink.addEventListener("click", () => open(true));
+  // ---- The pop-out window ----
+
+  // Main window: while the lyrics are popped out, Lyrics brings that window forward instead.
+  let poppedOut = false;
+  const popOut = () => {
+    if (state.open) open(false);
+    void api.popOut?.();
+  };
+  $("lv-popout")?.addEventListener("click", popOut);
+  if (!popout) {
+    api.onPopoutChanged?.((isOpen) => {
+      poppedOut = Boolean(isOpen);
+      if (poppedOut && state.open) open(false);
+    });
+  }
+  // Pop-out window: back to the main window's Lyrics page, or close.
+  $("lv-dock-back")?.addEventListener("click", () => void api.closePopout?.({ showInWindow: true }));
+  $("lv-close")?.addEventListener("click", () => void api.closePopout?.({ showInWindow: false }));
+  api.onShowInWindow?.(() => { if (!popout) open(true); });
+
+  navLink?.addEventListener("click", () => {
+    if (poppedOut) { popOut(); return; }
+    open(true);
+  });
   // Any other section leaves the lyrics (capture: before its own scroll handler runs).
   document.querySelector(".nav-list")?.addEventListener("click", (event) => {
     const link = event.target.closest?.(".nav-link");
@@ -487,8 +522,11 @@
   renderPlayState();
   translateButton.setAttribute("aria-pressed", String(prefs.translate));
   if (prefs.pinned) void applyPin(true);
-  if (prefs.open) {
+  if (popout) open(true);
+  else if (prefs.open) {
     open(true);
     if (prefs.focus) setFocus(true);
   }
+  // Main window: the lyrics may already be (or come back) in their own window.
+  if (!popout) void api.isPoppedOut?.().then((isOpen) => { poppedOut = Boolean(isOpen); if (poppedOut && state.open) open(false); });
 })();

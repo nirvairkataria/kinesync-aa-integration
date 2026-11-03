@@ -99,6 +99,26 @@ contextBridge.exposeInMainWorld('bridgeLyricsView', {
   setPinned(pinned) {
     return ipcRenderer.invoke('window:pin', Boolean(pinned));
   },
+  // The lyrics in their own small window (lyrics-popout.html).
+  popOut() {
+    return ipcRenderer.invoke('lyrics-view:popout:open');
+  },
+  closePopout(options = {}) {
+    return ipcRenderer.invoke('lyrics-view:popout:close', { showInWindow: Boolean(options.showInWindow) });
+  },
+  isPoppedOut() {
+    return ipcRenderer.invoke('lyrics-view:popout:state');
+  },
+  onPopoutChanged(callback) {
+    const listener = (_event, isOpen) => callback(Boolean(isOpen));
+    ipcRenderer.on('lyrics-view:popout', listener);
+    return () => ipcRenderer.off('lyrics-view:popout', listener);
+  },
+  onShowInWindow(callback) {
+    const listener = () => callback();
+    ipcRenderer.on('lyrics-view:show', listener);
+    return () => ipcRenderer.off('lyrics-view:show', listener);
+  },
 });
 
 // The window's title strip: drawn by the page on Windows, hidden in Focus.

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { spawn, execSync } = require("node:child_process");
@@ -25,6 +25,7 @@ const {
 const { initLyricsVaultStore, getLyricsVaultStore, defaultExportPath } = require("./lyricsVault");
 const { attachBridgeVault, attachBridgeVaultSync } = require("./bridgeVault");
 const { createLyricsViewTransport } = require("./lyricsViewTransport");
+const { createLyricsPopout } = require("./lyricsPopout");
 
 
 
@@ -178,10 +179,30 @@ app.whenReady().then(() => {
       getBridgeId: () => bridgeSettingsStore.getRelayBridgeId(),
       getBridgeKey: () => bridgeSettingsStore.getBridgeKey(),
     });
-  // The window's own lyrics view gets what the phone gets (see lyricsViewTransport.js).
+  // The lyrics in their own small window (Pop out in the Lyrics page, see lyricsPopout.js).
+  const sendToMain = (channel, ...args) => {
+    if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel, ...args);
+  };
+  const lyricsPopout = createLyricsPopout({
+    BrowserWindow,
+    screen,
+    userDataPath: app.getPath("userData"),
+    preloadPath: path.join(__dirname, "preload.js"),
+    htmlPath: path.join(__dirname, "lyrics-popout.html"),
+    iconPath: APP_ICON_PATH,
+    onChange: (isOpen) => sendToMain("lyrics-view:popout", isOpen),
+  });
+  // Closing the main window closes the pop-out too; it opens again with the bridge.
+  mainWindow.on("close", () => {
+    lyricsPopout.quitting();
+    lyricsPopout.close();
+  });
+  mainWindow.webContents.once("did-finish-load", () => lyricsPopout.restore());
+  // The window's own lyrics view (and the pop-out) get what the phone gets (see lyricsViewTransport.js).
   const lyricsViewTransport = createLyricsViewTransport({
     send: (channel, packet) => {
-      if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel, packet);
+      sendToMain(channel, packet);
+      lyricsPopout.webContents()?.send(channel, packet);
     },
   });
     const bridgeTransports = [bridge, relayBridge, lyricsViewTransport];
@@ -1353,7 +1374,7 @@ app.whenReady().then(() => {
     lyrics: latestLyricsPacket,
   }));
   ipcMain.on("lyrics-view:command", (event, packet) => {
-    if (event.sender !== mainWindow.webContents) return;
+    if (event.sender !== mainWindow.webContents && event.sender !== lyricsPopout.webContents()) return;
     lyricsViewTransport.receive(packet);
   });
   // Focus in the lyrics view hides the window chrome until the cursor reaches the top.
@@ -1370,10 +1391,28 @@ app.whenReady().then(() => {
     if (!mainWindow.isDestroyed()) Menu.getApplicationMenu()?.popup({ window: mainWindow });
   });
   // "Pin on top": keep the bridge window above other windows.
-  ipcMain.handle("window:pin", (_event, pinned) => {
-    if (mainWindow.isDestroyed()) return false;
-    mainWindow.setAlwaysOnTop(Boolean(pinned), "floating");
-    return mainWindow.isAlwaysOnTop();
+  // The window that asked: the main window or the lyrics pop-out.
+  ipcMain.handle("window:pin", (event, pinned) => {
+    const target = BrowserWindow.fromWebContents(event.sender);
+    if (!target || target.isDestroyed()) return false;
+    target.setAlwaysOnTop(Boolean(pinned), "floating");
+    return target.isAlwaysOnTop();
+  });
+  ipcMain.handle("lyrics-view:popout:open", () => {
+    lyricsPopout.open();
+    return true;
+  });
+  ipcMain.handle("lyrics-view:popout:state", () => lyricsPopout.isOpen());
+  // From the pop-out: close it, and with showInWindow bring the lyrics back to the main window.
+  ipcMain.handle("lyrics-view:popout:close", (_event, options = {}) => {
+    lyricsPopout.close();
+    if (options?.showInWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      sendToMain("lyrics-view:show");
+    }
+    return true;
   });
 
   const wireBridgeTransport = (transport) => {
@@ -1610,6 +1649,8 @@ app.whenReady().then(() => {
   let quitCleanupStarted = false;
   app.on("before-quit", (event) => {
     stopVaultRefresh();
+    // Quitting with the lyrics popped out: they pop out again next time.
+    lyricsPopout.quitting();
       if (!quitCleanupStarted && ngrokRelayManager) {
         event.preventDefault();
         quitCleanupStarted = true;
@@ -1639,6 +1680,9 @@ app.whenReady().then(() => {
       ipcMain.removeHandler("ngrok:relay:stop");
       ipcMain.removeHandler("lyrics-view:current");
       ipcMain.removeHandler("window:pin");
+      ipcMain.removeHandler("lyrics-view:popout:open");
+      ipcMain.removeHandler("lyrics-view:popout:state");
+      ipcMain.removeHandler("lyrics-view:popout:close");
       ipcMain.removeHandler("window:chrome");
       ipcMain.removeHandler("window:menu");
       ipcMain.removeAllListeners("lyrics-view:command");

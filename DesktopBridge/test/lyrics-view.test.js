@@ -40,8 +40,8 @@ test("the lyrics view gets what the phone gets and sends the phone's commands", 
 test("the bridge wires the lyrics view in as one more transport", () => {
   const main = read("src/index.js");
   assert.match(main, /const bridgeTransports = \[bridge, relayBridge, lyricsViewTransport\];/);
-  assert.match(main, /if \(event\.sender !== mainWindow\.webContents\) return;\n\s+lyricsViewTransport\.receive\(packet\);/, "commands only from the bridge window");
-  assert.match(main, /mainWindow\.setAlwaysOnTop\(Boolean\(pinned\), "floating"\)/, "pin on top");
+  assert.match(main, /if \(event\.sender !== mainWindow\.webContents && event\.sender !== lyricsPopout\.webContents\(\)\) return;\n\s+lyricsViewTransport\.receive\(packet\);/, "commands only from the bridge window and its lyrics pop-out");
+  assert.match(main, /target\.setAlwaysOnTop\(Boolean\(pinned\), "floating"\)/, "pin on top (the window that asked)");
   assert.match(main, /ipcMain\.removeHandler\("window:pin"\);/);
   const preload = read("src/preload.js");
   assert.match(preload, /exposeInMainWorld\('bridgeLyricsView'/);

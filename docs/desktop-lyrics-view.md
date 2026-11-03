@@ -20,10 +20,22 @@ The Desktop Bridge can show the lyrics of the song playing in desktop Spotify, t
 - **A−** and **A+** change the text size.
 - **Pin on top** keeps the bridge window above other windows.
 - **Focus** hides the sidebar so the lyrics fill the window. On Windows it also hides the title strip, the menu button and the minimize, maximize and close buttons. Move the cursor to the top edge to bring them back. The window keeps its size. Press Esc or click Focus again to leave.
+- **Pop out** opens the lyrics in their own window, so the bridge window can show its other pages. See below.
 - The buttons, the progress bar and the playback controls fade out while the cursor is outside the window.
 - After scrolling the lyrics by hand, **Back to the current line** follows the song again.
 
 The style, text size, translation, pin and focus choices, and whether the lyrics were open, are remembered.
+
+## Pop-out window
+
+**Pop out** moves the lyrics into a window of their own, with no frame, that can be made as small as 220 × 120. The lyrics fill it. While the cursor is in the window, the header (drag it to move the window) and the playback controls float over them. As the window gets smaller, the artwork, the song details, the style switch and the playback controls give way, down to the lyrics alone with **A−**, **A+** and close. A new pop-out starts with smaller text, and its text size can go lower than the main window's.
+
+- **Back in window** closes it and shows the lyrics in the bridge window again. **✕** just closes it.
+- While it is open, **Lyrics** in the sidebar brings it to the front, so the bridge window is free for its other pages.
+- **Pin on top** pins the pop-out itself.
+- It remembers its size and position, and its own style, text size and translation choices. If it was open when the bridge quit, it opens again next time.
+
+The page is `src/lyrics-popout.html` with `src/lyrics-view/lyrics-popout.css`, running the same `lyrics-view.js`. The window is `src/lyricsPopout.js`. Both windows get the same lyrics and playback, and either can send commands.
 
 On Windows the bridge window uses an overlay title bar: the page draws a slim title strip next to the native window buttons, and the ☰ button there opens the app menu (File, Edit, View, Window).
 

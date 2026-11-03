@@ -1,0 +1,212 @@
+/*
+ * The lyrics in their own window (lyrics-popout.html). The window has no
+ * frame and can be made very small: the lyrics fill it, and the header and
+ * the dock float over them while the cursor is in the window. Smaller windows
+ * drop details step by step, down to the lyrics alone.
+ */
+
+:root {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #0a0b11;
+  font-family: var(--font-sans);
+}
+
+body.lyrics-popout {
+  display: flex;
+}
+
+/* The lyrics take the whole window; the header floats over the top of them. */
+.lyrics-popout .lv-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  padding: 12px 14px 18px;
+  gap: 12px;
+  background: linear-gradient(to bottom, rgba(10, 11, 17, 0.82), rgba(10, 11, 17, 0));
+  transition: opacity 0.35s ease;
+  /* No window frame: drag the window by its header. */
+  -webkit-app-region: drag;
+}
+
+.lyrics-popout .lv-header button,
+.lyrics-popout .lv-header select,
+.lyrics-popout .lv-header .lv-segment {
+  -webkit-app-region: no-drag;
+}
+
+/* While the cursor is outside the window: the lyrics alone. */
+.lyrics-popout .lyrics-view.lv-idle .lv-header {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lyrics-popout .lv-art-wrap {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+}
+
+.lyrics-popout .lv-title {
+  font-size: 1.15rem;
+}
+
+.lyrics-popout .lv-artist {
+  font-size: 0.9rem;
+}
+
+.lyrics-popout .lv-album {
+  display: none;
+}
+
+.lyrics-popout .lv-tools {
+  max-width: 62%;
+  gap: 6px;
+}
+
+.lyrics-popout .lv-chip,
+.lyrics-popout .lv-select {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 10px;
+  font-size: 0.76rem;
+}
+
+.lyrics-popout .lv-segment button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 0.74rem;
+}
+
+.lyrics-popout .lv-close {
+  padding: 0 10px;
+}
+
+.lyrics-popout .lv-dock {
+  padding: 8px 14px 12px;
+  gap: 10px;
+  background: linear-gradient(to top, rgba(10, 11, 17, 0.82), rgba(10, 11, 17, 0));
+}
+
+.lyrics-popout .lv-round {
+  width: 36px;
+  height: 36px;
+}
+
+.lyrics-popout .lv-round.lv-play {
+  width: 44px;
+  height: 44px;
+}
+
+.lyrics-popout .lv-round svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Narrow: the tools go on their own row under the song. */
+@media (max-width: 620px) {
+  .lyrics-popout .lv-header {
+    flex-wrap: wrap;
+  }
+
+  .lyrics-popout .lv-tools {
+    max-width: none;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .lyrics-popout .lv-status {
+    display: none;
+  }
+}
+
+/* Very narrow: only the source, translation, text size and the window buttons. */
+@media (max-width: 420px) {
+  .lyrics-popout .lv-segment,
+  .lyrics-popout #lv-pin {
+    display: none;
+  }
+}
+
+/* Short: no artwork, and smaller playback buttons. */
+@media (max-height: 420px) {
+  .lyrics-popout .lv-art-wrap {
+    display: none;
+  }
+
+  .lyrics-popout .lv-header {
+    padding-top: 8px;
+  }
+
+  .lyrics-popout .lv-round {
+    width: 30px;
+    height: 30px;
+  }
+
+  .lyrics-popout .lv-round.lv-play {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* Shorter: the song details go, and the dock is just the progress bar and buttons in one row. */
+@media (max-height: 280px) {
+  .lyrics-popout .lv-meta {
+    display: none;
+  }
+
+  .lyrics-popout .lv-dock {
+    grid-template-columns: auto 1fr;
+    padding: 4px 10px 6px;
+  }
+
+  .lyrics-popout .lv-progress {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .lyrics-popout .lv-progress span {
+    display: none;
+  }
+
+  .lyrics-popout .lv-buttons {
+    grid-column: 1;
+    grid-row: 1;
+    gap: 6px;
+  }
+
+  .lyrics-popout .lv-status {
+    display: none;
+  }
+}
+
+/* Tiny: the lyrics, with only text size and close on hover. */
+@media (max-height: 180px), (max-width: 300px) {
+  .lyrics-popout .lv-dock {
+    display: none;
+  }
+
+  .lyrics-popout .lyrics-view {
+    --lv-dock-cover: 0px;
+    --lv-dock-height: 0px;
+  }
+
+  /* Kept: text size (to fit the lyrics to the window) and close. */
+  .lyrics-popout .lv-tools > :not(#lv-close):not(#lv-smaller):not(#lv-larger) {
+    display: none;
+  }
+
+  .lyrics-popout .lv-header {
+    padding: 6px 8px 10px;
+  }
+}
