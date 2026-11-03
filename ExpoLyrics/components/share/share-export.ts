@@ -6,6 +6,8 @@ import { AlphaType, ColorType, ImageFormat, Skia } from '@shopify/react-native-s
 import { File, Paths } from 'expo-file-system';
 import { renderFrameImage, type ShareFrame } from '@/components/share/share-card';
 import { frameCount, VIDEO_FPS, videoWindow, type ShareLine } from '@/lib/share/share-timeline';
+import { saveFile, shareFile } from '@/lib/save-to-device';
+import type { ShareJobAction, ShareJobKind } from '@/lib/share/share-job';
 import { addVideoFrame, cancelVideo, finishVideo, startVideo, videoFrameOrder } from '@/lib/share/video-encoder';
 
 const stamp = () => new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -19,11 +21,24 @@ export function savePicture(frame: ShareFrame) {
   return file.uri;
 }
 
+/** Drawing steps aside this often so taps, scrolling and animations in the app keep up. */
+const YIELD_EVERY_MS = 16;
+
+/** Share a made picture or video, or (Android) save it to a folder. */
+export function deliverShareFile(uri: string, kind: ShareJobKind, action: ShareJobAction) {
+  const mimeType = kind === 'picture' ? 'image/png' : 'video/mp4';
+  const delivery = { title: kind === 'picture' ? 'Lyrics picture' : 'Lyrics video', shareMimeType: mimeType, saveMimeType: mimeType,
+    dialogTitle: kind === 'picture' ? 'Share lyrics' : 'Share lyrics video' };
+  return action === 'save' ? saveFile(new File(uri), delivery) : shareFile(new File(uri), delivery);
+}
+
 const pathOf = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
 
 /**
  * Draw every frame at its exact song time and hand it to the encoder.
- * `onProgress` gets 0..1; `cancelled` is checked between frames.
+ * `onProgress` gets 0..1; `cancelled` is checked between frames. Drawing runs
+ * on the JavaScript thread, so it steps aside every frame budget (about one
+ * screen refresh) to keep the rest of the app responsive while it works.
  */
 export async function makeVideo(frame: ShareFrame, lines: ShareLine[], onProgress: (fraction: number) => void, cancelled: () => boolean) {
   const { start, durationMs } = videoWindow(lines);
@@ -36,6 +51,7 @@ export async function makeVideo(frame: ShareFrame, lines: ShareLine[], onProgres
   const colorType = videoFrameOrder === 'bgra' ? ColorType.BGRA_8888 : ColorType.RGBA_8888;
   const info = { width: frame.width, height: frame.height, colorType, alphaType: AlphaType.Unpremul };
   startVideo(pathOf(file.uri), frame.width, frame.height, VIDEO_FPS, 6_000_000);
+  let stepped = Date.now();
   try {
     for (let index = 0; index < frames; index++) {
       if (cancelled()) { cancelVideo(); return null; }
@@ -46,8 +62,12 @@ export async function makeVideo(frame: ShareFrame, lines: ShareLine[], onProgres
       const pixels = canvas.readPixels(0, 0, info) ?? surface.makeImageSnapshot().readPixels(0, 0, info);
       if (!(pixels instanceof Uint8Array)) throw new Error('Could not read a video frame.');
       addVideoFrame(pixels);
-      // Let the progress bar and the Cancel button update.
-      if (index % 4 === 0) { onProgress(index / frames); await new Promise((resolve) => setTimeout(resolve, 0)); }
+      // Let the app (and the progress pill and its Cancel button) run in between.
+      if (Date.now() - stepped >= YIELD_EVERY_MS) {
+        onProgress(index / frames);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        stepped = Date.now();
+      }
     }
     finishVideo();
     onProgress(1);

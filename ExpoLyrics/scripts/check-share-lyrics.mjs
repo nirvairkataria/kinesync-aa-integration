@@ -114,4 +114,29 @@ for (const file of ['../app/(tabs)/vault.tsx', '../components/sync-studio/use-st
   assert.doesNotMatch(source, /shareAsync\(/, `${file}: no share-only TTML export`);
 }
 
-console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven word fill, share buttons, save or share on Android, lyrics placed on a photo.');
+// A video is made in the background: one at a time, with progress, cancel, ready and failure.
+const J = await load('lib/share/share-job.ts');
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+let finish;
+assert.equal(J.startShareJob('video', 'share', (onProgress) => { onProgress(0.5); return new Promise((resolve) => { finish = resolve; }); }), true);
+assert.equal(J.getShareJob().status, 'working');
+assert.equal(J.getShareJob().progress, 0.5);
+assert.equal(J.startShareJob('video', 'save', async () => 'x'), false, 'one video at a time');
+finish('file:///made.mp4');
+await tick();
+assert.deepEqual([J.getShareJob().status, J.getShareJob().uri, J.getShareJob().action], ['ready', 'file:///made.mp4', 'share']);
+J.cancelShareJob();
+assert.equal(J.getShareJob(), null, 'a ready video can be dismissed');
+J.startShareJob('video', 'save', async (onProgress, cancelled) => { for (;;) { if (cancelled()) return null; await tick(); } });
+J.cancelShareJob();
+await tick(); await tick();
+assert.equal(J.getShareJob(), null, 'cancelling drops the video');
+J.startShareJob('video', 'share', async () => { throw new Error('encoder broke'); });
+await tick();
+assert.deepEqual([J.getShareJob().status, J.getShareJob().error], ['failed', 'encoder broke']);
+J.clearShareJob();
+const screen = readFileSync(path.join(root, 'components/share/share-lyrics-screen.tsx'), 'utf8');
+assert.match(screen, /startShareJob\('video', action/, 'the share screen hands the video to the background job');
+assert.match(readFileSync(path.join(root, 'app/_layout.tsx'), 'utf8'), /<ShareJobPill \/>/, 'the progress pill shows over every screen');
+
+console.log('Share checks passed: line text and ranges, picked lines, video window, time-driven word fill, share buttons, save or share on Android, lyrics placed on a photo, videos made in the background.');

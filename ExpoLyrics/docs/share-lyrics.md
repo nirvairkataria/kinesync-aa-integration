@@ -84,6 +84,10 @@ restyled or replaced without touching it:
 - `components/share/share-preview.tsx`: a frame drawn on screen at any size
   (`fitPreview` keeps its shape), with an optional gesture.
 - `lib/share/pick-photo.ts`: choosing the photo.
+- `lib/share/share-job.ts`: the video being made in the background
+  (`startShareJob`, `cancelShareJob`, `useShareJob`), with no UI.
+- `components/share/share-job-pill.tsx`: the progress pill, mounted once in
+  `app/_layout.tsx`. Any other design can read `useShareJob()` instead.
 - `components/share/share-lyrics-screen.tsx`: the controls.
 - `scripts/check-share-looks.cjs` draws each look with Skia's real CPU
   backend and checks the pixels.
@@ -100,4 +104,11 @@ frames to AVAssetWriter. Animated words use the player's own Spicy word
 springs (`reference-word-motion.ts`) and glyph drawing
 (`native-glyph-picture.tsx`), stepped by exactly 1/30 s per frame. Nothing is
 recorded from the screen, so a slow phone takes longer but never drops or
-stutters a frame. Making the video can be cancelled at any time.
+stutters a frame.
+
+A video is made in the background: the share screen can be left at once and
+the rest of the app keeps working (drawing steps aside every 16 ms so taps,
+scrolling and animations keep up). A small pill at the top of every screen
+shows the progress with a Cancel button, then **Share** or **Save** (whichever
+was tapped) when the video is ready. One video is made at a time. It is made
+while KineSync is open: leaving the app may pause it until you come back.

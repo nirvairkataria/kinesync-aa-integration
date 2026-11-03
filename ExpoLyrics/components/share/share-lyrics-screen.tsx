@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useImage } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
@@ -11,9 +11,9 @@ import { prepareCard, type ShareAlign, type ShareFlow } from '@/components/share
 import { fitPreview, SharePreview } from '@/components/share/share-preview';
 import { useStickerGesture } from '@/components/share/use-sticker-gesture';
 import { albumColor, cardLook, DEFAULT_LOOK, effectiveBackground, photoSceneSize, shareFrame, TEXT_COLORS, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
-import { makeVideo, savePicture } from '@/components/share/share-export';
-import { File } from 'expo-file-system';
-import { CAN_SAVE_TO_DEVICE, saveFile, shareFile } from '@/lib/save-to-device';
+import { deliverShareFile, makeVideo, savePicture } from '@/components/share/share-export';
+import { CAN_SAVE_TO_DEVICE } from '@/lib/save-to-device';
+import { startShareJob, useShareJob } from '@/lib/share/share-job';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { lyricTextWithRanges } from '@/lib/active-lyric-line';
@@ -71,7 +71,9 @@ export default function ShareLyricsScreen() {
   const [busy, setBusy] = useState<{ label: string; progress: number | null } | null>(null);
   // Two steps: pick the lines, then design the picture or video.
   const [step, setStep] = useState<'lines' | 'design'>('lines');
-  const cancelled = useRef(false);
+  // A video being made in the background (lib/share/share-job.ts): one at a time.
+  const job = useShareJob();
+  const making = job?.status === 'working';
 
   // Translations start as the player shows them and can be turned on or off for the share alone.
   const [withTranslation, setWithTranslation] = useState(translated);
@@ -97,11 +99,12 @@ export default function ShareLyricsScreen() {
   // Video preview: loop the clip in real time.
   const [clock, setClock] = useState(0);
   useEffect(() => {
-    if (mode !== 'video' || !lines.length || busy || step !== 'design') return;
+    // Paused while a video is made, which needs the same thread.
+    if (mode !== 'video' || !lines.length || busy || making || step !== 'design') return;
     const began = Date.now();
     const timer = setInterval(() => setClock((Date.now() - began) % Math.max(1, clip.durationMs)), 33);
     return () => clearInterval(timer);
-  }, [mode, lines.length, clip.durationMs, busy, step]);
+  }, [mode, lines.length, clip.durationMs, busy, making, step]);
 
   // The options panel swipes down to show the picture full size, and back up.
   const [panelOpen, setPanelOpen] = useState(true);
@@ -139,31 +142,26 @@ export default function ShareLyricsScreen() {
     return card ? shareFrame(card, background, photo, placement, boxOf(SIZES[mode])) : null;
   };
 
-  // Make the picture or video, then share it or (Android) save it to a folder.
+  // A picture is made at once, then shared or (Android) saved to a folder. A
+  // video is made in the background: the app stays usable, and the pill over
+  // every screen (share-job-pill.tsx) offers Share or Save when it is ready.
   const deliver = async (action: 'share' | 'save') => {
-    if (!lines.length || busy) return;
-    cancelled.current = false;
+    if (!lines.length || busy || making) return;
     try {
-      let uri: string | null;
-      if (mode === 'picture') {
-        setBusy({ label: 'Making the picture…', progress: null });
-        await new Promise((resolve) => setTimeout(resolve, 30));
+      if (mode === 'video') {
         const frame = fullFrame();
         if (!frame) throw new Error('The fonts are still loading. Try again in a moment.');
-        uri = savePicture(frame);
-      } else {
-        setBusy({ label: 'Making the video…', progress: 0 });
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        const frame = fullFrame();
-        if (!frame) throw new Error('The fonts are still loading. Try again in a moment.');
-        uri = await makeVideo(frame, lines, (progress) => setBusy({ label: 'Making the video…', progress }), () => cancelled.current);
+        const clipLines = lines;
+        startShareJob('video', action, (onProgress, cancelled) => makeVideo(frame, clipLines, onProgress, cancelled));
+        return;
       }
+      setBusy({ label: 'Making the picture…', progress: null });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const frame = fullFrame();
+      if (!frame) throw new Error('The fonts are still loading. Try again in a moment.');
+      const uri = savePicture(frame);
       setBusy(null);
-      if (!uri) return;
-      const mimeType = mode === 'picture' ? 'image/png' : 'video/mp4';
-      const delivery = { title: mode === 'picture' ? 'Lyrics picture' : 'Lyrics video', shareMimeType: mimeType, saveMimeType: mimeType,
-        dialogTitle: mode === 'picture' ? 'Share lyrics' : 'Share lyrics video' };
-      await (action === 'save' ? saveFile(new File(uri), delivery) : shareFile(new File(uri), delivery));
+      await deliverShareFile(uri, 'picture', action);
     } catch (error) {
       setBusy(null);
       Alert.alert(mode === 'picture' ? 'Picture not made' : 'Video not made', error instanceof Error ? error.message : String(error));
@@ -174,13 +172,15 @@ export default function ShareLyricsScreen() {
     : index > current.to ? { ...current, to: index } : { from: index, to: index });
 
   const videoUnavailable = mode === 'video' && !canMakeVideo();
-  const blocked = !lines.length || (mode === 'video' && (tooLong || videoUnavailable));
+  const blocked = !lines.length || (mode === 'video' && (tooLong || videoUnavailable || making));
   const hint = !lines.length ? 'Pick at least one line with words.'
     : mode === 'picture' ? `${lines.length} ${lines.length === 1 ? 'line' : 'lines'}. Tap the first and last line you want.`
       : videoUnavailable ? 'Video sharing needs the latest app build on this phone.'
+        : making ? 'A video is being made. You can keep using the app: it shows at the top when ready.'
         : tooLong ? `That is ${(clip.durationMs / 1000).toFixed(0)} s. Videos can be up to ${MAX_VIDEO_MS / 1000} s: pick fewer lines.`
           : `${(clip.durationMs / 1000).toFixed(1)} s video, no sound. Tap the first and last line you want.`;
-  const lookHint = background === 'photo' ? 'Drag the lyrics to move them, pinch to resize.'
+  const lookHint = making && mode === 'video' ? 'A video is being made. You can keep using the app: it shows at the top when ready.'
+    : background === 'photo' ? 'Drag the lyrics to move them, pinch to resize.'
     : look.background === 'clear' && mode === 'video' ? 'Videos cannot be transparent: the card is used.'
       : background === 'clear' ? 'A transparent PNG, to place on anything.' : null;
 
@@ -321,11 +321,7 @@ export default function ShareLyricsScreen() {
     {busy ? <View style={styles.busy}>
       <View style={styles.busyCard}>
         <Text style={styles.busyText}>{busy.label}</Text>
-        {busy.progress != null ? <>
-          <View style={styles.bar}><View style={[styles.barFill, { width: `${Math.round(busy.progress * 100)}%` }]} /></View>
-          <Text style={styles.hint}>{Math.round(busy.progress * 100)}%</Text>
-          <Button style={styles.secondary} onPress={() => { cancelled.current = true; }}><Text style={styles.buttonText}>Cancel</Text></Button>
-        </> : <ActivityIndicator color={Design.text} />}
+        <ActivityIndicator color={Design.text} />
       </View>
     </View> : null}
   </SafeAreaView></View>;
