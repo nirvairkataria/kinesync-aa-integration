@@ -10,6 +10,7 @@ const CLIENT_TYPES = new Set([
   "vault:save",
   "vault:list",
   "vault:get",
+  "vault:put",
   "artwork:refetch",
   "share:gif:request",
   "playback:playPause",
@@ -19,7 +20,7 @@ const CLIENT_TYPES = new Set([
   "playback:seek",
 ]);
 
-const DESKTOP_TYPES = new Set(["playback", "lyrics", "share:gif:result", "vault:save:result", "vault:list:result", "vault:get:result"]);
+const DESKTOP_TYPES = new Set(["playback", "lyrics", "share:gif:result", "vault:save:result", "vault:list:result", "vault:get:result", "vault:put:result"]);
 
 function parseJsonMessage(message, maxBytes = CLIENT_MAX_MESSAGE_BYTES) {
   const byteLength = Buffer.byteLength(String(message || ""));
@@ -48,6 +49,38 @@ function createRateLimiter({ windowMs = RATE_LIMIT_WINDOW_MS, maxMessages = RATE
   };
 }
 
+const boundedText = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
+
+/** A song sent by the phone's vault sync: only plain track fields, lyric lines and metadata are kept. */
+function sanitizeVaultPut(packet) {
+  if (typeof packet.requestId !== "string" || !packet.requestId || packet.requestId.length > 256) return null;
+  const entry = packet.entry;
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const track = entry.track;
+  if (!track || typeof track !== "object" || Array.isArray(track)) return null;
+  const title = boundedText(track.title, 2000).trim();
+  const spotifyTrackId = boundedText(track.spotifyTrackId, 128).trim();
+  if (!title && !spotifyTrackId) return null;
+  if (spotifyTrackId && !/^[A-Za-z0-9]{1,128}$/.test(spotifyTrackId)) return null;
+  if (!Array.isArray(entry.lyrics) || !entry.lyrics.length || entry.lyrics.length > 5000) return null;
+  if (!entry.lyrics.every((line) => line && typeof line === "object" && !Array.isArray(line))) return null;
+  const metadata = entry.metadata && typeof entry.metadata === "object" && !Array.isArray(entry.metadata) ? entry.metadata : {};
+  const savedAt = Number(entry.savedAt);
+  return {
+    type: packet.type,
+    requestId: packet.requestId,
+    entry: {
+      track: { title, artist: boundedText(track.artist, 2000).trim(), album: boundedText(track.album, 2000).trim(),
+        durationMs: Math.max(0, Math.min(24 * 60 * 60 * 1000, Math.floor(Number(track.durationMs) || 0))), spotifyTrackId },
+      lyrics: entry.lyrics,
+      sourceLabel: boundedText(entry.sourceLabel, 256),
+      originalSource: boundedText(entry.originalSource, 256),
+      metadata,
+      savedAt: Number.isFinite(savedAt) && savedAt > 0 ? savedAt : 0,
+    },
+  };
+}
+
 function sanitizeClientPacket(packet) {
   if (!packet || typeof packet.type !== "string" || !CLIENT_TYPES.has(packet.type)) return null;
   if (packet.type === "vault:list" || packet.type === "vault:get") {
@@ -58,6 +91,7 @@ function sanitizeClientPacket(packet) {
     }
     return { type: packet.type, requestId: packet.requestId, query: typeof packet.query === "string" ? packet.query.slice(0, 200) : "", offset: Math.max(0, Math.floor(Number(packet.offset) || 0)) };
   }
+  if (packet.type === "vault:put") return sanitizeVaultPut(packet);
   if (packet.type === "playback:seek") {
     return { type: packet.type, positionMs: Math.max(0, Math.floor(Number(packet.positionMs) || 0)) };
   }
@@ -75,6 +109,7 @@ const handlers = {
   "vault:save": (e, p, r) => e.emit("vaultSaveRequested", { includeTranslations: Boolean(p.includeTranslations), reply: r }) || true,
   "vault:list": (e, p, r) => e.emit("vaultListRequested", { ...p, reply: r }) || true,
   "vault:get": (e, p, r) => e.emit("vaultGetRequested", { ...p, reply: r }) || true,
+  "vault:put": (e, p, r) => e.emit("vaultPutRequested", { ...p, reply: r }) || true,
   "artwork:refetch": (e) => e.emit("artworkRefetchRequested") || true,
   "share:gif:request": (e, p) =>
     e.emit("shareGifRequested", {

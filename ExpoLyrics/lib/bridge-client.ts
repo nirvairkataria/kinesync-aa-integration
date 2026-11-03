@@ -11,6 +11,8 @@ import type {
   VaultSaveResultPacket,
   VaultBrowseResultPacket,
   VaultGetResultPacket,
+  VaultPutEntry,
+  VaultPutResultPacket,
 } from "@/types/bridge";
 import { isValidBridgeKey, parseBridgeWebSocketUrl } from "@/lib/network";
 import { validateInboundBridgePacket } from "@/lib/bridge-validation";
@@ -57,8 +59,8 @@ const AUTH_TIMEOUT_MS = 10_000;
 
 class BridgeClient {
   private vaultRequests = new Map<string, {
-    type: 'vault:list:result' | 'vault:get:result';
-    resolve: (packet: VaultBrowseResultPacket | VaultGetResultPacket) => void;
+    type: 'vault:list:result' | 'vault:get:result' | 'vault:put:result';
+    resolve: (packet: VaultBrowseResultPacket | VaultGetResultPacket | VaultPutResultPacket) => void;
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   }>();
@@ -150,7 +152,7 @@ class BridgeClient {
           return;
         }
         if (!this.authenticated) return;
-        if (packet.type === 'vault:list:result' || packet.type === 'vault:get:result') {
+        if (packet.type === 'vault:list:result' || packet.type === 'vault:get:result' || packet.type === 'vault:put:result') {
           const request = this.vaultRequests.get(packet.requestId);
           if (!request || request.type !== packet.type) return;
           clearTimeout(request.timer);
@@ -363,8 +365,13 @@ class BridgeClient {
     return result.entry;
   }
 
-  private requestDesktopVault(type: 'vault:list' | 'vault:get', payload: Record<string, unknown>) {
-    return new Promise<VaultBrowseResultPacket | VaultGetResultPacket>((resolve, reject) => {
+  /** Vault sync: send a phone song to the desktop (bridges whose catalog has `sync`). */
+  async putDesktopVaultEntry(entry: VaultPutEntry) {
+    return await this.requestDesktopVault('vault:put', { entry }) as VaultPutResultPacket;
+  }
+
+  private requestDesktopVault(type: 'vault:list' | 'vault:get' | 'vault:put', payload: Record<string, unknown>) {
+    return new Promise<VaultBrowseResultPacket | VaultGetResultPacket | VaultPutResultPacket>((resolve, reject) => {
       const ws = this.getAuthenticatedSocket();
       if (!ws) { reject(new Error('Desktop Bridge is not connected.')); return; }
       const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -372,7 +379,7 @@ class BridgeClient {
         this.vaultRequests.delete(requestId);
         reject(new Error('Desktop Bridge vault request timed out. Check the connection and update the Desktop Bridge if needed.'));
       }, 20_000);
-      this.vaultRequests.set(requestId, { type: type === 'vault:list' ? 'vault:list:result' : 'vault:get:result', resolve, reject, timer });
+      this.vaultRequests.set(requestId, { type: `${type}:result` as 'vault:list:result' | 'vault:get:result' | 'vault:put:result', resolve, reject, timer });
       try { ws.send(JSON.stringify({ type, requestId, ...payload })); }
       catch (error) {
         clearTimeout(timer); this.vaultRequests.delete(requestId);

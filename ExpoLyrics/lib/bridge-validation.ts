@@ -6,6 +6,7 @@ import type {
   VaultSaveResultPacket,
   VaultBrowseResultPacket,
   VaultGetResultPacket,
+  VaultPutResultPacket,
 } from '@/types/bridge';
 
 export const MAX_BRIDGE_PACKET_BYTES = 8 * 1024 * 1024;
@@ -82,6 +83,7 @@ export function validateInboundBridgePacket(data: unknown):
   | VaultSaveResultPacket
   | VaultBrowseResultPacket
   | VaultGetResultPacket
+  | VaultPutResultPacket
   | null {
   const raw = typeof data === 'string' ? data : '';
   if (!raw || raw.length > MAX_BRIDGE_PACKET_BYTES) return null;
@@ -101,6 +103,7 @@ export function validateInboundBridgePacket(data: unknown):
       if (!Array.isArray(packet.entries) || packet.entries.length > 50 || finiteNumber(packet.total, 0) === null || (packet.nextOffset !== null && finiteNumber(packet.nextOffset, 0) === null)) return null;
       for (const entry of packet.entries) {
         if (!entry || typeof entry !== 'object' || !boundedString(entry.vaultId, 256) || boundedString(entry.title, 2_000) === null || boundedString(entry.artist, 2_000) === null || finiteNumber(entry.lineCount, 0) === null || finiteNumber(entry.translatedLineCount, 0) === null) return null;
+        if ((entry.savedAt !== undefined && finiteNumber(entry.savedAt, 0) === null) || (entry.spotifyTrackId !== undefined && boundedString(entry.spotifyTrackId, 256) === null)) return null;
       }
       return packet as unknown as VaultBrowseResultPacket;
     }
@@ -112,6 +115,11 @@ export function validateInboundBridgePacket(data: unknown):
     if (entry.originalSource !== undefined && boundedString(entry.originalSource, 256) === null) return null;
     if (entry.metadata !== undefined && (!entry.metadata || typeof entry.metadata !== 'object' || Array.isArray(entry.metadata))) return null;
     return packet as unknown as VaultGetResultPacket;
+  }
+  if (packet.type === 'vault:put:result') {
+    if (!boundedString(packet.requestId, 256) || typeof packet.ok !== 'boolean' || (packet.error !== undefined && boundedString(packet.error, 2_000) === null)) return null;
+    if (packet.ok && (boundedString(packet.vaultId, 256) === null || finiteNumber(packet.savedAt, 0) === null)) return null;
+    return packet as unknown as VaultPutResultPacket;
   }
   if (packet.type === 'vault:save:result') {
     if (typeof packet.ok !== 'boolean' || (packet.error !== undefined && boundedString(packet.error, 2_000) === null)) return null;

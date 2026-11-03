@@ -279,18 +279,22 @@ export function lookupMobileVaultLyrics(track: Track) {
       statusMessage: `Loaded ${entry.lyrics.length} synced lines from local vault.` };
   });
 }
-export async function saveMobileVaultLyrics({ track, lyrics, sourceLabel = "local-vault", originalSource = "", metadata = {} }: {
-  track: Track; lyrics: LyricLine[]; sourceLabel?: string; originalSource?: string; metadata?: LyricsMetadata;
+/**
+ * `savedAt`: a song arriving by vault sync keeps the desktop's save time (so it
+ * is not sent back as newer), and its track is kept as the desktop had it.
+ */
+export async function saveMobileVaultLyrics({ track, lyrics, sourceLabel = "local-vault", originalSource = "", metadata = {}, savedAt: syncedAt }: {
+  track: Track; lyrics: LyricLine[]; sourceLabel?: string; originalSource?: string; metadata?: LyricsMetadata; savedAt?: number;
 }) {
   if (!lyrics.length) throw new Error("Cannot save empty lyrics to the vault.");
   const safeLyrics = cloneLyrics(lyrics);
-  if (originalSource === "ttml-import" || originalSource === "file-import") {
+  if (!syncedAt && (originalSource === "ttml-import" || originalSource === "file-import")) {
     track = await resolveImportedVaultTrack(track);
   }
   const safeTrack = vaultTrack(track);
   return withVault(db => transaction(db, async () => {
     const existing = await findMatchingRows(db, safeTrack);
-    const savedAt = Date.now();
+    const savedAt = syncedAt && Number.isFinite(syncedAt) && syncedAt > 0 ? Math.min(syncedAt, Date.now()) : Date.now();
     const vaultId = existing[0]?.vault_id || `${normalizeText(track.title).replace(/\s+/g, "-")}-${savedAt.toString(36)}-${(++nextId).toString(36)}`;
     const entry: MobileVaultEntry = { vaultId, savedAt, track: safeTrack, lyrics: safeLyrics, sourceLabel, originalSource, metadata: withSpicyFreshness({ metadata, sourceLabel, originalSource }) };
     // Preserve the existing replace-song behavior, atomically.

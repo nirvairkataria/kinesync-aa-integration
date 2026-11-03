@@ -12,6 +12,10 @@ import { Design } from '@/constants/design';
 import { usePlayerTourStore } from '@/store/player-tour-store';
 // Registers the floating lyrics card (Android) and restores its setting.
 import '@/lib/floating-lyrics';
+import { startVaultSyncOnConnect } from '@/lib/vault-sync';
+
+// The local vault syncs both ways with the Desktop Bridge each time it connects.
+startVaultSyncOnConnect();
 
 const appTheme = { ...DarkTheme, colors: { ...DarkTheme.colors, background: Design.background, card: Design.background, primary: Design.accent } };
 

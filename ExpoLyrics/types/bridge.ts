@@ -113,6 +113,9 @@ export type DesktopVaultSummary = {
   artist: string;
   lineCount: number;
   translatedLineCount: number;
+  /** Bridges with vault sync: when the song was last saved there, and its Spotify ID. */
+  savedAt?: number;
+  spotifyTrackId?: string;
 };
 
 export type DesktopVaultEntry = {
@@ -121,6 +124,28 @@ export type DesktopVaultEntry = {
   lyrics: LyricLine[];
   originalSource?: string;
   metadata?: LyricsMetadata;
+  savedAt?: number;
+};
+
+/** A phone song sent to the desktop by vault sync. */
+export type VaultPutEntry = {
+  track: Track;
+  lyrics: LyricLine[];
+  sourceLabel?: string;
+  originalSource?: string;
+  metadata?: LyricsMetadata;
+  savedAt: number;
+};
+
+export type VaultPutResultPacket = {
+  type: 'vault:put:result';
+  requestId: string;
+  ok: boolean;
+  /** The desktop already had the same or a newer copy and kept it. */
+  kept?: boolean;
+  vaultId?: string;
+  savedAt?: number;
+  error?: string;
 };
 
 export type VaultBrowseResultPacket = {
@@ -130,6 +155,8 @@ export type VaultBrowseResultPacket = {
   entries?: DesktopVaultSummary[];
   nextOffset?: number | null;
   total?: number;
+  /** 1 when the bridge takes songs from the phone (vault sync). */
+  sync?: number;
   error?: string;
 };
 

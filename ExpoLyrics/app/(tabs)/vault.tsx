@@ -10,6 +10,7 @@ import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { PromotionalBackdrop } from '@/components/ui/promotional-backdrop';
 import { BridgedArtworkImage } from '@/components/lyrics/bridged-artwork-image';
 import { DesktopVaultCatalog } from '@/components/lyrics/desktop-vault-catalog';
+import { useVaultSyncStatus } from '@/lib/vault-sync';
 import { Design } from '@/constants/design';
 import { useVaultIncomingShare } from '@/hooks/use-vault-incoming-share';
 import { deleteMobileVaultEntry, readVaultCatalog, getMobileVaultEntry, renameMobileVaultEntry, saveMobileVaultLyrics, type MobileVaultSummary } from '@/lib/mobile-lyrics-vault';
@@ -51,6 +52,9 @@ export default function VaultScreen() {
     try { setEntries(await readVaultCatalog()); }
     catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
   }, []);
+  // Songs that arrive by vault sync while the vault is open show at once.
+  const syncedVersion = useVaultSyncStatus().version;
+  useEffect(() => { if (syncedVersion) void reload(); }, [syncedVersion, reload]);
   // Each visit also picks up new or changed TTMLs from the lyrics folder.
   useFocusEffect(useCallback(() => {
     let live = true;

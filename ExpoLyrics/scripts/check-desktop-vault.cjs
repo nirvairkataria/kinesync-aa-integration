@@ -95,4 +95,7 @@ async function main() {
   await rejected;
   console.log('Desktop vault checks passed: validated protocol, paginated browse, transfer all regardless of search, translations/metadata, deduplication, partial failures, and disconnect cleanup.');
 }
-main().catch(error => { bridgeClient.disconnect(); console.error(error); process.exitCode = 1; }).finally(() => harness.close());
+main().catch(error => { bridgeClient.disconnect(); console.error(error); process.exitCode = 1; }).finally(() => harness.close())
+  // Vault sync both ways on connect (kept in its own file, run here so package.json and the app's fingerprint stay the same).
+  .then(() => process.exitCode ? undefined : require('./check-vault-sync.cjs').runVaultSyncChecks())
+  .catch(error => { console.error(error); process.exitCode = 1; });

@@ -21,3 +21,29 @@ The Local vault screen can move TTML files in and out in bulk.
 Android keeps KineSync's access to the folder after a restart. If the folder is moved or the access is removed in Android's settings, the vault says so and the folder can be chosen again.
 
 Code: `lib/vault-files.ts` and `app/(tabs)/vault.tsx`. Checks: `node scripts/check-vault-files.mjs`.
+
+## Sync with the Desktop Bridge
+
+Every time the phone connects to the Desktop Bridge, the two vaults sync both
+ways. A few seconds after connecting, songs saved or changed on the phone
+since the last sync go to the desktop, and songs saved or changed on the
+desktop go to the phone. When both have the same song (same Spotify ID, or
+the same title and artist), the copy saved later wins. Each copy keeps the
+save time it had, so a song is never sent back and forth.
+
+Deletions are not synced. A song deleted on one side stays on the other, and
+it is not brought back to the side it was deleted from either: the phone
+remembers which version of each song it last synced with that desktop, and
+only copies a song again once it changes.
+
+The Desktop Bridge catalog in the vault shows how the last sync went, with a
+button to sync again. A song over 2 MB (rare) cannot be sent to the desktop
+and is counted as too large. Older Desktop Bridges only send songs to the
+phone, with **Transfer to Mobile**, until they are updated.
+
+How it works: `lib/vault-sync.ts` (the plan in `planVaultSync`, the run in
+`syncVaultWithDesktop`, started from `app/_layout.tsx`). The desktop lists
+each song's save time in its catalog (`vault:list`, with `sync: 1`) and takes
+songs from the phone with `vault:put` (`DesktopBridge/src/bridgeVault.js`).
+Checks: `scripts/check-vault-sync.cjs` (run by `npm run test:vault`) and
+`DesktopBridge/test/bridgeVault.test.js`.

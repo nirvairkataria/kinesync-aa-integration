@@ -23,7 +23,7 @@ const {
   lyricsToTtml,
 } = require("./lyricsTtmlExport");
 const { initLyricsVaultStore, getLyricsVaultStore, defaultExportPath } = require("./lyricsVault");
-const { attachBridgeVault } = require("./bridgeVault");
+const { attachBridgeVault, attachBridgeVaultSync } = require("./bridgeVault");
 const { createLyricsViewTransport } = require("./lyricsViewTransport");
 
 
@@ -1422,6 +1422,8 @@ app.whenReady().then(() => {
       });
     });
     attachBridgeVault(transport, getLyricsVaultStore);
+    // Songs saved on the phone arrive here when it connects (vault sync, newer copy wins).
+    attachBridgeVaultSync(transport, getLyricsVaultStore);
     transport.on("vaultSaveRequested", ({ includeTranslations, reply } = {}) => {
       void saveCurrentTrackToVault({
         includeTranslations,

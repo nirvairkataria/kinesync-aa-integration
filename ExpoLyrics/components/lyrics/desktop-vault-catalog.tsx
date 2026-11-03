@@ -6,8 +6,22 @@ import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { bridgeClient } from '@/lib/bridge-client';
 import { transferDesktopVaultToMobile } from '@/lib/desktop-vault-transfer';
+import { syncVaultWithDesktop, useVaultSyncStatus, type VaultSyncStatus } from '@/lib/vault-sync';
 import { usePlaybackStore } from '@/store/playback-store';
 import type { DesktopVaultSummary } from '@/types/bridge';
+
+/** One line about the last vault sync with this desktop. */
+export function describeVaultSync(status: VaultSyncStatus) {
+  const songs = (count: number) => `${count} ${count === 1 ? 'song' : 'songs'}`;
+  const counts = [status.received ? `${songs(status.received)} from the desktop` : '', status.sent ? `${songs(status.sent)} to the desktop` : '']
+    .filter(Boolean).join(', ');
+  const big = status.skipped ? ` ${songs(status.skipped)} too large to send.` : '';
+  if (status.state === 'syncing') return counts ? `Syncing with the desktop… ${counts}.` : 'Syncing with the desktop…';
+  if (status.state === 'done') return (counts ? `Synced: ${counts}.` : 'In sync with the desktop.') + big;
+  if (status.state === 'failed') return `Sync stopped: ${status.error ?? 'unknown error'}. ${counts ? `Kept so far: ${counts}. ` : ''}It tries again next time you connect.`;
+  if (status.state === 'unsupported') return 'Update the Desktop Bridge to sync both ways automatically.';
+  return '';
+}
 
 export function DesktopVaultCatalog({ disabled, onTransferred }: { disabled: boolean; onTransferred: () => Promise<void> }) {
   const connected = usePlaybackStore(s => s.connectionStatus === 'connected' && s.playbackMode === 'desktop');
@@ -93,6 +107,7 @@ export function DesktopVaultCatalog({ disabled, onTransferred }: { disabled: boo
       </Button>
     </View>
     <Text style={styles.hint}>Browse lyrics saved on your desktop and transfer songs to your local vault, including translations.</Text>
+    <VaultSyncLine disabled={locked} />
     <Button accessibilityLabel="Transfer all Desktop Bridge songs to mobile" disabled={locked} style={[styles.transfer, locked && styles.disabled]} onPress={() => void transfer()}>
       {transferring ? <ActivityIndicator color={Design.accentInk} size="small" /> : <Ionicons name="download-outline" size={18} color={Design.accentInk} />}
       <Text style={styles.buttonText}>{transferring ? progress ? `Transferring ${progress.completed} of ${progress.total}…` : 'Preparing transfer…' : 'Transfer to Mobile'}</Text>
@@ -118,6 +133,21 @@ export function DesktopVaultCatalog({ disabled, onTransferred }: { disabled: boo
       pageLock.current = true;
       void load(nextOffset, generation.current);
     }}><Text style={styles.notice}>Load more songs</Text></Button>}
+  </View>;
+}
+
+/** Vault sync runs on its own each time the phone connects; this shows how it went and can run it again. */
+function VaultSyncLine({ disabled }: { disabled: boolean }) {
+  const status = useVaultSyncStatus();
+  const syncing = status.state === 'syncing';
+  const text = describeVaultSync(status) || 'Songs sync both ways each time you connect. Deleting a song does not delete it on the other side.';
+  return <View style={styles.status}>
+    {syncing ? <ActivityIndicator color={Design.accent} size="small" /> : <Ionicons name="sync-outline" size={17} color={Design.muted} />}
+    <Text accessibilityLiveRegion="polite" style={[styles.hint, { flex: 1 }]}>{text}</Text>
+    {status.state === 'unsupported' ? null : <Button accessibilityLabel="Sync the vault with the desktop now" disabled={disabled || syncing}
+      style={[styles.refresh, (disabled || syncing) && styles.disabled]} onPress={() => void syncVaultWithDesktop()}>
+      <Ionicons name="sync" size={19} color={Design.accent} />
+    </Button>}
   </View>;
 }
 

@@ -702,7 +702,8 @@ function createLyricsVaultStore({ userDataPath }) {
       }
       return null;
     },
-    save({ track, lyrics, sourceLabel = "", includeTranslations = false, originalSource = "", metadata = null } = {}) {
+    // `savedAt`: kept from the other device when a song arrives by vault sync, so it is not sent back as newer.
+    save({ track, lyrics, sourceLabel = "", includeTranslations = false, originalSource = "", metadata = null, savedAt = 0 } = {}) {
       const safeLyrics = cloneLyrics(lyrics);
       if (!safeLyrics.length) throw new Error("Cannot save empty lyrics to the vault.");
       if (!track?.title && !track?.spotifyTrackId) throw new Error("Track metadata is required to save lyrics to the vault.");
@@ -715,7 +716,8 @@ function createLyricsVaultStore({ userDataPath }) {
         album: String(track.album || "").trim(), durationMs: Number(track.durationMs || 0),
         spotifyTrackId: String(track.spotifyTrackId || "").trim(), fingerprint: buildTrackFingerprint(track),
         sourceLabel: resolvedSourceLabel, originalSource: String(originalSource || "").trim(),
-        includeTranslations: Boolean(includeTranslations), storageVersion: 3, savedAt: Date.now(),
+        includeTranslations: Boolean(includeTranslations), storageVersion: 3,
+        savedAt: Number.isFinite(Number(savedAt)) && Number(savedAt) > 0 ? Math.min(Number(savedAt), Date.now()) : Date.now(),
         lineCount: safeLyrics.length,
         translatedLineCount: safeLyrics.filter(line => String(line.translatedText || "").trim()).length,
         ...(Object.keys(persistedMetadata).length ? { metadata: persistedMetadata } : {}),
