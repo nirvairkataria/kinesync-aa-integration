@@ -124,6 +124,15 @@ function load(contents, dependencies) {
   const all = drawn({ flow: 'stay' });
   const next = drawn({ flow: 'stay', nextOnly: true });
   assert.ok(next < all * 0.9 && next > all * 0.5, 'before the song moves on, three of the four lines show');
+  // Scrolling lines: the current line and the whole lines after it that fit in four rows.
+  const longWords = (text, index) => { const syllables = words(text, 1000 + index * 6000);
+    return { lineStartTime: syllables[0].startTime, lineEndTime: syllables.at(-1).endTime, syllables }; };
+  const wrapped = share.shareLines(['A long made up line that wraps onto a second row', 'Another made up line that also wraps onto two rows',
+    'One more made up line long enough to wrap as well', 'Short end'].map(longWords), 0, 3, {});
+  const scrollWindow = share.prepareCard({ width: 540, maxHeight: 960, art, logo: null, title: 'Song', artist: 'Artist', lines: wrapped, fonts, mode: 'video', flow: 'scroll', animated: false });
+  assert.equal(scrollWindow.items[0].main.getLineMetrics().length, 2, 'the test lines wrap onto two rows');
+  assert.deepEqual(scrollWindow.windowEnds, [1, 2, 3, 3], 'a two-row line shows with the next two-row line, never a part of a third');
+  assert.ok(scrollWindow.area.height < scrollWindow.items.at(-1).top + scrollWindow.items.at(-1).height, 'the card fits the window, not every line');
   assert.equal(share.cardLook({ background: 'photo', details: false, flow: 'scroll', nextOnly: true }, 'photo').nextOnly, false, 'next lines only goes with lines that stay');
   console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment, text colour.');
 })().catch((error) => { console.error(error); process.exit(1); });

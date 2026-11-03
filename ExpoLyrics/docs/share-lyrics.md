@@ -53,7 +53,10 @@ next to it saves the file to a folder you pick instead.
 - **Cover art and title**: the header at the top, on or off.
 - **Lines** (video): **Stay** keeps every line in place and lights them in
   turn, as before. **Scroll** moves each line to the top as it starts, and
-  sung lines leave, as in the player.
+  sung lines leave, as in the player. It shows the current line and the
+  whole lines after it that fit in four rows (a line is never cut off to
+  fill them), so the next line almost always shows, and the card is only as
+  tall as that.
   - **Show** (with Stay): **All lines**, or **Next lines**: only the current
     line and the next one or two (as many as fit in about three rows). As a
     line ends the lines move up, the sung one fades out and the next fades

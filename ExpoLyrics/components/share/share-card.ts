@@ -43,7 +43,11 @@ export type ShareCardInput = {
   clear?: boolean;
   /** The header with the cover art, title and artist. Default on. */
   details?: boolean;
-  /** Video only: 'stay' keeps every line on the card; 'scroll' moves each sung line up and away, as the player does. */
+  /**
+   * Video only: 'stay' keeps every line on the card; 'scroll' moves each sung
+   * line up and away, as the player does, showing the current line and the
+   * whole lines after it that fit in four rows.
+   */
   flow?: ShareFlow;
   /**
    * Video only: show just the current line and the next one or two (as many
@@ -95,7 +99,9 @@ export type PreparedCard = {
   textColor: string;
   flow: ShareFlow;
   nextOnly: boolean;
-  /** Next lines only: for each line, the last line shown with it. */
+  /** Next lines only, and scrolling lines: only a few lines show at a time. */
+  windowed: boolean;
+  /** When windowed: for each line, the last line shown with it. */
   windowEnds: number[];
 };
 
@@ -342,20 +348,23 @@ export function prepareCard(input: ShareCardInput): PreparedCard | null {
   const { s, pad, lyricsTop, footerSpace } = frame(width, input.details !== false, input.clear);
   const textWidth = width - pad * 2;
   const room = maxHeight - lyricsTop - footerSpace;
+  const flow = input.mode === 'video' ? input.flow ?? 'stay' : 'stay';
   const nextOnly = input.mode === 'video' && Boolean(input.nextOnly);
+  // Scrolling lines and next lines only: a few whole lines at a time, at full size.
+  const windowed = nextOnly || flow === 'scroll';
   let items = layoutLines(input, 72 * s, textWidth, s);
   // Every picked line stays on the card: shrink until they fit, right under the header.
-  // Next lines only: a few lines at a time, so the full size always fits.
-  if (!nextOnly) {
+  // Windowed: a few lines at a time, so the full size always fits.
+  if (!windowed) {
     for (let size = 68 * s; size >= 36 * s; size -= 4 * s) {
       const last = items.at(-1);
       if (!last || last.top + last.height <= room) break;
       items = layoutLines(input, size, textWidth, s);
     }
   }
-  const windowEnds = nextOnly ? lineWindows(items, NEXT_ROWS * 72 * s * 1.2 + (NEXT_ROWS - 1) * 36 * s) : [];
+  const windowEnds = windowed ? lineWindows(items, nextOnly ? NEXT_ROWS : SCROLL_ROWS, 72 * s) : [];
   const last = items.at(-1);
-  const content = nextOnly
+  const content = windowed
     ? Math.max(0, ...windowEnds.map((end, start) => items[end].top + items[end].height - items[start].top))
     : last ? last.top + last.height : 0;
   // As tall as the content; a multiple of 16 so every video encoder takes it.
@@ -366,14 +375,25 @@ export function prepareCard(input: ShareCardInput): PreparedCard | null {
   surface.flush();
   const background = surface.makeImageSnapshot();
   return { width, height, mode: input.mode, background, area: { top: lyricsTop, left: pad, height: height - lyricsTop - footerSpace }, items,
-    clear: Boolean(input.clear), textColor: input.clear && input.textColor ? input.textColor : WHITE, flow: input.mode === 'video' ? input.flow ?? 'stay' : 'stay', nextOnly, windowEnds };
+    clear: Boolean(input.clear), textColor: input.clear && input.textColor ? input.textColor : WHITE, flow, nextOnly, windowed, windowEnds };
 }
 
-/** Next lines only: about this many rows of lyrics on screen at once. */
+/** Next lines only: at most this many rows of lyrics on screen at once. */
 const NEXT_ROWS = 3;
+/** Scrolling lines: at most this many rows, so the next line almost always shows below the current one. */
+const SCROLL_ROWS = 4;
 
-/** For each line, the last of the lines after it that fit with it in `budget` (at least the line itself). */
-function lineWindows(items: Pick<PreparedLine, 'top' | 'height'>[], budget: number) {
+/**
+ * For each line, the last of the lines after it that fit with it in `rows`
+ * rows of text (at least the line itself). Only whole lines count: a line
+ * that would not fit entirely waits for the next window.
+ */
+function lineWindows(items: Pick<PreparedLine, 'main' | 'top' | 'height'>[], rows: number, size: number) {
+  const first = items[0]?.main;
+  const count = first?.getLineMetrics().length || 1;
+  // One row as laid out (taller than the font size), and the gap between lines.
+  const row = first ? first.getHeight() / count : size * 1.2;
+  const budget = rows * row + (rows - 1) * size * 0.5 + 1;
   return items.map((item, start) => {
     let end = start;
     while (end + 1 < items.length && items[end + 1].top + items[end + 1].height - item.top <= budget) end++;
@@ -488,7 +508,7 @@ function drawLyrics(canvas: SkCanvas, card: PreparedCard, time: number | null) {
   // as it is sung, then stays half lit, so the highlight moves down the card.
   // 'scroll': the current line glides to the top and sung lines leave the
   // area, as in the player.
-  // Next lines only: the lines move like 'scroll', and only the current window shows.
+  // Next lines only: the lines move like 'scroll'. Both show only the current window.
   const moving = card.flow === 'scroll' || card.nextOnly;
   const scroll = moving ? scrollOffset(card, time) : 0;
   const current = currentLine(card, time);
@@ -506,8 +526,8 @@ function drawLyrics(canvas: SkCanvas, card: PreparedCard, time: number | null) {
     const y = top + item.top - scroll;
     // A scrolled-away line fades as it leaves.
     const leaving = scroll ? clamp01((scroll - item.top) / Math.max(1, item.height)) : 0;
-    // Next lines only: a line joining the window fades in as the lines move up.
-    const entering = !card.nextOnly || index < current ? 1 : !shown(index, current) ? 0
+    // A line joining the window fades in as the lines move up.
+    const entering = !card.windowed || index < current ? 1 : !shown(index, current) ? 0
       : current > 0 && !shown(index, current - 1) ? glide : 1;
     const fade = (1 - leaving) * entering;
     if (fade <= 0 || y > top + card.area.height) return;
