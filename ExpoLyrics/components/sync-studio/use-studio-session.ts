@@ -1,18 +1,15 @@
 import { impactAsync, ImpactFeedbackStyle, selectionAsync } from 'expo-haptics';
-import { File, Paths } from 'expo-file-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSongClock, useSyncStudio } from '@/components/sync-studio/use-sync-studio';
 import { selectLyricsSourceForCurrentTrack } from '@/lib/lyrics-sync';
-import { buildDefaultTtmlFilename, lyricsToTtml } from '@/lib/lyrics-ttml-export';
+import { exportLyricsFile, type LyricsFileFormat } from '@/lib/lyrics-file-export';
 import { saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vault';
-import { saveOrShareFile } from '@/lib/save-to-device';
 import {
   clearLineWords, deleteLine, endLastWord, endUnit, leadInPosition, lineAtTime, lineText, lyricsFromProject, markLineEnd, markLineStart,
   nextIndexToSync, nextUntimedWord, nextWordRow, openUnit, pasteLineAfter, previousLeadIndex, progress, restartUnit, rowStart, rowWindows,
   swipeEnterWord, swipeFinish, swipeRetreat, tapEnd, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { closeLocalAudio, playSong, seekSong, songIsPlaying, songPositionMs, useLocalAudio } from '@/lib/sync-studio/playback';
-import { TTML_FILE_MIME } from '@/lib/vault-files';
 import { usePlaybackStore } from '@/store/playback-store';
 
 /**
@@ -21,7 +18,7 @@ import { usePlaybackStore } from '@/store/playback-store';
  * unit picked to resync), the song clock, and every action the screen's
  * buttons and pads call: tapping line starts and pauses, tap mode's Start /
  * Commit / End keys, slide passes, moving between lines, copy / cut / paste,
- * saving to the vault and exporting TTML. All edits themselves are the pure
+ * saving to the vault and exporting TTML or LRC. All edits themselves are the pure
  * functions in lib/sync-studio/engine.ts.
  *
  * Any front end can drive it; components/sync-studio/sync-studio-screen.tsx
@@ -383,18 +380,14 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
     setNotice(playing && spotifyMatch.ok ? 'Saved to your vault. KineSync now plays your sync for this song.' : 'Saved to your vault.');
   }, [projectRef, spotifyMatch.ok, studio]);
 
-  /** Export a TTML file (save or share). Throws when nothing is synced yet. */
-  const exportTtml = useCallback(async () => {
+  /** Export the sync as TTML or LRC (save or share). Throws when nothing is synced yet. */
+  const exportLyrics = useCallback(async (format: LyricsFileFormat) => {
     const current = projectRef.current;
     if (!current) return;
-    const output = lyricsFromProject(current);
-    if (!output.length) throw new Error('Nothing to export yet: sync at least one line first.');
-    const file = new File(Paths.cache, buildDefaultTtmlFilename({ title: current.title || 'lyrics', artist: current.artist }));
-    file.create({ overwrite: true });
-    file.write(lyricsToTtml({ lyrics: output, title: current.title, artist: current.artist, album: current.album,
-      durationMs: current.durationMs, spotifyTrackId: current.spotifyTrackId, preserveOriginal: false }));
-    await saveOrShareFile(file, { title: 'Export TTML', shareMimeType: 'application/ttml+xml', saveMimeType: TTML_FILE_MIME, UTI: 'public.xml', dialogTitle: 'Export TTML' });
+    await exportLyricsFile({ lyrics: lyricsFromProject(current), title: current.title, artist: current.artist, album: current.album,
+      durationMs: current.durationMs, spotifyTrackId: current.spotifyTrackId, preserveOriginal: false }, format);
   }, [projectRef]);
+  const exportTtml = useCallback(() => exportLyrics({ kind: 'ttml' }), [exportLyrics]);
 
   return {
     studio, project, projectRef, apply, settings,
@@ -404,7 +397,7 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
     tapLineStart, tapPause, copyLine, cutLine, pasteLine,
     tapStartKey, tapCommitKey, tapEndKey, tapInstrumental, restartTapLine,
     swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd,
-    lyrics, windows, stats, saveToVault, exportTtml,
+    lyrics, windows, stats, saveToVault, exportLyrics, exportTtml,
   };
 }
 

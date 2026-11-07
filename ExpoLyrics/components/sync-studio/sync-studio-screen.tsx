@@ -10,6 +10,7 @@ import { StartPanel } from '@/components/sync-studio/start-panel';
 import { useSyncStudio } from '@/components/sync-studio/use-sync-studio';
 import { useStudioSession } from '@/components/sync-studio/use-studio-session';
 import { WordPad } from '@/components/sync-studio/word-pad';
+import { ExportFormatSheet } from '@/components/lyrics/export-format-sheet';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
@@ -45,7 +46,7 @@ export default function SyncStudioScreen() {
     studio, project, projectRef, apply, settings, stage, setStage, cursor, moveCursor, focus, pickUnit, mode, setMode,
     notice, setNotice, clip, position, isPlaying, local, match, openProject, backToEdit, goTo, advanceWords,
     tapLineStart, tapPause, copyLine, cutLine, pasteLine, tapStartKey, tapCommitKey, tapEndKey, tapInstrumental, restartTapLine,
-    swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd, lyrics, windows, stats, saveToVault, exportTtml,
+    swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd, lyrics, windows, stats, saveToVault, exportLyrics,
   } = session;
   const { close: closeProject, replace } = studio;
   const [lineMenu, setLineMenu] = useState<number | null>(null);
@@ -61,6 +62,8 @@ export default function SyncStudioScreen() {
   /** The line whose Hindi / English script sheet is open. */
   const [scriptFor, setScriptFor] = useState<number | null>(null);
   const [leadInOpen, setLeadInOpen] = useState(false);
+  /** The TTML / LRC export sheet. */
+  const [exportOpen, setExportOpen] = useState(false);
   const tapKeys = stage === 'words' && settings.wordMethod === 'tap';
   const listRef = useRef<ScrollView>(null);
   const rowY = useRef<number[]>([]);
@@ -208,7 +211,7 @@ export default function SyncStudioScreen() {
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex]} onPress={backToEdit}><Ionicons name="create-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Edit</Text></Button>
           <Button style={[styles.secondary, styles.flex]} onPress={() => run(saveToVault)}><Ionicons name="archive-outline" size={18} color={Design.text} /><Text style={styles.buttonText}>Save</Text></Button>
-          <Button style={[styles.primary, styles.flex]} onPress={() => run(exportTtml)}><Ionicons name="share-outline" size={18} color={Design.accentInk} /><Text style={styles.primaryText}>Export</Text></Button>
+          <Button style={[styles.primary, styles.flex]} onPress={() => setExportOpen(true)}><Ionicons name="share-outline" size={18} color={Design.accentInk} /><Text style={styles.primaryText}>Export</Text></Button>
         </View>
       </View>
     </View> : <View style={styles.flex}>
@@ -386,6 +389,8 @@ export default function SyncStudioScreen() {
           } }]);
       }} />
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
+    <ExportFormatSheet visible={exportOpen} onClose={() => setExportOpen(false)}
+      onExport={(format) => { setExportOpen(false); run(() => exportLyrics(format)); }} />
     <ScriptModal index={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
       onDone={(message) => { setScriptFor(null); setNotice(message); }} />
     <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)}

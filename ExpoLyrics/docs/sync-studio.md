@@ -1,7 +1,8 @@
 # Sync Studio
 
 Sync lyrics word by word on the phone by tapping or swiping along with the
-song, then save them to the vault or export a TTML for Spicy Lyrics.
+song, then save them to the vault or export a TTML (for Spicy Lyrics) or an LRC
+(for other players, see `docs/vault-files.md`).
 Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
 
 ## Flow
@@ -47,7 +48,7 @@ its own first tap (Start still carries on). End ends
    jumps to 0.5 s before the next line or lets the song continue.
 4. **Preview** in KineSync's own renderer, nudge everything earlier/later,
    then **Save** (KineSync plays your sync for that song from then on) or
-   **Export** a TTML.
+   **Export** a TTML or an LRC.
 
 Leaving the editor on purpose (the back arrow or Android back) with changes
 since you opened the song, or since you last saved it to the vault, asks
@@ -181,7 +182,7 @@ The parts are kept apart so another front end can reuse them as they are:
 - `components/sync-studio/use-studio-session.ts`: a whole session without any
   layout. It holds the stage, the highlighted line, the song clock and every
   action the buttons call (tap keys, slide passes, copy / cut / paste, save to
-  the vault, TTML export). `saveToVault` and `exportTtml` throw when there is
+  the vault, TTML or LRC export with `exportLyrics`). `saveToVault` and `exportLyrics` throw when there is
   nothing to save, so a front end shows the message its own way.
 - `components/sync-studio/sync-studio-screen.tsx`: the current layout. It
   only arranges the session and keeps track of which sheet is open. A new

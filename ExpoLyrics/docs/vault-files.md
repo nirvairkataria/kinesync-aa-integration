@@ -2,6 +2,27 @@
 
 The Local vault screen can move TTML files in and out in bulk.
 
+## Export one song as TTML or LRC
+
+**Export** on a song (and **Export** in Sync Studio) asks for the format:
+
+- **TTML** keeps everything: word and syllable timing, ad-libs, duets and
+  translations. This is the file for KineSync and Spicy Lyrics.
+- **LRC** is for other players. Choose **Syllable by syllable** or **Word by
+  word** (Enhanced LRC, a `<mm:ss.xx>` tag before each syllable or word, and
+  one after the last word for when the line ends), or **Lines only** (plain
+  LRC, with an empty line where a line ends before a long gap). Syllables of
+  one word stay joined, without spaces added.
+- LRC has no smaller ad-lib layer, so ad-libs become their own lines in
+  brackets at their own time, or can be left out. Translations, duets and
+  word end times are not kept, and times are rounded to hundredths of a
+  second. Keep the TTML as the master copy.
+
+How it works: `lib/lyrics-lrc-export.ts` (`lyricsToLrc`, no UI),
+`lib/lyrics-file-export.ts` (writes either format and saves or shares it) and
+`components/lyrics/export-format-sheet.tsx` (the format choice). Checks:
+`scripts/check-lrc-export.mjs`.
+
 ## Export all
 
 "Export all as TTML files" asks for a folder (for example Download/Lyrics) and writes every song in the vault into it as `Song - Artist.ttml`. It saves files directly, without the share sheet.

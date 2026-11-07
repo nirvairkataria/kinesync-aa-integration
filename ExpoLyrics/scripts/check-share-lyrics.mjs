@@ -108,10 +108,13 @@ assert.match(saving, /\{ text: 'Save to files', onPress: settle\(\(\) => saveFil
 assert.match(saving, /Directory\.pickDirectoryAsync\(lastFolder \?\? undefined\)/, 'the folder picker opens where the last file went');
 const shareScreen = readFileSync(new URL('../components/share/share-lyrics-screen.tsx', import.meta.url), 'utf8');
 assert.match(shareScreen, /\{CAN_SAVE_TO_DEVICE \? <Button[^>]*\n?[^>]*onPress=\{\(\) => void deliver\('save'\)\}/, 'the share screen has a Save button on Android');
+// TTML and LRC exports from the vault and Sync Studio go through one helper that offers saving.
+const fileExport = readFileSync(new URL('../lib/lyrics-file-export.ts', import.meta.url), 'utf8');
+assert.match(fileExport, /await saveOrShareFile\(file, delivery\)/, 'lyrics exports offer saving');
 for (const file of ['../app/(tabs)/vault.tsx', '../components/sync-studio/use-studio-session.ts']) {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8');
-  assert.match(source, /await saveOrShareFile\(file, \{ title: 'Export TTML'/, `${file}: TTML export offers saving`);
-  assert.doesNotMatch(source, /shareAsync\(/, `${file}: no share-only TTML export`);
+  assert.match(source, /exportLyricsFile\(/, `${file}: exports through lib/lyrics-file-export.ts`);
+  assert.doesNotMatch(source, /shareAsync\(/, `${file}: no share-only export`);
 }
 
 // A video is made in the background: one at a time, with progress, cancel, ready and failure.
