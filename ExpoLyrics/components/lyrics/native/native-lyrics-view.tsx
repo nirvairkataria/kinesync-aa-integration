@@ -1,5 +1,10 @@
+import { useFastLyricLoading } from '@/lib/fast-lyric-loading';
+import { BlurTargetView } from 'expo-blur';
+import { NativeSharedBlur, NativeSharedBlurContext, NativeBlurGeometryContext, hasBlurGeometry, SHARED_BLUR_PROFILES, type BlurGeometry, type AttributionGeometry } from './native-shared-blur';
+import { LyricsArrivalContext, LyricsArrivalCommit, useArrivalIdentity, useArrivalGeometry } from '@/lib/lyrics-arrival-context';
+import { arrivalSpan, arrivalEvent } from '@/lib/lyrics-arrival-trace';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, AppState, FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import Animated, { useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue } from 'react-native-reanimated';
@@ -11,15 +16,17 @@ import { clampLyricsZoom, setLyricsZoom, useLyricsZoom } from '@/lib/lyrics-zoom
 import { detectLyricsTimingMode } from '@/lib/lyrics-timing';
 import { getAutoScrollTargetRange, getBackgroundActiveLines, getLyricTimingIndex, getPlaybackWindowState } from '@/lib/lyrics-layout';
 import type { LyricLine, LyricsMetadata } from '@/types/bridge';
-import { buildNativeRows, nativeFollowIndex, type NativeLyricRow, type NativeLyricsStyle } from './native-lyrics-model';
+import { buildNativeRows, nativeFollowIndex, nativeScrollSourceKey, type NativeLyricRow, type NativeLyricsStyle } from './native-lyrics-model';
 import { NativeLyricRowView, type NativeReveal } from './native-lyric-row';
 import { useNativeLyricsClock, type NativeClockAnchor } from './use-native-lyrics-clock';
 import { NativeLyricsFontContext, useNativeLyricsFonts } from './native-lyrics-fonts';
-import { initialScrollCommand, ReferenceScrollContext, ReferenceScrollView } from './reference-scroll';
+import { initialScrollCommand, ReferenceScrollContext, ReferenceScrollView, type RowMotionEntry } from './reference-scroll';
 import { AmllLayoutCell } from './amll-layout-cell';
 import { createScrollTapGuard } from './scroll-tap-guard';
 import type { PreviewPlaybackAnchor } from '../use-playback-timeline-clock';
 import { buildNativeCueTimeline } from './native-cue-timeline';
+import { NativeRendererReadyRefreshGate, requestNativeRendererReadyResync } from './native-renderer-ready-refresh';
+import { emitNativeClockDiagnostic } from '@/lib/native-clock-diagnostics';
 
 export type NativeLyricsViewProps = {
   demoLyrics?: LyricLine[]; demoLayout?: 'preview' | 'player'; demoIsPlaying?: boolean;
@@ -62,10 +69,21 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
   const zoom = useLyricsZoom();
   const pinchable = !demoLyrics && pinchEnabled;
   const fontScale = baseFontScale * (pinchable ? zoom : 1);
+  const fastLoading = useFastLyricLoading();
+  // iOS tint and masked backdrop sampling require phone acceptance.
+  const sharedBlurEnabled = __DEV__ && fastLoading && (Platform.OS === 'ios' || Platform.OS === 'android' && Number(Platform.Version) >= 31) && Boolean(SHARED_BLUR_PROFILES[style]) && list === 'flash' && reveal === 'canvas';
+  const blurTarget = useRef<View>(null);
+  const blurRows = useSharedValue<BlurGeometry>([]);
+  const attributionGeometry = useSharedValue<AttributionGeometry | null>(null);
+  const motionRegistry = useSharedValue<Record<number, RowMotionEntry>>({});
+  const [blurReadyKey, setBlurReadyKey] = useState('');
   const transition = useLyricsPacketTransition();
+  const liveTrackId = usePlaybackStore(state => demoLyrics || overrideLyrics ? null : transition?.packet.currentTrack?.id ?? state.currentTrack?.id ?? null);
   const lyrics = usePlaybackStore(state => demoLyrics ?? overrideLyrics ?? transition?.packet.lyrics ?? state.lyrics);
   const source = usePlaybackStore(state => demoLyrics ? 'demo-syllable' : overrideLyrics ? 'sync-studio' : transition?.packet.lyricsSource ?? state.lyricsSource);
   const metadata = usePlaybackStore(state => demoLyrics || overrideLyrics ? emptyMetadata : transition?.packet.lyricsMetadata ?? state.lyricsMetadata);
+  const hasFooter = Boolean(metadata?.credits?.songwriters?.length || metadata?.attribution);
+  const footerLayoutRef = useRef<{ y: number; height: number } | null>(null);
   const status = usePlaybackStore(state => demoLyrics || overrideLyrics ? '' : transition?.packet.lyricsStatusMessage ?? state.lyricsStatusMessage);
   const trackDuration = usePlaybackStore(state => demoLyrics || clockAnchor ? 0 : state.currentTrack?.durationMs ?? 0);
   const storePlaying = usePlaybackStore(state => demoLyrics ? demoPlayback?.isPlaying ?? demoIsPlaying ?? true : state.isPlaying);
@@ -74,11 +92,103 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
     ...(line.backgroundSyllables ?? []).map(part => part.endTime),
     ...(line.spicyBackgrounds ?? []).map(block => block.lineEndTime)))) + 1000), [demoDurationMs, demoLyrics, lyrics, trackDuration]);
   const staticLyrics = useMemo(() => detectLyricsTimingMode(lyrics, source) === 'static', [lyrics, source]);
-  const { position, running, seekVersion } = useNativeLyricsClock({ active: active && !staticLyrics, duration, preview: previewPositionMs, demo: !!demoLyrics, playing: demoIsPlaying, demoPlayback, anchor: clockAnchor });
+  const { position, running, seekVersion } = useNativeLyricsClock({ active: active && !staticLyrics, duration, preview: previewPositionMs, demo: !!demoLyrics, playing: demoIsPlaying, demoPlayback, anchor: clockAnchor, diagnosticStyle: `${style}/${list}/${reveal}` });
   const hasDuet = useMemo(() => lyrics.some(line => landscapeMode ? !line.oppositeAligned : !!line.oppositeAligned), [landscapeMode, lyrics]);
-  const rows = useMemo(() => buildNativeRows(lyrics, style, staticLyrics), [lyrics, staticLyrics, style]);
+  const traceScope = useArrivalIdentity(__DEV__ ? lyrics : undefined, __DEV__ ? [lyrics, source, style, staticLyrics] : undefined);
+  const { handle: trace, identity: traceGeneration, producers } = traceScope;
+  const previousRows = useRef<NativeLyricRow[] | undefined>(undefined);
+  const rows = useMemo(() => __DEV__ ? arrivalSpan(trace, traceGeneration.id, 'model', () => { producers.model = trace ? traceGeneration.id : 0; return buildNativeRows(lyrics, style, staticLyrics, previousRows.current); }) : buildNativeRows(lyrics, style, staticLyrics, previousRows.current), [lyrics, staticLyrics, style]);
+  useEffect(() => {
+    if (__DEV__ && trace) {
+      const prior = new Set(previousRows.current?.flatMap(row => [row.lead, ...row.backgrounds]) ?? []);
+      const voices = rows.flatMap(row => [row.lead, ...row.backgrounds]);
+      arrivalEvent(trace, traceGeneration.id, 'model-output-voices', undefined, undefined, voices.length);
+      arrivalEvent(trace, traceGeneration.id, 'new-model-voice-identities', undefined, undefined, voices.filter(voice => !prior.has(voice)).length);
+    }
+    previousRows.current = rows;
+  }, [rows]);
   const backgrounds = useMemo(() => getBackgroundActiveLines(lyrics), [lyrics]);
   const timing = useMemo(() => getLyricTimingIndex(lyrics), [lyrics]);
+  const latestLyrics = useRef(lyrics);
+  latestLyrics.current = lyrics;
+  const latestRows = useRef(rows);
+  latestRows.current = rows;
+  const latestBackgrounds = useRef(backgrounds);
+  latestBackgrounds.current = backgrounds;
+  const latestTiming = useRef(timing);
+  latestTiming.current = timing;
+  const currentPosition = useRef(0);
+  const [window, setWindow] = useState(() => getPlaybackWindowState(0, lyrics, backgrounds, timing));
+  const latestWindow = useRef(window);
+  latestWindow.current = window;
+  const scrollSourceKey = useMemo(() => JSON.stringify([liveTrackId, source, style, staticLyrics, nativeScrollSourceKey(rows)]),
+    [liveTrackId, rows, source, staticLyrics, style]);
+  const previousScrollSourceKey = useRef(scrollSourceKey);
+  const translationOnlyLayout = useRef(false);
+  if (previousScrollSourceKey.current !== scrollSourceKey) {
+    previousScrollSourceKey.current = scrollSourceKey;
+    blurRows.value = [];
+    setBlurReadyKey('');
+    translationOnlyLayout.current = false;
+    currentPosition.current = 0;
+    latestWindow.current = getPlaybackWindowState(0, lyrics, backgrounds, timing);
+    motionRegistry.value = {};
+    if (typeof footerLayoutRef !== 'undefined' && footerLayoutRef) footerLayoutRef.current = null;
+    if (typeof attributionGeometry !== 'undefined' && attributionGeometry) attributionGeometry.value = null;
+  } else if (previousRows.current && previousRows.current !== rows) translationOnlyLayout.current = true;
+  const rendererReadyGate = useRef(new NativeRendererReadyRefreshGate());
+  const readyGate = rendererReadyGate.current;
+  const rendererIdentity = useRef({ style, list, reveal, demo: !!demoLyrics, trackId: liveTrackId, source, lyrics, generation: 0 });
+  const priorRendererIdentity = rendererIdentity.current;
+  if (priorRendererIdentity.style !== style || priorRendererIdentity.list !== list || priorRendererIdentity.reveal !== reveal ||
+    priorRendererIdentity.demo !== !!demoLyrics || priorRendererIdentity.trackId !== liveTrackId ||
+    priorRendererIdentity.source !== source || priorRendererIdentity.lyrics !== lyrics) {
+    rendererIdentity.current = { style, list, reveal, demo: !!demoLyrics, trackId: liveTrackId, source, lyrics,
+      generation: priorRendererIdentity.generation + 1 };
+  }
+  const rendererReadyKey = `renderer-${rendererIdentity.current.generation}`;
+  const rendererReadyGeneration = rendererReadyGate.current.begin(rendererReadyKey);
+  const rendererReadyState = useRef({ key: rendererReadyKey, generation: rendererReadyGeneration, ready: false,
+    eligible: !!active && !demoLyrics && lyrics.length > 0 });
+  rendererReadyState.current = { key: rendererReadyKey, generation: rendererReadyGeneration,
+    ready: rendererReadyState.current.key === rendererReadyKey ? rendererReadyState.current.ready : false,
+    eligible: !!active && !demoLyrics && lyrics.length > 0 };
+  const canDispatchRendererReady = useCallback((key: string, generation: number) => {
+    const current = rendererReadyState.current;
+    return current.key === key && current.generation === generation && current.eligible && AppState.currentState === 'active';
+  }, []);
+  useEffect(() => {
+    readyGate.setMounted(true);
+    return () => readyGate.setMounted(false);
+  }, [readyGate]);
+  useEffect(() => {
+    let backgrounded = false;
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'background') { backgrounded = true; return; }
+      if (state !== 'active' || !backgrounded) return;
+      backgrounded = false;
+      const ready = rendererReadyState.current;
+      const generation = rendererReadyGate.current.foreground(ready.key);
+      rendererReadyState.current = { ...ready, generation };
+      const playback = usePlaybackStore.getState();
+      if (ready.ready) rendererReadyGate.current.onReady(generation,
+        ready.eligible && playback.playbackMode === 'mobile' && playback.connectionStatus !== 'connected', requestNativeRendererReadyResync,
+        () => canDispatchRendererReady(ready.key, generation));
+    });
+    return () => subscription.remove();
+  }, [canDispatchRendererReady]);
+  const markRendererReady = useCallback((expectedKey: string) => {
+    const state = rendererReadyState.current;
+    if (state.key !== expectedKey) return;
+    state.ready = true;
+    if (__DEV__) arrivalEvent(trace, traceGeneration.id, 'readiness-not-presentation');
+    const playback = usePlaybackStore.getState();
+    if (__DEV__) emitNativeClockDiagnostic('renderer-ready', { rendererKey: state.key, rendererGeneration: state.generation,
+      style, eligible: state.eligible, anchorPosition: playback.anchorPositionMs, anchorMono: playback.anchorMonotonicMs });
+    rendererReadyGate.current.onReady(state.generation,
+      state.eligible && playback.playbackMode === 'mobile' && playback.connectionStatus !== 'connected', requestNativeRendererReadyResync,
+      () => canDispatchRendererReady(state.key, state.generation));
+  }, [canDispatchRendererReady, style, ...(__DEV__ ? [trace, traceGeneration] : [])]);
   const flashRef = useRef<FlashListRef<NativeLyricRow>>(null);
   const flatRef = useRef<FlatList<NativeLyricRow>>(null);
   const scrollCommand = useSharedValue(initialScrollCommand);
@@ -88,24 +198,38 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
   const actualScrollOffset = useSharedValue(0);
   const freeScroll = useSharedValue(false);
   const referenceScroll = useMemo(() => ({ command: scrollCommand, residual: scrollResidual, renderedResidual: renderedScrollResidual,
-    actualOffset: actualScrollOffset, spicy: style === 'spicy', free: freeScroll }), [actualScrollOffset, freeScroll, renderedScrollResidual, scrollCommand, scrollResidual, style]);
+    actualOffset: actualScrollOffset, spicy: style === 'spicy', free: freeScroll, motions: motionRegistry }), [actualScrollOffset, freeScroll, motionRegistry, renderedScrollResidual, scrollCommand, scrollResidual, style]);
   const following = useRef(autoFollowEnabled);
-  const currentPosition = useRef(0);
   const pendingScroll = useRef<{ index: number; animated: boolean } | null>(null);
   const lastScrollTarget = useRef('');
   const activeIndex = useRef(-2);
   const generation = useRef(0);
   const mounted = useRef(true);
-  const latestLyrics = useRef(lyrics);
-  latestLyrics.current = lyrics;
   const followControl = useRef({ enabled: autoFollowEnabled, signal: resumeAutoFollowSignal });
-  const [window, setWindow] = useState(() => getPlaybackWindowState(0, lyrics, backgrounds, timing));
   const [viewportHeight, setViewportHeight] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(0);
+  const traceContext = useArrivalGeometry(traceScope, __DEV__ ? [trace, traceGeneration, landscapeMode, fontScale, viewportHeight, viewportWidth, fonts, list, reveal, showTranslatedText] : undefined);
+  const layoutConfiguration = `${fontScale}:${landscapeMode}:${list}:${reveal}:${showTranslatedText}:${viewportHeight}:${viewportWidth}`;
+  const blurGeometryKey = `${scrollSourceKey}:${layoutConfiguration}`;
+  const hasKnownAttribution = !hasFooter || Boolean(attributionGeometry?.value && attributionGeometry.value.height > 0 && attributionGeometry.value.y > 0);
+  const sharedBlurReady = sharedBlurEnabled && blurReadyKey === blurGeometryKey && (typeof hasKnownAttribution === 'undefined' ? true : hasKnownAttribution);
+  const blurReadyKeyRef = useRef(blurReadyKey);
+  blurReadyKeyRef.current = blurReadyKey;
+  const blurGeometryKeyRef = useRef(blurGeometryKey);
+  blurGeometryKeyRef.current = blurGeometryKey;
+  const previousLayoutConfiguration = useRef(layoutConfiguration);
+  if (previousLayoutConfiguration.current !== layoutConfiguration) {
+    previousLayoutConfiguration.current = layoutConfiguration;
+    blurRows.value = [];
+    setBlurReadyKey('');
+    translationOnlyLayout.current = false;
+    if (typeof footerLayoutRef !== 'undefined' && footerLayoutRef) footerLayoutRef.current = null;
+    if (typeof attributionGeometry !== 'undefined' && attributionGeometry) attributionGeometry.value = null;
+  }
   const preview = !!demoLyrics && demoLayout === 'preview';
   const topPadding = preview ? 12 : landscapeMode ? 168 : 150;
   const contentStyle = useMemo(() => ({ paddingTop: topPadding, paddingBottom: Math.max(280, viewportHeight) }), [topPadding, viewportHeight]);
-  const { cues, windows: cueWindows } = useMemo(() => buildNativeCueTimeline(lyrics, backgrounds, timing), [backgrounds, lyrics, timing]);
+  const { cues, windows: cueWindows } = useMemo(() => __DEV__ ? arrivalSpan(trace, traceGeneration.id, 'cues', () => { producers.cues = trace ? traceGeneration.id : 0; return buildNativeCueTimeline(lyrics, backgrounds, timing); }) : buildNativeCueTimeline(lyrics, backgrounds, timing), [backgrounds, lyrics, timing]);
   // Compute discrete presentation state on the UI thread. Cells and their glyph
   // trees retain their identity when a cue advances, even if JS is busy.
   const presentationCue = useDerivedValue(() => {
@@ -119,8 +243,12 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
 
   const followAnchor = preview ? 12 : style === 'amll' ? viewportHeight * 0.08 + 8 : landscapeMode ? 32 : 0;
   const scrollTo = useCallback((index: number, animated: boolean) => {
-    index = nativeFollowIndex(rows, index, currentPosition.current);
-    if (!following.current || !active || staticLyrics || index < 0 || index >= rows.length) return;
+    const currentRows = latestRows.current;
+    index = nativeFollowIndex(currentRows, index, currentPosition.current);
+    if (!following.current || !active || staticLyrics || index < 0 || index >= currentRows.length) return;
+    // A new semantic cue/seek or explicit follow request ends the one-update
+    // translation guard so later estimated-layout measurements can correct it.
+    translationOnlyLayout.current = false;
     const measured = list === 'flash' ? flashRef.current?.getLayout(index) : undefined;
     const target = `${index}:${landscapeMode}:${fontScale}:${showTranslatedText}:${viewportHeight}:${measured?.y}:${flashRef.current?.getFirstItemOffset()}`;
     if (target === lastScrollTarget.current) return;
@@ -134,19 +262,29 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
       const previous = scrollState.current;
       const oldOffset = previous.serial ? previous.offset : host.getAbsoluteLastScrollOffset();
       const command = { serial: previous.serial + 1, offset, delta: offset - oldOffset, index,
-        firstVisible: host.getFirstVisibleIndex(), interval: index > 0 ? rows[index].lead.start - rows[index - 1].lead.start : 800,
+        firstVisible: host.getFirstVisibleIndex(), interval: index > 0 ? currentRows[index].lead.start - currentRows[index - 1].lead.start : 800,
         instant: !animated || !previous.serial,
-        interlude: currentPosition.current > rows[index].lead.end, snap: true,
+        interlude: currentPosition.current > currentRows[index].lead.end, snap: true,
         geometry: style === 'amll' && animated && previous.snap && previous.index === index };
       scrollState.current = command;
       scrollCommand.value = command;
     } else flatRef.current?.scrollToIndex({ index, animated, viewPosition: 0, viewOffset: -anchor });
     lastScrollTarget.current = target;
-  }, [active, fontScale, landscapeMode, list, preview, rows, scrollCommand, showTranslatedText, staticLyrics, style, viewportHeight]);
+  }, [active, fontScale, landscapeMode, list, preview, scrollCommand, showTranslatedText, staticLyrics, style, viewportHeight]);
   const updateWindow = useCallback((time: number, token: number, seek = false) => {
-    if (!mounted.current || token !== generation.current || latestLyrics.current !== lyrics || !active || AppState.currentState !== 'active') return;
+    if (!mounted.current || token !== generation.current || !active || AppState.currentState !== 'active') return;
+    if (__DEV__) {
+      const state = usePlaybackStore.getState();
+      const projected = state.anchorPositionMs + (state.isPlaying ? Math.max(0, performance.now() - state.anchorMonotonicMs) : 0);
+      emitNativeClockDiagnostic('rn-cue-received', { style, token, sampledPosition: time, projectedAtReceipt: projected,
+        sampledMinusStoreMs: time - projected, seek });
+    }
+    const currentLyrics = latestLyrics.current;
+    const currentBackgrounds = latestBackgrounds.current;
+    const currentTiming = latestTiming.current;
     currentPosition.current = time;
-    const next = getPlaybackWindowState(time, lyrics, backgrounds, timing);
+    const next = getPlaybackWindowState(time, currentLyrics, currentBackgrounds, currentTiming);
+    latestWindow.current = next;
     if (reveal !== 'canvas') setWindow(previous => previous.activeLineStartIndex === next.activeLineStartIndex &&
       previous.activeLineEndIndex === next.activeLineEndIndex && previous.visualActiveLineStartIndex === next.visualActiveLineStartIndex &&
       previous.visualActiveLineEndIndex === next.visualActiveLineEndIndex && previous.focusLineIndex === next.focusLineIndex &&
@@ -157,11 +295,20 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
       activeIndex.current = next.activeLineStartIndex;
       onActiveLineChange?.(next.activeLineStartIndex);
     }
-    const range = getAutoScrollTargetRange(next, time, lyrics);
+    const range = getAutoScrollTargetRange(next, time, currentLyrics);
     if (seek) lastScrollTarget.current = '';
     if (range) scrollTo(range.startIndex, !seek);
-  }, [active, backgrounds, lyrics, onActiveLineChange, reveal, scrollTo, timing]);
-  const cueIdentity = useMemo(() => ({ lyrics, token: ++generation.current }), [lyrics]);
+    if (sharedBlurEnabled && blurReadyKeyRef.current !== blurGeometryKeyRef.current) {
+      const snapshot = blurRows.value;
+      const footerPresent = typeof hasFooter !== 'undefined' && hasFooter;
+      const knownAttr = !footerPresent || Boolean(typeof attributionGeometry !== 'undefined' && attributionGeometry?.value && attributionGeometry.value.height > 0 && attributionGeometry.value.y > 0);
+      if (snapshot && snapshot.length > 0 && knownAttr && hasBlurGeometry(snapshot, next, time, typeof attributionGeometry !== 'undefined' ? attributionGeometry?.value : null, footerPresent)) {
+        setBlurReadyKey(blurGeometryKeyRef.current);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, blurRows, onActiveLineChange, reveal, scrollTo, sharedBlurEnabled, style]);
+  const cueIdentity = useMemo(() => ({ sourceKey: scrollSourceKey, token: ++generation.current }), [scrollSourceKey]);
   const token = cueIdentity.token;
   useAnimatedReaction(() => {
     if (!running.value || staticLyrics) return null;
@@ -189,10 +336,11 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
     }
     followControl.current = { enabled: autoFollowEnabled, signal: resumeAutoFollowSignal };
     lastScrollTarget.current = '';
-    const current = getPlaybackWindowState(currentPosition.current, lyrics, backgrounds, timing);
-    const range = getAutoScrollTargetRange(current, currentPosition.current, lyrics);
+    const currentLyrics = latestLyrics.current;
+    const current = getPlaybackWindowState(currentPosition.current, currentLyrics, latestBackgrounds.current, latestTiming.current);
+    const range = getAutoScrollTargetRange(current, currentPosition.current, currentLyrics);
     if (following.current && range) scrollTo(range.startIndex, true);
-  }, [autoFollowEnabled, backgrounds, freeScroll, lyrics, resumeAutoFollowSignal, scrollTo, timing]);
+  }, [autoFollowEnabled, freeScroll, resumeAutoFollowSignal, scrollSourceKey, scrollTo]);
   // Scrolled away: follow the song again after a few idle seconds, or at once
   // when the playing line is scrolled back near its usual place.
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -308,6 +456,34 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
   const pinchStyle = useAnimatedStyle(() => ({ transform: [{ scale: pinchScale.value }] }));
   // Canvas presentation stays on the UI clock; background flow is permanent.
   const experimentalWindow = reveal === 'canvas' ? undefined : window;
+  const blurDeadlines = useMemo(() => sharedBlurEnabled ? [...new Set(rows.flatMap(row => [row.lead, ...row.backgrounds].flatMap(v => [Math.max(0, v.start - 1500), v.start, v.end + 0.001]).concat(row.interlude ? [row.interlude.start, row.interlude.end] : [])))].sort((a, b) => a - b) : [], [rows, sharedBlurEnabled]);
+  const refreshBlurGeometry = useCallback(() => {
+    if (!sharedBlurEnabled) return;
+    const firstOffset = flashRef.current?.getFirstItemOffset();
+    const snapshot = rows.map((row, index) => {
+      const geometry = flashRef.current?.getLayout(index);
+      return { y: (geometry?.y ?? 0) + (firstOffset ?? 0), height: geometry && geometry.isHeightMeasured !== false && Number.isFinite(firstOffset) ? geometry.height : 0,
+        start: Math.min(row.lead.start, ...row.backgrounds.map(v => v.start)), end: Math.max(row.lead.end, ...row.backgrounds.map(v => v.end)), interlude: row.interlude, voices: [row.lead, ...row.backgrounds].map(voice => ({ start: voice.start, end: voice.end })) };
+    });
+    blurRows.value = snapshot;
+    const footerPresent = typeof hasFooter !== 'undefined' && hasFooter;
+    if (footerPresent && typeof footerLayoutRef !== 'undefined' && footerLayoutRef.current && snapshot.length > 0) {
+      const last = snapshot[snapshot.length - 1];
+      if (last && Number.isFinite(last.y) && Number.isFinite(last.height) && last.height > 0) {
+        if (typeof attributionGeometry !== 'undefined' && attributionGeometry) {
+          attributionGeometry.value = {
+            y: last.y + last.height + footerLayoutRef.current.y,
+            height: footerLayoutRef.current.height,
+          };
+        }
+      }
+    }
+    const time = currentPosition.current;
+    const currentWin = latestWindow.current ?? getPlaybackWindowState(time, latestLyrics.current, latestBackgrounds.current, latestTiming.current);
+    const knownAttr = !footerPresent || Boolean(typeof attributionGeometry !== 'undefined' && attributionGeometry?.value && attributionGeometry.value.height > 0 && attributionGeometry.value.y > 0);
+    setBlurReadyKey(knownAttr && hasBlurGeometry(snapshot, currentWin, time, typeof attributionGeometry !== 'undefined' ? attributionGeometry?.value : null, footerPresent) ? blurGeometryKey : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blurGeometryKey, blurRows, rows, sharedBlurEnabled]);
   const renderItem = useCallback(({ item }: { item: NativeLyricRow }) => <NativeLyricRowView hasDuet={hasDuet} row={item} position={position} seekVersion={seekVersion}
     style={style} fontScale={fontScale} landscape={landscapeMode} preview={preview} playing={playing} viewportWidth={viewportWidth} referenceScroll={referenceScroll}
     presentationWindow={presentationWindow}
@@ -318,8 +494,23 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
     onPress={press} onLongPress={longPress} />,
   [fontScale, hasDuet, landscapeMode, longPress, playing, position, press, preview, referenceScroll, reveal, selectedLineKeys, showTranslatedText, staticLyrics, style, viewportWidth,
     tapToSeekEnabled, presentationWindow, experimentalWindow, seekVersion]);
-  const footer = useMemo(() => !metadata.credits?.songwriters?.length && !metadata.attribution ? null : <Pressable
-    style={[styles.footer, landscapeMode && styles.rightFooter]} onPress={() => {
+  const footer = useMemo(() => !hasFooter ? null : <Pressable
+    style={[styles.footer, landscapeMode && styles.rightFooter]}
+    onLayout={event => {
+      const { y, height } = event.nativeEvent.layout;
+      if (Number.isFinite(height) && height > 0) {
+        const layoutY = Number.isFinite(y) ? y : 0;
+        footerLayoutRef.current = { y: layoutY, height };
+        const snapshot = blurRows.value;
+        if (snapshot && snapshot.length > 0) {
+          const last = snapshot[snapshot.length - 1];
+          if (last && Number.isFinite(last.y) && Number.isFinite(last.height) && last.height > 0) {
+            attributionGeometry.value = { y: last.y + last.height + layoutY, height };
+          }
+        }
+      }
+    }}
+    onPress={() => {
       onUserInteraction?.();
       onCreditsTimestampPress?.(Math.max(0, ...lyrics.map(line => line.lineEndTime)));
     }}>
@@ -337,7 +528,7 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
       <Text style={styles.credits}><Text style={styles.strong}>{index === 1 ? 'Uploaded By: ' : 'Made By: '}</Text><Text style={profile.url && /^https:\/\//i.test(profile.url) ? styles.profileLink : undefined}>@{profile.username}</Text></Text>
       {!!profile.avatar && <Image source={{ uri: profile.avatar }} style={styles.avatar} accessibilityLabel={`${profile.username}'s avatar`} />}
     </Pressable>)}
-  </Pressable>, [landscapeMode, lyrics, metadata, onCreditsTimestampPress, onUserInteraction]);
+  </Pressable>, [attributionGeometry, blurRows, hasFooter, landscapeMode, lyrics, metadata, onCreditsTimestampPress, onUserInteraction]);
   const retryFlatScroll = useCallback(({ index, averageItemLength }: { index: number; averageItemLength: number }) => {
     if (!following.current) return;
     pendingScroll.current = { index, animated: false };
@@ -345,7 +536,9 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
     // Retry only after new rows have laid out; no delayed retries can steal a user drag.
   }, []);
   const onContentSizeChange = useCallback(() => {
+    refreshBlurGeometry();
     transition?.onReady();
+    markRendererReady(rendererReadyKey);
     if (pendingScroll.current && following.current) {
       const { index, animated } = pendingScroll.current;
       pendingScroll.current = null;
@@ -353,15 +546,15 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
       // A row measured after the cue still needs the requested animation.
       // Forcing an instant retry causes a cold-layout snap on the first song.
       scrollTo(index, animated);
-    } else if (following.current) {
-      const current = getPlaybackWindowState(currentPosition.current, lyrics, backgrounds, timing);
-      const range = getAutoScrollTargetRange(current, currentPosition.current, lyrics);
+    } else if (following.current && !translationOnlyLayout.current) {
+      const currentLyrics = latestLyrics.current;
+      const current = getPlaybackWindowState(currentPosition.current, currentLyrics, latestBackgrounds.current, latestTiming.current);
+      const range = getAutoScrollTargetRange(current, currentPosition.current, currentLyrics);
       if (range) scrollTo(range.startIndex, true);
     }
-  }, [backgrounds, lyrics, scrollTo, timing, transition]);
+  }, [refreshBlurGeometry, markRendererReady, rendererReadyKey, scrollTo, transition]);
   if (!lyrics.length) return <View style={styles.empty} onLayout={transition?.onReady}><Text style={styles.title}>{metadata.instrumental ? 'This song is an instrumental' : 'No synced lyrics yet'}</Text><Text style={styles.credits}>{status || `Source: ${source || 'unavailable'}`}</Text></View>;
-  return <View style={styles.root} onLayout={event => { setViewportHeight(event.nativeEvent.layout.height); setViewportWidth(event.nativeEvent.layout.width); }} testID={`native-${style}-${list}-${reveal}`}>
-    <GestureDetector gesture={pinch}><Animated.View style={[styles.root, pinchStyle]}>
+  const content = <GestureDetector gesture={pinch}><Animated.View style={[styles.root, pinchStyle]}>
     <NativeLyricsFontContext.Provider value={fonts}><ReferenceScrollContext.Provider value={referenceScroll}>{list === 'flash'
       ? <FlashList ref={flashRef} data={rows} renderItem={renderItem} keyExtractor={keyExtractor} getItemType={getItemType}
           CellRendererComponent={style === 'amll' && !staticLyrics ? AmllLayoutCell : undefined}
@@ -377,9 +570,12 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
           ListFooterComponent={footer} showsVerticalScrollIndicator={false} {...scrollHandlers}
           onTouchStart={takeOwnership} onScrollToIndexFailed={retryFlatScroll} onContentSizeChange={onContentSizeChange}
           initialNumToRender={8} maxToRenderPerBatch={6} windowSize={5} removeClippedSubviews={false} />}</ReferenceScrollContext.Provider></NativeLyricsFontContext.Provider>
-    </Animated.View></GestureDetector>
+    </Animated.View></GestureDetector>;
+  const renderedContent = __DEV__ ? <LyricsArrivalContext.Provider value={traceContext}><LyricsArrivalCommit>{content}</LyricsArrivalCommit></LyricsArrivalContext.Provider> : content;
+  return <View style={styles.root} onLayout={event => { setViewportHeight(event.nativeEvent.layout.height); setViewportWidth(event.nativeEvent.layout.width); }} testID={`native-${style}-${list}-${reveal}`}>
+    {sharedBlurEnabled ? <NativeSharedBlurContext.Provider value={sharedBlurReady}><NativeBlurGeometryContext.Provider value={refreshBlurGeometry}><BlurTargetView ref={blurTarget} style={styles.root}>{renderedContent}</BlurTargetView>{sharedBlurReady && <NativeSharedBlur target={blurTarget} rows={blurRows} window={presentationWindow} position={position} offset={actualScrollOffset} height={viewportHeight} deadlines={blurDeadlines} seekVersion={seekVersion} style={style} residual={scrollResidual} motions={motionRegistry} attribution={attributionGeometry} hasAttribution={hasFooter} />}</NativeBlurGeometryContext.Provider></NativeSharedBlurContext.Provider> : renderedContent}
   </View>;
-}));
+}), { reuseSameSourcePackets: true });
 
 const styles = StyleSheet.create({
   root: { flex: 1 }, empty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28 },

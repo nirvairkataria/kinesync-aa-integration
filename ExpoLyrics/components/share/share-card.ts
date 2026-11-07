@@ -17,7 +17,7 @@ import {
   BlendMode, ClipOp, Skia, TextAlign, TileMode,
   type SkCanvas, type SkImage, type SkParagraph, type SkTypefaceFontProvider,
 } from '@shopify/react-native-skia';
-import { drawVoice, shapeGlyphWords, type PictureWord, type ShapedGlyphWord } from '@/components/lyrics/native/native-glyph-picture';
+import { createGlyphPaints, drawVoice, shapeGlyphWords, type PictureWord, type ShapedGlyphWord } from '@/components/lyrics/native/native-glyph-picture';
 import { buildNativeVoice, type NativePaintWord, type NativeVoice } from '@/components/lyrics/native/native-lyrics-model';
 import { clamp01 } from '@/components/lyrics/native/reference-motion';
 import { advanceReferenceWordMotion, initialWordSpringState, type WordSpringState } from '@/components/lyrics/native/reference-word-motion';
@@ -72,6 +72,8 @@ type AnimatedVoice = {
   words: ShapedGlyphWord[];
   states: WordSpringState[];
   lastTime: number;
+  /** drawVoice's reusable paints, one set per voice like each picture in the player. */
+  paints: ReturnType<typeof createGlyphPaints>;
   start: number;
   end: number;
   fontSize: number;
@@ -174,7 +176,7 @@ function shapeVoice(fonts: SkTypefaceFontProvider, voice: NativeVoice, width: nu
     return shaped;
   });
   const glyphWords = shapeGlyphWords(built, words, true);
-  return { words: glyphWords, states: glyphWords.map((word) => initialWordSpringState(word.word)), lastTime: -1,
+  return { words: glyphWords, states: glyphWords.map((word) => initialWordSpringState(word.word)), lastTime: -1, paints: createGlyphPaints(),
     start: voice.start, end: voice.end, fontSize, background, height: built.getHeight() };
 }
 
@@ -470,7 +472,7 @@ function drawAnimatedVoice(canvas: SkCanvas, voice: AnimatedVoice, time: number,
     canvas.save();
     canvas.translate(x, y);
     drawVoice(canvas, voice.words, next.map((step) => step.motion), time, active, true, voice.background,
-      voice.fontSize, voice.end, LINE_MOTION, FLOAT_CLOCK);
+      voice.fontSize, voice.end, LINE_MOTION, FLOAT_CLOCK, voice.paints);
     canvas.restore();
   });
 }

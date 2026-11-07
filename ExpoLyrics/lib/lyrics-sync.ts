@@ -1,33 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { clearMobileLyricsCache, fetchMobileLyricsForTrack } from "@/lib/mobile-lyrics-client";
+import { fetchMobileLyricsForTrack } from "@/lib/mobile-lyrics-client";
 import { saveMobileVaultLyrics } from "@/lib/mobile-lyrics-vault";
 import { bridgeClient } from "@/lib/bridge-client";
 import type { LyricsPacket, Track } from "@/types/bridge";
 import { usePlaybackStore } from "@/store/playback-store";
 
 let latestLyricsRequestId = 0;
-let activeMobileTrackSignature = '';
-
-function normalizeSignatureText(value: unknown) {
-  return String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-}
-
-function getTrackMetadataSignature(track: Track | null | undefined) {
-  if (!track) {
-    return "";
-  }
-  return [
-    String(track.id || "").trim(),
-    normalizeSignatureText(track.title),
-    normalizeSignatureText(track.artist),
-    normalizeSignatureText(track.album),
-    Math.max(0, Math.round(Number(track.durationMs || 0))),
-    String(track.spotifyTrackId || "").trim(),
-  ].join("\u0000");
-}
 
 // Match a finished request to the song by its id, not its full metadata.
 // Detectors fill in artist/album/Spotify ID (and refine duration) while the
@@ -84,14 +62,13 @@ function applyMobileLyricsPacket(packet: LyricsPacket) {
   if (packet.trackId && activeTrackId && packet.trackId !== activeTrackId) {
     return;
   }
-  state.setLyrics(packet.lyrics || [], packet.source || "mobile-app");
-  state.setLyricsMetadata(packet.metadata || {});
-  state.setLyricsStatusMessage(
-    packet.statusMessage ||
+  state.setLyrics(packet.lyrics || [], packet.source || "mobile-app", {
+    metadata: packet.metadata || {},
+    statusMessage: packet.statusMessage ||
       ((packet.lyrics || []).length
         ? `Fetched ${(packet.lyrics || []).length} lines from ${packet.source || "mobile-app"}.`
         : "No synced lyrics available."),
-  );
+  });
 }
 function inferCurrentSourcePreference(
   lyricsSource: string,
@@ -123,18 +100,18 @@ function inferCurrentSourcePreference(
 }
 
 /** The user picked a source (or Auto) from the lyrics menu: this song and the next ones. */
-export function pickLyricsSource(source: LyricsSourcePreference) {
+export function pickLyricsSource(source: LyricsSourcePreference, options: { force?: boolean } = {}) {
   pickedSource = source;
   pickMissedFor = "";
   void AsyncStorage.setItem(PICKED_SOURCE_KEY, source).catch(() => {});
-  return selectLyricsSourceForCurrentTrack(source);
+  return selectLyricsSourceForCurrentTrack(source, options);
 }
 
 /** Use this source (or Auto) for the current song only. */
-export function selectLyricsSourceForCurrentTrack(source: LyricsSourcePreference) {
+export function selectLyricsSourceForCurrentTrack(source: LyricsSourcePreference, options: { force?: boolean } = {}) {
   const trackId = usePlaybackStore.getState().currentTrack?.id ?? "";
   manualSource = source === "auto" || !trackId ? null : { trackId, source };
-  return refreshLyricsForCurrentTrack(source);
+  return refreshLyricsForCurrentTrack(source, options);
 }
 
 function retryWhenSpotifyIdArrived(
@@ -160,6 +137,7 @@ function retryWhenSpotifyIdArrived(
 
 export async function refreshLyricsForCurrentTrack(
   preferredSource: LyricsSourcePreference = "auto",
+  { force = false }: { force?: boolean } = {},
 ) {
   const { currentTrack, clearLyrics, setLyricsStatusMessage, connectionStatus } =
     usePlaybackStore.getState();
@@ -200,20 +178,12 @@ export async function refreshLyricsForCurrentTrack(
 
   const requestId = latestLyricsRequestId + 1;
   latestLyricsRequestId = requestId;
-  const activeSignature = getTrackMetadataSignature(currentTrack);
-  if (activeMobileTrackSignature !== activeSignature) {
-    // The bundled service contains source-level result caches. They are safe
-    // only for one metadata identity, not merely a recycled playback id.
-    clearMobileLyricsCache();
-    activeMobileTrackSignature = activeSignature;
-  }
-
-
   try {
     const packet = await fetchMobileLyricsForTrack(currentTrack, {
       preferredSource,
       // Lyrics you saved to the vault (Sync Studio, imports) beat a carried-on pick.
       vaultFirst: carried,
+      force,
       onSyncedLyrics: (progressPacket) => {
         if (isCurrentTrackRequest(requestId, currentTrack.id) && (!carried || progressPacket.lyrics?.length)) {
           applyMobileLyricsPacket(progressPacket);

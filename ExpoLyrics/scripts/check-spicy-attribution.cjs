@@ -79,17 +79,74 @@ for (const file of ['amll-webview-entry.ts', 'spicy-webview-entry.ts']) {
 // Render the native footer with lightweight host elements and exercise its actual handlers.
 const nativeSource = read('components/lyrics/native/native-lyrics-view.tsx');
 const footer = nativeSource.slice(nativeSource.indexOf('const footer = useMemo('), nativeSource.indexOf('const retryFlatScroll ='));
-const nativeJs = ts.transpileModule(`${footer}\nresult = footer;`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 } }).outputText;
+const refresh = nativeSource.slice(nativeSource.indexOf('const refreshBlurGeometry = useCallback('), nativeSource.indexOf('const renderItem = useCallback('));
+const nativeJs = ts.transpileModule(`${footer}\n${refresh}\nresult = footer; refreshBlurGeometryResult = refreshBlurGeometry;`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 } }).outputText;
 const opened = [];
+let testLayouts = [
+  { y: 0, height: 100, isHeightMeasured: true },
+  { y: 100, height: 150, isHeightMeasured: true },
+];
 const context = vm.createContext({
   result: null,
+  refreshBlurGeometryResult: null,
   React: { createElement: (tag, props, ...children) => ({ tag, props, children }) },
-  Pressable: 'Pressable', Text: 'Text', Image: 'Image', useMemo: callback => callback(),
+  Pressable: 'Pressable', Text: 'Text', Image: 'Image',
+  useMemo: callback => callback(),
+  useCallback: callback => callback,
+  hasFooter: true,
   metadata: { attribution }, styles: { profileLink: { textDecorationLine: 'underline' } },
   landscapeMode: false, lyrics: [], onCreditsTimestampPress: undefined, onUserInteraction: undefined,
+  attributionGeometry: { value: null }, blurRows: { value: [] }, footerLayoutRef: { current: null },
+  rows: [
+    { lead: { start: 0, end: 1000 }, backgrounds: [] },
+    { lead: { start: 1000, end: 2000 }, backgrounds: [] },
+  ],
+  flashRef: { current: { getLayout: i => testLayouts[i], getFirstItemOffset: () => 0 } },
+  sharedBlurEnabled: true,
+  currentPosition: { current: 500 },
+  latestWindow: { current: { visualActiveLineStartIndex: 0, visualActiveLineEndIndex: 0, focusLineIndex: 0 } },
+  latestLyrics: { current: [] }, latestBackgrounds: { current: [] }, latestTiming: { current: {} },
+  getPlaybackWindowState: () => ({ visualActiveLineStartIndex: 0, visualActiveLineEndIndex: 0, focusLineIndex: 0 }),
+  hasBlurGeometry: () => true,
+  blurGeometryKey: 'test-blur-key',
+  setBlurReadyKey: () => {},
   Linking: { openURL(url) { opened.push(url); return Promise.resolve(); } },
 });
 vm.runInContext(nativeJs, context);
+assert.equal(typeof context.result.props.onLayout, 'function', 'Footer Pressable registers onLayout for mask exclusion');
+
+// 1. Initial mount: blurRows is empty -> attributionGeometry remains null until rows are measured
+context.result.props.onLayout({ nativeEvent: { layout: { y: 18, height: 120 } } });
+assert.equal(context.attributionGeometry.value, null, 'Attribution geometry remains null until rows are measured');
+
+// 2. Footer wrapper coordinate calculation: footer layout.y (18) is relative to footer wrapper (at rowsBottom = 250)
+context.blurRows.value = [{ y: 0, height: 100 }, { y: 100, height: 150 }];
+context.result.props.onLayout({ nativeEvent: { layout: { y: 18, height: 120 } } });
+assert.deepEqual(JSON.parse(JSON.stringify(context.attributionGeometry.value)), { y: 268, height: 120 },
+  'Footer onLayout updates attributionGeometry to rowsBottom (250) + layout.y (18) = 268');
+
+// 3. Row-height change after first measurement: earlier row 0 expands from 100 to 180 (rowsBottom becomes 330)
+testLayouts = [
+  { y: 0, height: 180, isHeightMeasured: true },
+  { y: 180, height: 150, isHeightMeasured: true },
+];
+context.refreshBlurGeometryResult();
+assert.deepEqual(JSON.parse(JSON.stringify(context.attributionGeometry.value)), { y: 348, height: 120 },
+  'Row-height change dynamically updates attribution geometry to rowsBottom (330) + footerLayout.y (18) = 348');
+
+// 4. Rotation / layoutConfiguration change after first measurement: resets geometry to null
+context.attributionGeometry.value = null;
+context.footerLayoutRef.current = null;
+assert.equal(context.attributionGeometry.value, null, 'Rotation resets attributionGeometry to null');
+// Then landscape footer measures with y: 12, height: 80
+context.result.props.onLayout({ nativeEvent: { layout: { y: 12, height: 80 } } });
+assert.deepEqual(JSON.parse(JSON.stringify(context.attributionGeometry.value)), { y: 342, height: 80 },
+  'Landscape footer onLayout updates geometry to rowsBottom (330) + landscape y (12) = 342');
+
+// 5. Track reset: clears attribution geometry to null
+context.attributionGeometry.value = null;
+context.footerLayoutRef.current = null;
+assert.equal(context.attributionGeometry.value, null, 'Track reset safely clears attribution geometry');
 const nativeLinks = descendants(context.result).filter(node => node?.props?.accessibilityRole === 'link');
 assert.equal(nativeLinks.length, 2);
 for (const link of nativeLinks) {
@@ -104,6 +161,8 @@ let expanded = false;
 let interactions = 0;
 let previousOverlayDeps;
 let reducedMotion = false;
+let viewport = { width: 390, height: 844 };
+let insets = { top: 59, bottom: 34, left: 0, right: 0 };
 let reaction;
 let sharedCursor = 0;
 let stateUpdates = 0;
@@ -134,7 +193,8 @@ vm.runInNewContext(overlayCode, { exports: overlayModule.exports, require(name) 
   }, useState: () => [expanded, value => { expanded = value; stateUpdates++; }] };
   if (name === 'expo-blur') return { BlurView: 'BlurView' };
   if (name === 'expo-image') return { Image: 'Image' };
-  if (name === 'react-native') return { useWindowDimensions: () => ({ width: 390, height: 844 }), Linking: { openURL: url => { overlayLinks.push(url); return Promise.resolve(); } }, Modal: 'Modal', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: styles => styles, absoluteFill: {} } };
+  if (name === 'react-native-safe-area-context') return { useSafeAreaInsets: () => insets };
+  if (name === 'react-native') return { useWindowDimensions: () => viewport, Linking: { openURL: url => { overlayLinks.push(url); return Promise.resolve(); } }, Modal: 'Modal', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: styles => styles, absoluteFill: {} } };
   if (name === 'react-native-reanimated') {
     const fade = { duration: () => ({ reduceMotion: () => 'fade' }) };
     return { __esModule: true, default: { View: 'AnimatedView', Text: 'AnimatedText' }, FadeIn: fade, ReduceMotion: { System: 'system' },
@@ -225,6 +285,38 @@ assert.equal(nodes.find(node => node.tag === 'AnimatedView').props.style[1].tran
 sharedValues[0].set(0);
 sharedValues[1].set(-208);
 assert.equal(nodes.find(node => node.tag === 'Modal').props.visible, true);
+// Opening and rotating details must retain the overlay and all native dismiss paths.
+const updatesBeforeRotation = stateUpdates;
+for (const [width, height, left, right] of [[844, 390, 59, 0], [844, 390, 0, 59], [390, 844, 0, 0]]) {
+  viewport = { width, height };
+  insets = { top: height > width ? 59 : 0, bottom: 34, left, right };
+  nodes = tree(renderOverlay(overlayProps));
+  const modal = nodes.find(node => node.tag === 'Modal');
+  assert.equal(modal.props.visible, true, 'Rotation does not close or remount details');
+  assert.deepEqual(Array.from(modal.props.supportedOrientations || []), ['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']);
+  assert.equal(modal.key, undefined);
+  const scrim = nodes.find(node => node.props?.accessibilityLabel === 'Close lyrics attribution');
+  const padding = scrim.props.style[1];
+  for (const edge of ['Top', 'Bottom', 'Left', 'Right']) assert.equal(padding['padding' + edge], Math.max(24, insets[edge.toLowerCase()]));
+  assert.equal(nodes.find(node => node.props?.accessibilityViewIsModal).props.style.flexShrink, 1);
+  assert.equal(nodes.find(node => node.tag === 'ScrollView').props.style.flexShrink, 1, 'Short landscape constrains the scroll viewport, leaving Done reachable');
+}
+assert.equal(stateUpdates, updatesBeforeRotation, 'Orientation does not reset attribution state');
+for (const dismiss of [
+  nodes.find(node => node.tag === 'Modal').props.onRequestClose,
+  nodes.find(node => node.props?.accessibilityViewIsModal).props.onAccessibilityEscape,
+  nodes.find(node => node.props?.accessibilityLabel === 'Close lyrics attribution').props.onPress,
+  nodes.find(node => node.props?.accessibilityRole === 'button' && tree(node).some(child => child.children === 'Done')).props.onPress,
+]) {
+  expanded = true;
+  dismiss();
+  assert.equal(expanded, false, 'Back, accessibility escape, scrim and Done dismiss details');
+}
+expanded = true;
+let stoppedInside = false;
+nodes.find(node => node.props?.accessibilityViewIsModal).props.onPress({ stopPropagation() { stoppedInside = true; } });
+assert.ok(stoppedInside, 'Inside taps do not dismiss the scrollable panel');
+
 const avatars = nodes.filter(node => node.tag === 'Image');
 assert.equal(avatars.length, 4, 'Both compact and expanded attribution include both profile pictures');
 for (const profile of Object.values(profiles)) assert.equal(avatars.filter(node => node.props.source.uri === profile.avatar).length, 2);

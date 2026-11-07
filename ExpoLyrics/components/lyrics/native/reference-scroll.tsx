@@ -8,9 +8,10 @@ export type ScrollCommand = { serial: number; offset: number; delta: number; ind
   interval: number; instant: boolean; interlude: boolean; snap: boolean; geometry?: boolean };
 export const initialScrollCommand: ScrollCommand = { serial: 0, offset: 0, delta: 0, index: 0, firstVisible: 0,
   interval: 800, instant: true, interlude: false, snap: false };
+export type RowMotionEntry = { row: number; cell: number; vLead?: number; rowVLead?: number; cellVLead?: number; settled: boolean };
 export type ReferenceScroll = { command: SharedValue<ScrollCommand>; residual: SharedValue<number>; renderedResidual: SharedValue<number>; actualOffset: SharedValue<number>; spicy: boolean;
   /** True while the user has scrolled away from the playing line. */
-  free: SharedValue<boolean> };
+  free: SharedValue<boolean>; motions?: SharedValue<Record<number, RowMotionEntry>> };
 export const ReferenceScrollContext = createContext<ReferenceScroll | null>(null);
 
 /** Scroll the real viewport continuously so recycled cells never teleport. */
@@ -79,38 +80,131 @@ export const ReferenceScrollView = forwardRef<ScrollView, ScrollViewProps>(funct
 
 /** AMLL staggers the individual row springs; a single animated scroll cannot reproduce this. */
 export function useReferenceRowScroll(host: ReferenceScroll, index: number, enabled: boolean) {
-  const state = useSharedValue({ p: 0, v: 0, renderedP: 0, delay: 0, stiffness: 90, damping: 15 });
+  const state = useSharedValue({ p: 0, v: 0, renderedP: 0, delay: 0, prevResidual: 0, stiffness: 90, damping: 15 });
   useAnimatedReaction(() => ({ command: host.command.value, index }), ({ command, index: rowIndex }, previous) => {
     if (host.spicy) return;
     if (!previous || rowIndex !== previous.index) {
-      state.value = { ...state.value, p: host.residual.value, v: 0, renderedP: host.renderedResidual.value, delay: 0 };
+      if (previous && host.motions) {
+        const cur = host.motions.value;
+        if (cur[previous.index]) {
+          const next = { ...cur };
+          delete next[previous.index];
+          host.motions.value = next;
+        }
+      }
+      state.value = { ...state.value, p: host.residual.value, v: 0, renderedP: host.renderedResidual.value, delay: 0, prevResidual: host.renderedResidual.value };
+      if (host.motions) {
+        const cur = host.motions.value[rowIndex];
+        const curCell = cur?.cell ?? 0;
+        const cellVLead = cur?.cellVLead ?? 0;
+        host.motions.value = { ...host.motions.value, [rowIndex]: { row: 0, cell: curCell, vLead: cellVLead, cellVLead, settled: curCell === 0 } };
+      }
       return;
     }
     if (command.serial === previous.command.serial) return;
-    if (command.instant) { state.value = { ...state.value, p: 0, v: 0, renderedP: 0, delay: 0 }; return; }
-    if (command.geometry) {
-      state.value = { ...state.value, p: state.value.p + command.delta,
-        ...amllScrollSpring(command, index), delay: 0 };
+    if (command.instant) {
+      state.value = { ...state.value, p: 0, v: 0, renderedP: 0, delay: 0, prevResidual: host.renderedResidual.value };
+      if (host.motions) {
+        const cur = host.motions.value[rowIndex];
+        const curCell = cur?.cell ?? 0;
+        const cellVLead = cur?.cellVLead ?? 0;
+        host.motions.value = { ...host.motions.value, [rowIndex]: { row: 0, cell: curCell, vLead: cellVLead, rowVLead: 0, cellVLead, settled: curCell === 0 } };
+      }
       return;
     }
-    state.value = { ...state.value, p: state.value.p + (previous.command.snap ? command.delta : command.offset - host.actualOffset.value), ...amllScrollSpring(previous.command.snap ? command : { ...command, firstVisible: command.index }, index) };
+    if (command.geometry) {
+      state.value = { ...state.value, p: state.value.p + command.delta,
+        ...amllScrollSpring(command, index), delay: 0, prevResidual: host.renderedResidual.value };
+      if (host.motions) {
+        const rowDy = state.value.renderedP - host.renderedResidual.value;
+        const cur = host.motions.value[rowIndex];
+        const curCell = cur?.cell ?? 0;
+        const cellVLead = cur?.cellVLead ?? 0;
+        const worstHost = stepAmllSpring({ p: host.residual.value, v: 0 }, 0, 0.9, 15, 90, 0.064);
+        const hostLead = Math.max(Math.abs(worstHost.p - host.residual.value), Math.abs(host.residual.value) * 0.45);
+        const worstRow = stepAmllSpring({ p: state.value.p, v: 0 }, 0, 0.9, state.value.damping, state.value.stiffness, 0.064);
+        const rowVLead = Math.abs(worstRow.p - state.value.p) + hostLead;
+        host.motions.value = { ...host.motions.value, [rowIndex]: { row: rowDy, cell: curCell, vLead: rowVLead + cellVLead, rowVLead, cellVLead, settled: false } };
+      }
+      return;
+    }
+    state.value = { ...state.value, p: state.value.p + (previous.command.snap ? command.delta : command.offset - host.actualOffset.value), ...amllScrollSpring(previous.command.snap ? command : { ...command, firstVisible: command.index }, index), prevResidual: host.renderedResidual.value };
+    if (host.motions) {
+      const rowDy = state.value.renderedP - host.renderedResidual.value;
+      const cur = host.motions.value[rowIndex];
+      const curCell = cur?.cell ?? 0;
+      const cellVLead = cur?.cellVLead ?? 0;
+      const worstHost = stepAmllSpring({ p: host.residual.value, v: 0 }, 0, 0.9, 15, 90, 0.064);
+      const hostLead = Math.max(Math.abs(worstHost.p - host.residual.value), Math.abs(host.residual.value) * 0.45);
+      const worstRow = stepAmllSpring({ p: state.value.p, v: 0 }, 0, 0.9, state.value.damping, state.value.stiffness, 0.064);
+      const rowVLead = Math.abs(worstRow.p - state.value.p) + hostLead;
+      host.motions.value = { ...host.motions.value, [rowIndex]: { row: rowDy, cell: curCell, vLead: rowVLead + cellVLead, rowVLead, cellVLead, settled: false } };
+    }
   });
   const frame = useFrameCallback(useCallback(info => {
     'worklet';
     const s = state.value;
-    if (s.p === 0 && s.v === 0 && s.renderedP === 0 && host.residual.value === 0) return;
-    const dt = Math.min(0.064, Math.max(0, (info.timeSincePreviousFrame ?? 0) / 1000));
-    if (s.delay > 0) { state.value = { ...s, renderedP: s.p, delay: Math.max(0, s.delay - dt) }; return; }
+    if (s.p === 0 && s.v === 0 && s.renderedP === 0 && host.residual.value === 0) {
+      if (host.motions) {
+        const cur = host.motions.value[index];
+        if (cur && (cur.row !== 0 || !cur.settled || (cur.vLead ?? 0) !== 0)) {
+          host.motions.value = { ...host.motions.value, [index]: { row: 0, cell: cur.cell ?? 0, vLead: cur.cellVLead ?? 0, rowVLead: 0, cellVLead: cur.cellVLead ?? 0, settled: (cur.cell ?? 0) === 0 } };
+        }
+      }
+      return;
+    }
+    const dt = Math.min(0.064, Math.max(0, (info.timeSincePreviousFrame ?? 0) / 1000)) || (1 / 60);
+    const worstHost = stepAmllSpring({ p: host.residual.value, v: 0 }, 0, 0.9, 15, 90, 0.064);
+    const measuredHostLead = Math.abs(host.renderedResidual.value - s.prevResidual);
+    const hostLead = host.residual.value !== 0 ? Math.max(measuredHostLead, Math.abs(worstHost.p - host.residual.value), Math.abs(host.residual.value) * 0.45) : 0;
+    if (s.delay > 0) {
+      state.value = { ...s, renderedP: s.p, delay: Math.max(0, s.delay - dt), prevResidual: host.renderedResidual.value };
+      if (host.motions) {
+        const rowDy = s.p - host.renderedResidual.value;
+        const cur = host.motions.value[index];
+        const curCell = cur?.cell ?? 0;
+        const cellVLead = cur?.cellVLead ?? 0;
+        const worstRow = stepAmllSpring({ p: s.p, v: 0 }, 0, 0.9, s.damping, s.stiffness, 0.064);
+        const rowVLead = Math.abs(worstRow.p - s.p) + hostLead;
+        host.motions.value = { ...host.motions.value, [index]: { row: rowDy, cell: curCell, vLead: rowVLead + cellVLead, rowVLead, cellVLead, settled: false } };
+      }
+      return;
+    }
     const next = stepAmllSpring(s, 0, 0.9, s.damping, s.stiffness, dt);
     const settled = Math.abs(next.p) < 0.01 && Math.abs(next.v) < 0.01;
     state.value = { ...s, p: settled ? 0 : next.p, v: settled ? 0 : next.v,
-      renderedP: settled ? 0 : next.p };
-  }, [host, state]), false);
-  useEffect(() => { frame.setActive(enabled && !host.spicy); return () => frame.setActive(false); }, [enabled, frame, host.spicy]);
+      renderedP: settled ? 0 : next.p, prevResidual: host.renderedResidual.value };
+    if (host.motions) {
+      const rowDy = settled ? 0 : next.p - host.renderedResidual.value;
+      const cur = host.motions.value[index];
+      const curCell = cur?.cell ?? 0;
+      const cellVLead = cur?.cellVLead ?? 0;
+      const worstRow = stepAmllSpring({ p: next.p, v: next.v }, 0, 0.9, s.damping, s.stiffness, 0.064);
+      const rowLead = settled ? 0 : Math.max(Math.abs(worstRow.p - next.p), Math.abs(next.v) * 0.064, 0.01);
+      const rowVLead = settled && host.residual.value === 0 ? 0 : rowLead + hostLead;
+      host.motions.value = { ...host.motions.value, [index]: { row: rowDy, cell: curCell, vLead: rowVLead + cellVLead, rowVLead, cellVLead, settled: settled && curCell === 0 } };
+    }
+  }, [host, state, index]), false);
+  useEffect(() => {
+    frame.setActive(enabled && !host.spicy);
+    return () => {
+      frame.setActive(false);
+      if (host.motions) {
+        const cur = host.motions.value;
+        if (cur[index]) {
+          const next = { ...cur };
+          delete next[index];
+          host.motions.value = next;
+        }
+      }
+    };
+  }, [enabled, frame, host.motions, host.spicy, index]);
   // Command reactions run independently. Subtracting the host residual here
   // exposes its full cue delta before the row reaction catches up, briefly
   // moving the outgoing line above the top bar. Use only frame-published values
   // for BOTH springs, so their callback order cannot introduce a one-frame lag.
-  return useAnimatedStyle(() => ({ transform: [{ translateY:
-    host.spicy || !host.command.value.snap ? 0 : state.value.renderedP - host.renderedResidual.value }] }));
+  const spicy = host.spicy;
+  const command = host.command;
+  const renderedResidual = host.renderedResidual;
+  return useAnimatedStyle(() => ({ transform: [{ translateY: spicy || !command.value.snap ? 0 : state.value.renderedP - renderedResidual.value }] }));
 }

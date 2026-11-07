@@ -5,13 +5,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { buildSync } = require('esbuild');
 const { transformSync } = require('@babel/core');
+const { execFileSync } = require('node:child_process');
 const CanvasKitInit = require('canvaskit-wasm/bin/full/canvaskit.js');
 const root = path.resolve(__dirname, '..');
 
 function load(entry, dependencies = {}, contents, globals = {}) {
   const source = buildSync({
-    ...(contents ? { stdin: { contents, resolveDir: root, loader: 'ts' } } : { entryPoints: [path.join(root, entry)] }),
-    bundle: true, platform: 'node', format: 'cjs', write: false,
+    ...(contents ? { stdin: { contents, resolveDir: entry ? path.dirname(path.join(root, entry)) : root, loader: 'tsx' } } : { entryPoints: [path.join(root, entry)] }),
+    bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', write: false,
     external: ['@shopify/react-native-skia', ...Object.keys(dependencies)],
   }).outputFiles[0].text;
   const module = { exports: {} };
@@ -169,8 +170,47 @@ async function checkPixels() {
   [red, blue, mixed, blurred, white, art, encoded, ...Object.values(effects)].forEach(value => value.dispose());
 }
 
+// Execute the installed hook, including its retained active ref, rather than
+// assuming changing autostart starts a previously inactive callback.
+function checkInstalledMeasurementLifecycle() {
+  let ref, effect, active;
+  class Registry {
+    registerFrameCallback() { return 1; }
+    unregisterFrameCallback() {}
+    manageStateFrameCallback(_id, value) { active = value; }
+  }
+  const source = fs.readFileSync(path.join(root, 'node_modules/react-native-reanimated/src/hook/useFrameCallback.ts'), 'utf8');
+  const { useFrameCallback } = load(null, {
+    react: { useRef: initial => ref ??= { current: initial }, useEffect: fn => { effect = fn; } },
+    '../frameCallback/FrameCallbackRegistryJS': { __esModule: true, default: Registry },
+  }, source);
+  const callback = () => {};
+  useFrameCallback(callback, false); effect(); assert.equal(active, false);
+  useFrameCallback(callback, true); effect(); assert.equal(active, false,
+    'Installed hook reproduces hidden-first stale measurement despite autostart becoming true');
+  ref = undefined;
+  useFrameCallback(callback, true); effect(); assert.equal(active, true);
+  useFrameCallback(callback, true); effect(); assert.equal(active, true);
+  for (const revision of ['cee7439', '3e2ba41', '9b6ee5c', 'c0c27dc', 'b6dd6eb', 'WORKTREE']) {
+    const source = revision === 'WORKTREE' ? fs.readFileSync(path.join(root, 'components/lyrics/artwork-background.tsx'), 'utf8')
+      : execFileSync('git', ['show', `${revision}:ExpoLyrics/components/lyrics/artwork-background.tsx`], { cwd: root, encoding: 'utf8' });
+    for (const fast of [false, true]) {
+      assert.ok(!source.includes('fastLoading'), 'Background does not branch on Fast');
+      const conditional = source.includes('onSize={visible ? canvasSize : undefined}');
+      const measured = source.includes('onSize={canvasSize}') || conditional;
+      ref = undefined;
+      useFrameCallback(callback, measured && !conditional); effect();
+      useFrameCallback(callback, measured); effect();
+      const stranded = measured && !active;
+      assert.equal(stranded, ['c0c27dc', 'b6dd6eb'].includes(revision));
+      console.log(`Background source/hook matrix ${revision} Fast${fast ? 'ON' : 'OFF'}: ${stranded ? 'hidden-first measurement stranded' : measured ? 'measurement active' : 'explicit renderSize (no measurement dependency)'}`);
+    }
+  }
+}
+checkInstalledMeasurementLifecycle();
+
 async function checkLifecycle() {
-  let cursor = 0, dirty = false, tree, props = { uri: 'https://art/first', playing: true, active: true };
+  let cursor = 0, dirty = false, tree, props = { uri: 'https://art/first', playing: true, active: false };
   const slots = [], pending = [], requests = new Map(), jobs = [], listeners = new Map(), frames = [];
   const transitions = [], blends = [], disposed = [];
   const memo = (fn, deps) => {
@@ -204,7 +244,7 @@ async function checkLifecycle() {
     __esModule: true, default: { View: 'AnimatedView' },
     useReducedMotion: () => false, useSharedValue: initial => memo(() => shared(initial), []),
     makeMutable: value => { const blend = shared(value); blends.push(blend); return blend; },
-    useDerivedValue: fn => ({ get value() { return fn(); } }),
+    useDerivedValue: fn => ({ get: fn, get value() { return fn(); } }),
     useAnimatedStyle: fn => ({ get opacity() { return fn().opacity; } }),
     cancelAnimation(value) { value.animation?.complete?.(false); value.animation = null; },
     withTiming: (target, options, complete) => ({ target, options, complete }), Easing: { bezier() {} },
@@ -228,7 +268,7 @@ async function checkLifecycle() {
     './kawarp-artwork-loader': { prepareKawarpArtwork: (...args) => new Promise((resolve, reject) => jobs.push({ args, resolve, reject })) },
     './artwork-background-fallback': { ArtworkBackgroundFallback: 'Fallback' },
     '@/components/ui/launch-visibility': {}, '@/components/ui/promotional-backdrop': { PromotionalBackdrop: 'Promotional' },
-  }, undefined, { AbortController, setTimeout, clearTimeout,
+  }, process.env.BACKGROUND_SOURCE_REV ? execFileSync('git', ['show', `${process.env.BACKGROUND_SOURCE_REV}:ExpoLyrics/components/lyrics/artwork-background.tsx`], { cwd: root, encoding: 'utf8' }) : undefined, { AbortController, setTimeout, clearTimeout,
     fetch: (uri, { signal }) => new Promise((resolve, reject) => requests.set(uri, { resolve, reject, signal })) }).ArtworkBackground;
   const render = updates => {
     props = { ...props, ...updates };
@@ -245,6 +285,10 @@ async function checkLifecycle() {
   render();
   tree.props.onLayout({ nativeEvent: { layout: { width: 390, height: 844 } } }); render();
   assert.equal(nodes(tree, 'Canvas').length, 1, 'The native surface mounts before the artwork arrives');
+  // Native measurement may be delayed or unavailable; never rasterize a 1x1 destination.
+
+  assert.ok(nodes(tree, 'Canvas')[0].props.onSize, 'Hidden first mount must register measurement: Reanimated retains initial autostart');
+  render({ active: true });
   assert.equal(frames[0].active, false);
   resolveArtwork(props.uri, 0); await settle();
   assert.equal(jobs.length, 1);
@@ -253,20 +297,64 @@ async function checkLifecycle() {
   assert.equal(frames[0].active, false, 'No motion callback during initial fade');
   assert.equal(nodes(tree, 'Shader').length, 0, 'Opacity fades never draw the expensive warp shader');
   assert.equal(nodes(tree, 'Image').length, 1);
+  assert.ok(nodes(tree, 'Image')[0].props.width.get() > 1);
+  assert.ok(nodes(tree, 'Image')[0].props.height.get() > 1, 'Zero measurement uses prepared backing size');
   assert.equal(nodes(tree, 'Image')[0].props.opacity, blends[0]);
   assert.equal(transitions.find(t => t.shared === blends[0]).duration, 1200);
-  const canvasStyle = nodes(tree, 'Canvas')[0].props.style;
-  assert.ok(canvasStyle.left < 0 && canvasStyle.top < 0);
-  assert.ok(canvasStyle.width * canvasStyle.transform[0].scale + canvasStyle.left > 390);
-  assert.ok(canvasStyle.height * canvasStyle.transform[0].scale + canvasStyle.top > 844);
+  // Emulate native percentage layout independently of React's delayed onLayout.
+  const nativeLayout = (width, height) => {
+    const canvas = nodes(tree, 'Canvas')[0];
+    const style = canvas.props.style;
+    assert.equal(typeof style.width, 'string', 'Canvas coverage must follow native percentage layout');
+    const bounds = nodes(tree, 'View').find(node => node.props.children === canvas).props.style;
+    const scale = style.transform[0].scale;
+    assert.equal(style.transformOrigin, 'top left');
+    const actual = {
+      width: (width - bounds.left - bounds.right) * parseFloat(style.width) / 100,
+      height: (height - bounds.top - bounds.bottom) * parseFloat(style.height) / 100,
+    };
+    // Installed Reanimated Fabric measure includes the Canvas display transform.
+    canvas.props.onSize.set({ width: actual.width * scale, height: actual.height * scale });
+    for (const axis of ['width', 'height']) {
+      const offset = axis === 'width' ? bounds.left : bounds.top;
+      const target = axis === 'width' ? width : height;
+      const filteredEdge = scale / 3 / 2;
+      assert.ok(offset + filteredEdge < 0);
+      assert.ok(Math.floor(actual[axis]) * scale + offset - filteredEdge >= target,
+        `Native ${axis} covers rotation before React receives onLayout`);
+    }
+    for (const image of nodes(tree, 'Image')) {
+      assert.equal(image.props.width.get(), Math.floor(actual.width));
+      assert.equal(image.props.height.get(), Math.floor(actual.height));
+    }
+    for (const shader of nodes(tree, 'Shader')) {
+      assert.deepEqual(Array.from(shader.props.uniforms.get().resolution), [Math.floor(actual.width), Math.floor(actual.height)]);
+    }
+    return canvas;
+  };
+  nativeLayout(390, 844);
+  const rotate = (width, height) => {
+    nativeLayout(width, height);
+    tree.props.onLayout({ nativeEvent: { layout: { width, height } } }); render();
+    return nativeLayout(width, height);
+  };
+  const preparationCount = jobs.length;
+  const firstBlend = blends[0];
+  const fadeAnimation = firstBlend.animation;
+  for (const [width, height] of [[500, 760], [700, 500], [844, 390], [640, 600], [390, 844]]) rotate(width, height);
+  assert.equal(jobs.length, preparationCount, 'Rotation during a fade does not decode, blur, rasterize or restart preparation');
+  assert.equal(blends[0], firstBlend);
+  assert.equal(firstBlend.animation, fadeAnimation, 'Rotation retains the in-flight fade');
   finishFade();
   assert.equal(frames[0].active, true);
   assert.equal(nodes(tree, 'Shader').length, 1);
   for (const changes of [{ playing: false }, { active: false }]) {
     render(changes); assert.equal(frames[0].active, false);
+    if (changes.active === false) assert.ok(nodes(tree, 'Canvas')[0].props.onSize, 'Hidden surfaces retain measurement registration');
     render({ playing: true, active: true }); assert.equal(frames[0].active, true);
   }
   listeners.get('change')('background'); render(); assert.equal(frames[0].active, false);
+  assert.ok(nodes(tree, 'Canvas')[0].props.onSize, 'Backgrounded surfaces retain measurement registration');
   listeners.get('change')('active'); render(); assert.equal(frames[0].active, true);
   listeners.get('reduceMotionChanged')(true); render(); assert.equal(frames[0].active, false);
   listeners.get('reduceMotionChanged')(false); render(); assert.equal(frames[0].active, true);
@@ -281,6 +369,9 @@ async function checkLifecycle() {
   assert.equal(requests.get('https://art/slow').signal.aborted, true);
   resolveArtwork('https://art/latest', 1); await settle();
   assert.equal(frames[0].active, false, 'Worker preparation holds the old frame without blocking the UI');
+  const loadingJobs = jobs.length;
+  rotate(844, 390); rotate(390, 844);
+  assert.equal(jobs.length, loadingJobs, 'Rotation cannot cancel or restart pending artwork preparation');
   resolveJob(jobs.at(-1)); await settle();
   resolveArtwork('https://art/slow', 2); await settle();
   assert.equal(nodes(tree, 'Canvas').length, 1, 'Song changes never remount or allocate a second native surface');
@@ -308,9 +399,24 @@ async function checkLifecycle() {
   assert.equal(blends.length, 2, 'A stale worker result cannot publish a new scene');
   resolveArtwork(props.uri, 1); await settle(); resolveJob(jobs.at(-1)); await settle(); finishFade();
   const requestsBeforeResize = requests.size;
-  tree.props.onLayout({ nativeEvent: { layout: { width: 844, height: 390 } } }); render();
-  assert.equal(requests.size, requestsBeforeResize, 'Rotation reuses encoded artwork instead of downloading it again');
-  resolveJob(jobs.at(-1)); await settle(); finishFade();
+  const jobsBeforeResize = jobs.length;
+  const blendsBeforeResize = blends.length;
+  const textureBeforeResize = nodes(tree, 'ImageShader')[0].props.image;
+  const timeBeforeResize = time.value;
+  for (const [width, height] of [[500, 760], [844, 390], [700, 500], [390, 844]]) {
+    const canvas = rotate(width, height);
+    assert.equal(canvas.key, undefined, 'Rotation preserves the native Canvas identity');
+    assert.equal(nodes(tree, 'ImageShader')[0].props.image, textureBeforeResize);
+    assert.equal(frames[0].active, true, 'Rotation never pauses the motion clock');
+    assert.equal(time.value, timeBeforeResize, 'Rotation never resets animation time');
+  }
+  listeners.get('reduceMotionChanged')(true); render();
+  rotate(844, 390); rotate(390, 844);
+  assert.equal(frames[0].active, false, 'Reduced motion stays still while rotating');
+  listeners.get('reduceMotionChanged')(false); render();
+  assert.equal(requests.size, requestsBeforeResize);
+  assert.equal(jobs.length, jobsBeforeResize, 'Rotation reuses the prepared texture and effects');
+  assert.equal(blends.length, blendsBeforeResize, 'Rotation never publishes a replacement scene');
   render({ uri: 'https://art/broken' }); requests.get(props.uri).reject(new Error('offline')); await settle();
   assert.equal(frames[0].active, false);
   assert.ok(transitions.some(t => t.to === 0));

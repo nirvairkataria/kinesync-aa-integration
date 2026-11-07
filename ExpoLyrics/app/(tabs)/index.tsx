@@ -1546,12 +1546,12 @@ export default function HomeScreen() {
         }}
         onRefetchLyrics={() => {
           setMenuOpen(false);
-          void refreshLyricsForCurrentTrack("auto");
+          void refreshLyricsForCurrentTrack("auto", { force: true });
         }}
         pickedSource={menuOpen ? getPickedLyricsSource() : "auto"}
         onRefetchLyricsFromSource={(source) => {
           setMenuOpen(false);
-          void pickLyricsSource(source);
+          void pickLyricsSource(source, { force: true });
         }}
         onOpenBridgeSettings={() => {
           setMenuOpen(false);
