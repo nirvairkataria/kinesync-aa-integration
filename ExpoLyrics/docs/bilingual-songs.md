@@ -32,8 +32,10 @@ very common English words (baby, love, you) stay in English letters in a
 Hinglish one. A word that fails keeps its spelling and the rest of the line is
 still used. Hinglish spellings that are also English words (me, to, the, is,
 do, so, in) are treated as the Hindi words they are in a Hinglish song (में,
-तो, थे, इस, दो, सो, इन). Lines that come back missing, or still unconverted
-(Hindi left in Latin letters, or Devanagari left when romanizing), are asked
+तो, थे, इस, दो, सो, इन). Gemini is told that words with ॉ or ऑ (कॉल, बॉडी, ऑन) are almost always English.
+Lines that come back missing, or still unconverted (Hindi left in Latin
+letters, Devanagari left when romanizing, or a ॉ or ऑ word left in
+Devanagari in Mixed), are asked
 once more, a few at a time with the stronger model first. Any still left are
 shown as they are and asked again the next time the app starts, instead of
 being remembered as done. Every word keeps its timing: a word sung over several

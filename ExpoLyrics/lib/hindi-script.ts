@@ -48,6 +48,8 @@ const KEEP: Record<ScriptTarget, Set<string>> = {
   roman: new Set(),
 };
 const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{M}']/gu, '');
+/** ॉ (vowel sign) and ऑ (letter): Devanagari's spelling of the English "aw" sound, as in कॉल (call) or ऑन (on). */
+const ENGLISH_VOWEL = /[\u0949\u0911]/;
 
 /**
  * Very common Hindi, Urdu and Punjabi words as they are usually romanized,
@@ -99,11 +101,14 @@ export function acceptLine(before: string[], after: string[] | undefined, target
 
 /**
  * Whether a line still looks unconverted after its answer (null: no usable
- * answer), so it is worth asking again: Devanagari left when romanizing, or
- * common romanized Hindi words left when writing Hindi in Devanagari.
+ * answer), so it is worth asking again: Devanagari left when romanizing,
+ * common romanized Hindi words left when writing Hindi in Devanagari, or a
+ * Devanagari word with ॉ or ऑ (almost always English) left in Mixed.
  */
 export function needsRetry(words: string[] | null, target: ScriptTarget) {
   if (!words) return true;
+  // ॉ and ऑ write the English "aw" sound: a word with them is almost always English.
+  if (target === 'english') return words.some((word) => ENGLISH_VOWEL.test(word));
   if (target === 'roman') return words.some((word) => DEVANAGARI.test(word));
   if (target === 'devanagari') return words.some((word) => ROMAN_HINDI.has(bare(word)) && !DEVANAGARI.test(word));
   return false;
@@ -113,6 +118,7 @@ const PROMPTS: Record<ScriptTarget, string> = {
   english: [
     'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
     'Some words are English words written in Devanagari script (for example बेबी = baby, लव = love, आई = I, फ़ोन = phone, पार्टी = party).',
+    'Words with the vowel sign ॉ or the letter ऑ are almost always English words (कॉल = call, बॉडी = body, शॉट = shot, ऑन = on, डॉक्टर = doctor): convert every one of them.',
     'Rewrite only those English words in normal English spelling with Latin letters.',
     'Leave every Hindi, Urdu or Punjabi word exactly as it is, in Devanagari, even if it sounds like an English word.',
     'Keep any punctuation that is attached to a word.',

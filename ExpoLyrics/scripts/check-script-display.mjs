@@ -93,5 +93,9 @@ assert.equal(H.needsRetry(['tu', 'mera', 'dil'], 'devanagari'), true, 'Hindi wor
 assert.equal(H.needsRetry(['तू', 'मेरा', 'दिल', 'baby'], 'devanagari'), false);
 assert.equal(H.needsRetry(['दिल', 'hai'], 'roman'), true, 'Devanagari left when romanizing');
 assert.equal(H.needsRetry(['दिल', 'baby'], 'english'), false);
+assert.equal(H.needsRetry(['दिल', 'कॉल', 'कर'], 'english'), true, 'a ॉ word left in Devanagari is asked again');
+assert.equal(H.needsRetry(['ऑन', 'है'], 'english'), true, 'so is an ऑ word');
+assert.equal(H.needsRetry(['दिल', 'call', 'कर'], 'english'), false);
+assert.deepEqual(H.acceptLine(['मुझे', 'कॉल', 'कर'], ['मुझे', 'call', 'कर'], 'english'), ['मुझे', 'call', 'कर']);
 
 console.log('Bilingual display checks passed: words across syllables, timing kept, ad-libs, mixed and romanized checks, Hinglish to Devanagari in Mixed, per-word checks and retries.');

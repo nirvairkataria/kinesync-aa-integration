@@ -20,8 +20,8 @@ import type { LyricLine } from '@/types/bridge';
  * the device, so a song asks Gemini only the first time. Until the answer
  * comes, and where it is not safe (lib/hindi-script.ts), the original shows.
  */
-// v2: lines left unconverted under v1 (saved as done) are asked again.
-const CACHE_KEY = 'kinesync_script_display_v2';
+// v3: lines saved as done while unconverted under earlier checks are asked again.
+const CACHE_KEY = 'kinesync_script_display_v3';
 const CACHE_LIMIT = 4000;
 
 /** words joined by spaces, per target -> the words to show (the same words when the line stays). */
@@ -35,8 +35,8 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const keyOf = (target: ScriptTarget, words: string[]) => `${target}\u0000${words.join(' ')}`;
 
 function loadCache() {
-  // The v1 answers may include lines saved as done while unconverted: start over.
-  void AsyncStorage.removeItem('kinesync_script_display_v1').catch(() => {});
+  // Earlier answers may include lines saved as done while unconverted: start over.
+  if (!cacheLoaded) void AsyncStorage.multiRemove(['kinesync_script_display_v1', 'kinesync_script_display_v2']).catch(() => {});
   cacheLoaded ??= AsyncStorage.getItem(CACHE_KEY).then((stored) => {
     if (!stored) return;
     for (const [key, words] of JSON.parse(stored) as [string, string[]][]) if (!cache.has(key)) cache.set(key, words);
