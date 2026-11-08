@@ -127,6 +127,8 @@ const PROMPTS: Record<ScriptTarget, string> = {
     'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
     'Some words are Hindi, Urdu or Punjabi words written in Latin letters (for example dil = दिल, hai = है, pyaar = प्यार, tujhe = तुझे).',
     'Rewrite only those words in standard Hindi Devanagari spelling.',
+    'Use chandrabindu (ँ) for a nasalized vowel, not bindu (ं): हूँ, माँ, यहाँ, वहाँ, कहाँ, जहाँ, आँखें, आँसू, चाँद, गाँव, पाँच, साँस, हँसी, जाँ (not हूं, मां, यहां, कहां, आंखें).',
+    'Use bindu (ं) only where standard spelling does: when the vowel sign goes above the letter (मैं, में, हैं, नहीं, तुम्हें, क्यों) and for a nasal consonant before another consonant (रंग, अंदर, संग, ज़िंदगी).',
     'Leave every English word exactly as it is, in Latin letters, and leave words already in Devanagari unchanged.',
     'Keep any punctuation that is attached to a word.',
   ].join(' '),

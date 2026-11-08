@@ -32,7 +32,9 @@ const pending = new Set<string>();
 const unsaved = new Set<string>();
 let cacheLoaded: Promise<void> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-const keyOf = (target: ScriptTarget, words: string[]) => `${target}\u0000${words.join(' ')}`;
+/** Bumped when a target's instructions change, so its saved answers are asked again (devanagari 2: chandrabindu). */
+const TARGET_VERSION: Record<ScriptTarget, string> = { english: 'english', roman: 'roman', devanagari: 'devanagari2' };
+const keyOf = (target: ScriptTarget, words: string[]) => `${TARGET_VERSION[target]}\u0000${words.join(' ')}`;
 
 function loadCache() {
   // Earlier answers may include lines saved as done while unconverted: start over.

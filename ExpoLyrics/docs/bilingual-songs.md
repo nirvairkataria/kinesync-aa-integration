@@ -33,6 +33,8 @@ Hinglish one. A word that fails keeps its spelling and the rest of the line is
 still used. Hinglish spellings that are also English words (me, to, the, is,
 do, so, in) are treated as the Hindi words they are in a Hinglish song (में,
 तो, थे, इस, दो, सो, इन). Gemini is told that words with ॉ or ऑ (कॉल, बॉडी, ऑन) are almost always English.
+Writing Hinglish in Devanagari, it uses chandrabindu for nasalized vowels
+(हूँ, माँ, यहाँ, आँखें) and bindu only where Hindi spelling does (मैं, में, नहीं, रंग).
 Lines that come back missing, or still unconverted (Hindi left in Latin
 letters, Devanagari left when romanizing, or a ॉ or ऑ word left in
 Devanagari in Mixed), are asked
