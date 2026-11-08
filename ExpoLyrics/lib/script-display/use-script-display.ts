@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useState } from 'react';
-import { acceptLine, convertible, convertWords, type ScriptTarget } from '@/lib/hindi-script';
+import { acceptLine, convertible, convertWords, needsRetry, type ScriptTarget } from '@/lib/hindi-script';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { lineVoices, respellLine, songTarget, syllableWords } from '@/lib/script-display/lyric-words';
 import { setScriptDisplayStatus, useBilingualMode } from '@/lib/script-display/setting';
@@ -27,6 +27,8 @@ const CACHE_LIMIT = 4000;
 const cache = new Map<string, string[]>();
 /** Voices being asked about right now (lyrics update several times as translations arrive). */
 const pending = new Set<string>();
+/** Answers that still looked unconverted: used for now, not saved, so the next app start asks again. */
+const unsaved = new Set<string>();
 let cacheLoaded: Promise<void> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 const keyOf = (target: ScriptTarget, words: string[]) => `${target}\u0000${words.join(' ')}`;
@@ -43,7 +45,7 @@ function saveCache() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     // Keep the newest entries.
-    const entries = Array.from(cache.entries()).slice(-CACHE_LIMIT);
+    const entries = Array.from(cache.entries()).filter(([key]) => !unsaved.has(key)).slice(-CACHE_LIMIT);
     void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(entries)).catch(() => {});
   }, 1000);
 }
@@ -106,16 +108,28 @@ export function useScriptDisplay(lyrics: LyricLine[], track?: { title?: string; 
       keys.forEach((entry) => pending.add(entry));
       setScriptDisplayStatus(`Converting ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} with Gemini…`);
       try {
-        const answers = await convertWords(lines, target, key, { title: track?.title, artist: track?.artist });
-        // Unsafe answers are remembered as "keep", so the line is not asked again.
-        let kept = 0;
+        const context = { title: track?.title, artist: track?.artist };
+        const answers = await convertWords(lines, target, key, context);
+        const accepted = lines.map((words, i) => acceptLine(words, answers[i], target));
+        // Lines that came back missing or still unconverted are asked once more,
+        // a few at a time and with the stronger model first.
+        const retry = accepted.flatMap((words, i) => (needsRetry(words, target) ? [i] : []));
+        if (retry.length && !cancelled) {
+          setScriptDisplayStatus(`Checking ${retry.length} ${retry.length === 1 ? 'line' : 'lines'} again…`);
+          const second = await convertWords(retry.map((i) => lines[i]), target, key, context, { careful: true }).catch(() => []);
+          retry.forEach((i, n) => {
+            const again = acceptLine(lines[i], second[n], target);
+            if (again && (!accepted[i] || !needsRetry(again, target))) accepted[i] = again;
+          });
+        }
+        let left = 0;
         keys.forEach((entry, i) => {
-          const accepted = acceptLine(lines[i], answers[i], target);
-          if (!accepted) kept++;
-          cache.set(entry, accepted ?? lines[i]);
+          const still = needsRetry(accepted[i], target);
+          if (still) { left++; unsaved.add(entry); } else unsaved.delete(entry);
+          cache.set(entry, accepted[i] ?? lines[i]);
         });
         saveCache();
-        setScriptDisplayStatus(kept ? `Converted. ${kept} ${kept === 1 ? 'line was' : 'lines were'} left as they were, to be safe.` : 'This song is converted.');
+        setScriptDisplayStatus(left ? `Converted. ${left} ${left === 1 ? 'line' : 'lines'} could not be converted yet and will be tried again next time.` : 'This song is converted.');
         if (!cancelled) setVersion((value) => value + 1);
       } catch (error) {
         // The original stays, and it is tried again next time.

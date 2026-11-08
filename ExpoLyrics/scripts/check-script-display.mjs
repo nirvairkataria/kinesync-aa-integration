@@ -59,10 +59,11 @@ assert.equal(W.hasDevanagari([{ lineStartTime: 0, lineEndTime: 1, syllables: [sy
 
 // The shared checks for each target.
 assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['dil', 'hai', 'baby'], 'roman'), ['dil', 'hai', 'baby'], 'romanized converts every Hindi word');
-assert.equal(H.acceptLine(['दिल', 'है', 'बेबी'], ['dil', 'hai', 'baby'], 'english'), null, 'mixed keeps common Hindi words in Devanagari');
+assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['dil', 'hai', 'baby'], 'english'), ['दिल', 'है', 'baby'],
+  'mixed keeps common Hindi words in Devanagari, and still uses the rest of the line');
 assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['दिल', 'है', 'baby'], 'english'), ['दिल', 'है', 'baby']);
 assert.equal(H.acceptLine(['दिल', 'है'], ['dil'], 'roman'), null, 'a different number of words is refused');
-assert.equal(H.acceptLine(['दिल', 'hello'], ['dil', 'हेलो'], 'roman'), null, 'a word may only move to the target script');
+assert.deepEqual(H.acceptLine(['दिल', 'hello'], ['dil', 'हेलो'], 'roman'), ['dil', 'hello'], 'a word may only move to the target script');
 
 // Mixed on a romanized (Hinglish) song: its Hindi words go to Devanagari; English songs stay as they are.
 const lyric = (text) => ({ lineStartTime: 0, lineEndTime: 1000, syllables: text.split(' ').map((word, i, all) =>
@@ -81,6 +82,16 @@ assert.equal(W.songTarget(devanagari, 'roman'), 'roman');
 assert.equal(W.songTarget(hinglish, 'original'), null);
 // The safety check for Hinglish to Devanagari: English words must stay English.
 assert.deepEqual(H.acceptLine(['tu', 'mera', 'dil', 'baby'], ['तू', 'मेरा', 'दिल', 'baby'], 'devanagari'), ['तू', 'मेरा', 'दिल', 'baby']);
-assert.equal(H.acceptLine(['tu', 'mera', 'dil', 'baby'], ['तू', 'मेरा', 'दिल', 'बेबी'], 'devanagari'), null, 'an English word turned into Devanagari is refused');
+assert.deepEqual(H.acceptLine(['tu', 'mera', 'dil', 'baby'], ['तू', 'मेरा', 'दिल', 'बेबी'], 'devanagari'), ['तू', 'मेरा', 'दिल', 'baby'],
+  'an English word turned into Devanagari keeps its spelling, and the Hindi words are still converted');
+// Hinglish spellings that are also English words are the Hindi ones in a Hinglish song.
+assert.deepEqual(H.acceptLine(['dil', 'me', 'to', 'tu', 'the', 'is', 'baar'], ['दिल', 'में', 'तो', 'तू', 'थे', 'इस', 'बार'], 'devanagari'),
+  ['दिल', 'में', 'तो', 'तू', 'थे', 'इस', 'बार'], 'me, to, the and is convert in a Hinglish line');
+// Lines that still look unconverted are asked again.
+assert.equal(H.needsRetry(null, 'devanagari'), true, 'no usable answer');
+assert.equal(H.needsRetry(['tu', 'mera', 'dil'], 'devanagari'), true, 'Hindi words left in Latin letters');
+assert.equal(H.needsRetry(['तू', 'मेरा', 'दिल', 'baby'], 'devanagari'), false);
+assert.equal(H.needsRetry(['दिल', 'hai'], 'roman'), true, 'Devanagari left when romanizing');
+assert.equal(H.needsRetry(['दिल', 'baby'], 'english'), false);
 
-console.log('Bilingual display checks passed: words across syllables, timing kept, ad-libs, mixed and romanized checks, Hinglish to Devanagari in Mixed.');
+console.log('Bilingual display checks passed: words across syllables, timing kept, ad-libs, mixed and romanized checks, Hinglish to Devanagari in Mixed, per-word checks and retries.');

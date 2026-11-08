@@ -611,14 +611,14 @@ assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor
   assert.deepEqual(lines.map((line) => line.words), [['बेबी', 'तू', 'मेरी', 'जान'], ['दिल', 'है', 'लव', 'में'], ['मेरा', 'हार्ट']]);
   const result = C.applyScript(song, lines, [
     ['baby', 'तू', 'मेरी', 'जान'],
-    ['दिल', 'hai', 'love', 'में'],      // a common Hindi word changed too: the whole line stays
+    ['दिल', 'hai', 'love', 'में'],      // a common Hindi word changed too: it stays, the rest is used
     ['मेरा', 'heart'],                  // a syllable-split word: the line stays
   ], 'english');
   assert.equal(S.lineText(result.project.lines[0]), 'baby तू मेरी जान');
   assert.deepEqual(result.project.lines[0].words.map((word) => [word.start, word.end]), song.lines[0].words.map((word) => [word.start, word.end]), 'timing is kept');
-  assert.equal(S.lineText(result.project.lines[1]), 'दिल है लव में');
+  assert.equal(S.lineText(result.project.lines[1]), 'दिल है love में');
   assert.equal(S.lineText(result.project.lines[2]), 'मेरा हार्ट');
-  assert.deepEqual([result.changedWords, result.changedLines, result.keptLines], [1, 1, 2]);
+  assert.deepEqual([result.changedWords, result.changedLines, result.keptLines], [2, 2, 1]);
   // A line that comes back with a different number of words, or none, stays.
   const short = C.applyScript(song, lines.slice(0, 1), [['baby', 'तू', 'मेरी']], 'english');
   assert.equal(short.changedWords, 0); assert.equal(short.keptLines, 1);
@@ -628,7 +628,8 @@ assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor
   const romanLines = C.scriptLines(roman, [0], 'devanagari');
   const back = C.applyScript(roman, romanLines, [['तेरा', 'दिल', 'baby']], 'devanagari');
   assert.equal(S.lineText(back.project.lines[0]), 'तेरा दिल baby');
-  assert.equal(C.applyScript(roman, romanLines, [['तेरा', 'दिल', 'बेबी']], 'devanagari').keptLines, 1, 'a common English word turned to Devanagari: the line stays');
+  assert.equal(S.lineText(C.applyScript(roman, romanLines, [['तेरा', 'दिल', 'बेबी']], 'devanagari').project.lines[0]), 'तेरा दिल baby',
+    'a common English word turned to Devanagari keeps its spelling; the Hindi words still change');
   const rare = S.projectFromPlainText('khwaab sajna', { title: 'T', artist: 'A' });
   assert.equal(C.applyScript(rare, C.scriptLines(rare, [0], 'devanagari'), [['ख़्वाब', 'सजना']], 'devanagari').changedWords, 2, 'words outside the lists are the model\'s call');
   assert.equal(C.scriptLines(roman, [0], 'english').length, 0, 'nothing in Devanagari: nothing to send');

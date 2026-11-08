@@ -39,8 +39,11 @@ const KEEP: Record<ScriptTarget, Set<string>> = {
   english: new Set(('है हैं था थी थे हो हूँ हूं मैं मै तू तुम तुझे तुझको मुझे मुझको मेरा मेरी मेरे तेरा तेरी तेरे हम हमें हमारा '
     + 'वो वह ये यह का की के को से में पे पर ने ना न नहीं और भी तो ही जो क्या कैसे कहाँ कब यहाँ वहाँ दिल जान प्यार '
     + 'इश्क़ इश्क रात दिन बात साथ आज कल अब फिर सब कुछ कोई एक दो हाँ जब तक बस यार सोना').split(' ')),
-  devanagari: new Set(('i me my you your we our they he she it is am are was were be the a an and or but to of in on at '
-    + 'for with love baby oh yeah no yes so do don\'t can just like all this that what when where why how night '
+  // Not here: English words that are also common Hinglish spellings, which a
+  // Hinglish song means in Hindi (me = में, to = तो, the = थे, he = है,
+  // is = इस, are = अरे, do = दो, so = सो, in = इन, a = आ).
+  devanagari: new Set(('i my you your we our they she it am was were be an and or but of on at '
+    + 'for with love baby oh yeah no yes don\'t can just like all this that what when where why how night '
     + 'heart girl boy one time').split(' ')),
   roman: new Set(),
 };
@@ -75,8 +78,10 @@ export function looksLikeRomanHindi(lines: string[][]) {
 }
 
 /**
- * Check one line's answer. Returns the words to use (same length as `before`),
- * or null when the line should stay as it was.
+ * Check one line's answer. Returns the words to use (same length as
+ * `before`), or null when the answer does not line up with the line (missing,
+ * or a different number of words). A word whose change is not safe keeps its
+ * original spelling; the rest of the line is still used.
  */
 export function acceptLine(before: string[], after: string[] | undefined, target: ScriptTarget): string[] | null {
   if (!after || after.length !== before.length) return null;
@@ -84,14 +89,24 @@ export function acceptLine(before: string[], after: string[] | undefined, target
   for (let i = 0; i < before.length; i++) {
     const old = before[i];
     const next = String(after[i] ?? '').replace(/\s+/g, ' ').trim();
-    if (next === old) { out.push(old); continue; }
     // Only words in the script being converted may change, only into the other
     // script, and never one of the language's common words.
-    const ok = FROM[target].test(old) && next && TO[target].test(next) && !FROM[target].test(next) && !KEEP[target].has(bare(old));
-    if (!ok) return null;
-    out.push(next);
+    const ok = next !== old && FROM[target].test(old) && next && TO[target].test(next) && !FROM[target].test(next) && !KEEP[target].has(bare(old));
+    out.push(ok ? next : old);
   }
   return out;
+}
+
+/**
+ * Whether a line still looks unconverted after its answer (null: no usable
+ * answer), so it is worth asking again: Devanagari left when romanizing, or
+ * common romanized Hindi words left when writing Hindi in Devanagari.
+ */
+export function needsRetry(words: string[] | null, target: ScriptTarget) {
+  if (!words) return true;
+  if (target === 'roman') return words.some((word) => DEVANAGARI.test(word));
+  if (target === 'devanagari') return words.some((word) => ROMAN_HINDI.has(bare(word)) && !DEVANAGARI.test(word));
+  return false;
 }
 
 const PROMPTS: Record<ScriptTarget, string> = {
@@ -127,26 +142,33 @@ const SCHEMA = {
 /** The same Gemini models the translations use, in order. */
 const MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'];
 const BATCH = 40;
+/** Lines asked again, a few at a time, so none gets skipped. */
+const CAREFUL_BATCH = 8;
 
 /** Ask Gemini for converted words, one array per line (undefined where it gave none). Check each with acceptLine. */
+/**
+ * Ask Gemini for the converted words of each line. `careful` is for lines that
+ * came back unconverted: smaller batches, the stronger model first.
+ */
 export async function convertWords(lines: string[][], target: ScriptTarget, apiKey: string,
-  context: { title?: string; artist?: string } = {}): Promise<(string[] | undefined)[]> {
+  context: { title?: string; artist?: string } = {}, { careful = false }: { careful?: boolean } = {}): Promise<(string[] | undefined)[]> {
   if (!apiKey) throw new Error('Add a Gemini API key in Settings first (the one used for translations).');
   const out: (string[] | undefined)[] = [];
-  for (let start = 0; start < lines.length; start += BATCH) {
-    const batch = lines.slice(start, start + BATCH);
+  const size = careful ? CAREFUL_BATCH : BATCH;
+  for (let start = 0; start < lines.length; start += size) {
+    const batch = lines.slice(start, start + size);
     const payload = { song: { title: context.title || null, artist: context.artist || null },
       lines: batch.map((words, i) => ({ i, words })) };
-    const result = await requestGemini(apiKey, payload, target);
+    const result = await requestGemini(apiKey, payload, target, careful ? [...MODELS].reverse() : MODELS);
     const byIndex = new Map(result.map((line) => [line.i, line.words]));
     batch.forEach((_, i) => out.push(byIndex.get(i)));
   }
   return out;
 }
 
-async function requestGemini(key: string, payload: unknown, target: ScriptTarget) {
+async function requestGemini(key: string, payload: unknown, target: ScriptTarget, models: string[]) {
   let lastError: unknown = null;
-  for (const model of MODELS) {
+  for (const model of models) {
     try {
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
         method: 'POST',
