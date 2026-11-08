@@ -47,6 +47,34 @@ const KEEP: Record<ScriptTarget, Set<string>> = {
 const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{M}']/gu, '');
 
 /**
+ * Very common Hindi, Urdu and Punjabi words as they are usually romanized,
+ * and only ones that are not also everyday English words ("main", "the",
+ * "to", "so", "me", "do" and the like are left out on purpose).
+ */
+const ROMAN_HINDI = new Set(('hai hain mera meri mere tera teri tere tu tum tujhe tujhko mujhe mujhko hum humein hamara '
+  + 'dil pyaar pyar ishq nahi nahin nai kya kyun kyon kaise kahan kahaan jab tab sab kuch kuchh koi aur bhi toh '
+  + 'ke ki ka ko se mein mai ne raat baat saath aaj phir yaar jaana jaan zindagi mohabbat sanam chal karo '
+  + 'hoga hogi tha thi kabhi tujhse mujhse humko tumko apna apni apne yahan wahan sapna sapne ankhein aankhein '
+  + 'hoon hun rahi raha rahe gaya gayi diya liya kar ke liye bina jaise waise mujhpe tujhpe').split(' '));
+
+/**
+ * Whether a song in Latin letters is Hindi (Hinglish) rather than English:
+ * enough lines each hold at least two common romanized Hindi words. Lines are
+ * given as words; Devanagari lines are not counted.
+ */
+export function looksLikeRomanHindi(lines: string[][]) {
+  let latinLines = 0;
+  let hindiLines = 0;
+  for (const words of lines) {
+    if (!words.some((word) => LATIN.test(word)) || words.some((word) => DEVANAGARI.test(word))) continue;
+    latinLines++;
+    const found = new Set(words.map(bare).filter((word) => ROMAN_HINDI.has(word)));
+    if (found.size >= 2) hindiLines++;
+  }
+  return hindiLines >= 3 && hindiLines >= latinLines * 0.25;
+}
+
+/**
  * Check one line's answer. Returns the words to use (same length as `before`),
  * or null when the line should stay as it was.
  */

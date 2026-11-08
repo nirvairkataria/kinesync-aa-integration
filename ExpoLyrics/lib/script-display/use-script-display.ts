@@ -2,20 +2,24 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useState } from 'react';
 import { acceptLine, convertible, convertWords, type ScriptTarget } from '@/lib/hindi-script';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
-import { hasDevanagari, lineVoices, respellLine, syllableWords } from '@/lib/script-display/lyric-words';
-import { setScriptDisplayStatus, useBilingualMode, type BilingualMode } from '@/lib/script-display/setting';
+import { lineVoices, respellLine, songTarget, syllableWords } from '@/lib/script-display/lyric-words';
+import { setScriptDisplayStatus, useBilingualMode } from '@/lib/script-display/setting';
 import type { LyricLine } from '@/types/bridge';
 
 /**
  * The lyrics as the "Bilingual songs" setting shows them. Only the displayed
  * text changes: the store, the vault, exports and Sync Studio keep the
- * original. Songs without Devanagari, and "Original", come back unchanged.
+ * original. "Original", and songs with no Hindi, come back unchanged.
+ *
+ * Mixed shows Hindi in Devanagari and English in English letters, whichever
+ * script the song is written in: a Devanagari song gets its English words in
+ * English letters, a romanized (Hinglish) song gets its Hindi words in
+ * Devanagari. Romanized shows everything in Latin letters.
  *
  * Each voice (a run of words) is converted once per mode and remembered on
  * the device, so a song asks Gemini only the first time. Until the answer
  * comes, and where it is not safe (lib/hindi-script.ts), the original shows.
  */
-const TARGET: Record<Exclude<BilingualMode, 'original'>, ScriptTarget> = { mixed: 'english', roman: 'roman' };
 const CACHE_KEY = 'kinesync_script_display_v1';
 const CACHE_LIMIT = 4000;
 
@@ -74,14 +78,19 @@ export function displayLyrics(lyrics: LyricLine[], target: ScriptTarget): LyricL
 
 export function useScriptDisplay(lyrics: LyricLine[], track?: { title?: string; artist?: string } | null): LyricLine[] {
   const mode = useBilingualMode();
-  const target = mode === 'original' ? null : TARGET[mode];
-  const relevant = target != null && hasDevanagari(lyrics);
+  const target = useMemo(() => songTarget(lyrics, mode), [lyrics, mode]);
+  const relevant = target != null;
   // Bumped when answers arrive, to redraw with them.
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    if (!target) { setScriptDisplayStatus(''); return; }
-    if (!relevant) { setScriptDisplayStatus(lyrics.length ? 'This song has no Hindi in Devanagari, so it shows as it is.' : ''); return; }
+    if (mode === 'original') { setScriptDisplayStatus(''); return; }
+    if (!target) {
+      setScriptDisplayStatus(!lyrics.length ? '' : mode === 'mixed'
+        ? 'This song has no Hindi (in Devanagari or Hinglish), so it shows as it is.'
+        : 'This song has no Hindi in Devanagari, so it shows as it is.');
+      return;
+    }
     let cancelled = false;
     void (async () => {
       await loadCache();
@@ -116,7 +125,7 @@ export function useScriptDisplay(lyrics: LyricLine[], track?: { title?: string; 
       }
     })();
     return () => { cancelled = true; };
-  }, [lyrics, relevant, target, track?.title, track?.artist]);
+  }, [lyrics, mode, target, track?.title, track?.artist]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => (relevant && target ? displayLyrics(lyrics, target) : lyrics), [lyrics, relevant, target, version]);

@@ -75,7 +75,7 @@ type SourceOption = {
   icon: IoniconName;
 };
 
-/** How songs with Hindi in Devanagari are shown (lib/script-display). */
+/** How songs with Hindi (in Devanagari or Hinglish) are shown (lib/script-display). */
 const BILINGUAL_OPTIONS: { id: BilingualMode; label: string; icon: IoniconName }[] = [
   { id: "original", label: "Original", icon: "document-text-outline" },
   { id: "mixed", label: "Mixed", icon: "swap-horizontal-outline" },

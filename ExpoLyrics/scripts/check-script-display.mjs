@@ -64,4 +64,23 @@ assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['दि�
 assert.equal(H.acceptLine(['दिल', 'है'], ['dil'], 'roman'), null, 'a different number of words is refused');
 assert.equal(H.acceptLine(['दिल', 'hello'], ['dil', 'हेलो'], 'roman'), null, 'a word may only move to the target script');
 
-console.log('Bilingual display checks passed: words across syllables, timing kept, ad-libs, mixed and romanized checks.');
+// Mixed on a romanized (Hinglish) song: its Hindi words go to Devanagari; English songs stay as they are.
+const lyric = (text) => ({ lineStartTime: 0, lineEndTime: 1000, syllables: text.split(' ').map((word, i, all) =>
+  ({ text: word + (i < all.length - 1 ? ' ' : ''), startTime: i * 100, endTime: i * 100 + 100 })) });
+const hinglish = ['tu mera dil hai baby', 'main tujhe dekhun', 'kya hua yaar tonight', 'tere bina nahi rehna', 'oh oh oh', 'dance with me'].map(lyric);
+const english = ['I love you baby', 'tonight we dance', 'hold me close', 'the main road home', 'do it so slow', 'na na na'].map(lyric);
+const devanagari = ['तू मेरा दिल है', 'बेबी आई लव यू'].map(lyric);
+assert.equal(H.looksLikeRomanHindi(hinglish.map((line) => line.syllables.map((s) => s.text.trim()))), true, 'Hinglish lines are recognized');
+assert.equal(H.looksLikeRomanHindi(english.map((line) => line.syllables.map((s) => s.text.trim()))), false,
+  'English songs are not Hindi, even with words like "main", "do", "so" and "na"');
+assert.equal(W.songTarget(hinglish, 'mixed'), 'devanagari', 'Mixed: Hinglish to Devanagari');
+assert.equal(W.songTarget(devanagari, 'mixed'), 'english', 'Mixed: Devanagari songs keep their English words in English letters');
+assert.equal(W.songTarget(english, 'mixed'), null, 'Mixed leaves English songs alone (no Gemini calls)');
+assert.equal(W.songTarget(hinglish, 'roman'), null, 'a Hinglish song is already romanized');
+assert.equal(W.songTarget(devanagari, 'roman'), 'roman');
+assert.equal(W.songTarget(hinglish, 'original'), null);
+// The safety check for Hinglish to Devanagari: English words must stay English.
+assert.deepEqual(H.acceptLine(['tu', 'mera', 'dil', 'baby'], ['तू', 'मेरा', 'दिल', 'baby'], 'devanagari'), ['तू', 'मेरा', 'दिल', 'baby']);
+assert.equal(H.acceptLine(['tu', 'mera', 'dil', 'baby'], ['तू', 'मेरा', 'दिल', 'बेबी'], 'devanagari'), null, 'an English word turned into Devanagari is refused');
+
+console.log('Bilingual display checks passed: words across syllables, timing kept, ad-libs, mixed and romanized checks, Hinglish to Devanagari in Mixed.');

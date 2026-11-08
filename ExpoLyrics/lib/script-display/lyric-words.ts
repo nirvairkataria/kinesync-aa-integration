@@ -4,7 +4,8 @@
  * several syllables is shared between them by length, and a syllable holding
  * several words (line-synced lyrics) keeps them all.
  */
-import { DEVANAGARI } from '@/lib/hindi-script';
+import { DEVANAGARI, looksLikeRomanHindi, type ScriptTarget } from '@/lib/hindi-script';
+import type { BilingualMode } from '@/lib/script-display/setting';
 import type { LyricLine, LyricSyllable } from '@/types/bridge';
 
 type Token = { text: string; start: number; end: number };
@@ -126,4 +127,18 @@ export function respellLine(line: LyricLine, respell: (words: string[]) => strin
   const same = syllables === line.syllables && backgroundSyllables === line.backgroundSyllables
     && (spicyBackgrounds ?? []).every((block, i) => block === line.spicyBackgrounds?.[i]);
   return same ? line : { ...line, syllables, ...(line.backgroundSyllables ? { backgroundSyllables } : {}), ...(line.spicyBackgrounds ? { spicyBackgrounds } : {}) };
+}
+
+/**
+ * What a "Bilingual songs" mode converts in this song, or null when it stays:
+ * Mixed turns English words in a Devanagari song into English letters, and
+ * Hindi words in a romanized (Hinglish) song into Devanagari. Romanized turns
+ * a Devanagari song into Latin letters (a Hinglish song already is).
+ */
+export function songTarget(lyrics: LyricLine[], mode: BilingualMode): ScriptTarget | null {
+  if (mode === 'original' || !lyrics.length) return null;
+  if (hasDevanagari(lyrics)) return mode === 'mixed' ? 'english' : 'roman';
+  if (mode !== 'mixed') return null;
+  const lines = lyrics.flatMap((line) => lineVoices(line).map((voice) => syllableWords(voice).map((token) => token.text)));
+  return looksLikeRomanHindi(lines) ? 'devanagari' : null;
 }

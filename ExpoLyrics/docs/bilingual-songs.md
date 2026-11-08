@@ -1,25 +1,35 @@
 # Bilingual songs (Hindi and English)
 
-Settings menu, "Bilingual songs (Hindi)": how songs with Hindi in Devanagari
-are shown.
+Settings menu, "Bilingual songs (Hindi)": how songs with Hindi are shown,
+whether the source writes the Hindi in Devanagari or in Latin letters
+(Hinglish).
 
 - **Original**: as the lyrics source gives them.
-- **Mixed**: Hindi stays in Devanagari, English words written in Devanagari
-  are shown in English letters (बेबी तू मेरी जान shows as baby तू मेरी जान).
+- **Mixed**: Hindi in Devanagari, English in English letters, whichever
+  script the song is written in. In a Devanagari song, English words written
+  in Devanagari are shown in English letters (बेबी तू मेरी जान shows as baby
+  तू मेरी जान). In a Hinglish song, the Hindi words are shown in Devanagari
+  (baby tu meri jaan shows as baby तू मेरी जान).
 - **Romanized**: everything in Latin letters, Hindi in the usual Hinglish
   spelling (दिल है shows as dil hai).
 
 Only what is shown changes. The lyrics in memory, the vault, TTML exports,
-sharing and Sync Studio keep the original text, and songs without Devanagari
-are never touched.
+sharing and Sync Studio keep the original text. Songs without Hindi are
+never touched: a song in Latin letters counts as Hinglish only when several
+of its lines each hold at least two very common romanized Hindi words (hai,
+mera, tujhe, nahi, kya, pyaar and the like, never words that are also
+English, such as main, do or na), so English songs are not sent to Gemini.
+Romanized leaves Hinglish songs as they are, since they already are.
 
 ## How it works
 
 Gemini (the Gemini API key in Settings, the same one used for translations)
 tells English words from Hindi ones and respells them. The answer is checked
 before it is used (`lib/hindi-script.ts`): each line must keep the same
-number of words, a changed word must end up in the other script, and in Mixed
-very common Hindi words (है, मैं, दिल) must stay in Devanagari. A line that
+number of words, a changed word must end up in the other script, very common
+Hindi words (है, मैं, दिल) must stay in Devanagari in a Devanagari song, and
+very common English words (baby, love, you) must stay in English letters in a
+Hinglish one. A line that
 fails stays as it was. Every word keeps its timing: a word sung over several
 syllables is shared between them by length.
 
