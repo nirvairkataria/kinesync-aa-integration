@@ -114,6 +114,18 @@ contextBridge.exposeInMainWorld('bridgeLyricsView', {
     ipcRenderer.on('lyrics-view:popout', listener);
     return () => ipcRenderer.off('lyrics-view:popout', listener);
   },
+  /** The pop-out has no frame: its own minimize and full screen buttons. */
+  minimizeWindow() {
+    return ipcRenderer.invoke('lyrics-view:window:minimize');
+  },
+  setFullScreen(on) {
+    return ipcRenderer.invoke('lyrics-view:window:fullscreen', Boolean(on));
+  },
+  onFullScreenChange(callback) {
+    const listener = (_event, on) => callback(Boolean(on));
+    ipcRenderer.on('lyrics-view:window:fullscreen-changed', listener);
+    return () => ipcRenderer.off('lyrics-view:window:fullscreen-changed', listener);
+  },
   onShowInWindow(callback) {
     const listener = () => callback();
     ipcRenderer.on('lyrics-view:show', listener);

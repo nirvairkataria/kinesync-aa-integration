@@ -69,10 +69,15 @@ function createLyricsPopout({ BrowserWindow, screen, userDataPath, preloadPath, 
       if (!String(url || "").startsWith("file://")) event.preventDefault();
     });
     const remember = () => {
-      if (window && !window.isDestroyed() && !window.isMinimized()) writeState({ bounds: window.getBounds() });
+      // The size to come back to: not a minimized or full screen one.
+      if (window && !window.isDestroyed() && !window.isMinimized() && !window.isFullScreen?.()) writeState({ bounds: window.getBounds() });
     };
     window.on("resized", remember);
     window.on("moved", remember);
+    // The page's full screen button follows the window, however full screen changes.
+    const tellFullScreen = (on) => { if (window && !window.isDestroyed()) window.webContents.send("lyrics-view:window:fullscreen-changed", on); };
+    window.on("enter-full-screen", () => tellFullScreen(true));
+    window.on("leave-full-screen", () => tellFullScreen(false));
     window.on("close", () => {
       remember();
       // Closed by hand: it stays closed. Closed by quitting: it opens again next time.

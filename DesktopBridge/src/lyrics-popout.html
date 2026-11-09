@@ -51,7 +51,18 @@
           <button type="button" class="lv-chip" id="lv-larger" aria-label="Larger lyrics" title="Larger lyrics">A+</button>
           <button type="button" class="lv-chip" id="lv-pin" aria-pressed="false" title="Keep this window on top of other windows">Pin on top</button>
           <button type="button" class="lv-chip" id="lv-dock-back" title="Show the lyrics in the main bridge window again">Back in window</button>
-          <button type="button" class="lv-chip lv-close" id="lv-close" aria-label="Close" title="Close the lyrics window">✕</button>
+        </div>
+        <!-- The frameless window's own buttons; they fade with the others while the cursor is away. -->
+        <div class="lv-window-buttons">
+          <button type="button" class="lv-window-button" id="lv-minimize" aria-label="Minimize" title="Minimize">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+          </button>
+          <button type="button" class="lv-window-button" id="lv-fullscreen" aria-label="Full screen" aria-pressed="false" title="Full screen (Esc to leave)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path class="lv-enter" d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3" /><path class="lv-leave" d="M6 3v3H3M13 6h-3V3M10 13v-3h3M3 10h3v3" /></svg>
+          </button>
+          <button type="button" class="lv-window-button lv-close" id="lv-close" aria-label="Close" title="Close the lyrics window">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
         </div>
       </header>
       <div class="lv-stage">

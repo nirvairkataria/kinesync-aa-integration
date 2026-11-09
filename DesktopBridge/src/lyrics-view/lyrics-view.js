@@ -480,6 +480,25 @@
   // Pop-out window: back to the main window's Lyrics page, or close.
   $("lv-dock-back")?.addEventListener("click", () => void api.closePopout?.({ showInWindow: true }));
   $("lv-close")?.addEventListener("click", () => void api.closePopout?.({ showInWindow: false }));
+  // The frameless pop-out's own minimize and full screen buttons.
+  $("lv-minimize")?.addEventListener("click", () => void api.minimizeWindow?.());
+  const fullscreenButton = $("lv-fullscreen");
+  const showFullScreen = (on) => {
+    fullscreenButton?.setAttribute("aria-pressed", String(Boolean(on)));
+    fullscreenButton?.setAttribute("aria-label", on ? "Leave full screen" : "Full screen");
+    if (fullscreenButton) fullscreenButton.title = on ? "Leave full screen (Esc)" : "Full screen (Esc to leave)";
+  };
+  const setFullScreen = async (on) => {
+    try { showFullScreen(await api.setFullScreen?.(on)); } catch { /* the button stays as it was */ }
+  };
+  fullscreenButton?.addEventListener("click", () => void setFullScreen(fullscreenButton.getAttribute("aria-pressed") !== "true"));
+  if (popout) {
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && fullscreenButton?.getAttribute("aria-pressed") === "true") void setFullScreen(false);
+    });
+    // Full screen can also end outside the button (the system's own shortcut).
+    api.onFullScreenChange?.(showFullScreen);
+  }
   api.onShowInWindow?.(() => { if (!popout) open(true); });
 
   navLink?.addEventListener("click", () => {

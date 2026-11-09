@@ -94,7 +94,7 @@ test('the pop-out page has the main window\'s lyrics view, without Focus, and wi
     if (id === 'lv-focus' || id === 'lv-popout') continue;
     assert.ok(pop.has(id), `lyrics-popout.html is missing #${id}`);
   }
-  for (const id of ['lv-dock-back', 'lv-close']) assert.ok(pop.has(id), id);
+  for (const id of ['lv-dock-back', 'lv-close', 'lv-minimize', 'lv-fullscreen']) assert.ok(pop.has(id), id);
   assert.ok(!pop.has('lv-focus') && !pop.has('lv-popout'));
   assert.ok(main.has('lv-popout'), 'the main window has Pop out');
   const page = src('lyrics-popout.html');
@@ -103,6 +103,7 @@ test('the pop-out page has the main window\'s lyrics view, without Focus, and wi
   const css = src('lyrics-view/lyrics-popout.css');
   assert.match(css, /-webkit-app-region: drag/, 'the frameless window is dragged by its header');
   assert.match(css, /@media \(max-height: 180px\), \(max-width: 300px\)/, 'a tiny window shows the lyrics alone');
+  assert.match(css, /\.lyrics-view\.lv-idle \.lv-window-buttons \{\n\s+opacity: 0;/, 'the window buttons fade while the cursor is away');
 });
 
 test('the main process sends lyrics to the pop-out and takes its commands', () => {
@@ -110,10 +111,12 @@ test('the main process sends lyrics to the pop-out and takes its commands', () =
   assert.match(index, /lyricsPopout\.webContents\(\)\?\.send\(channel, packet\)/);
   assert.match(index, /event\.sender !== mainWindow\.webContents && event\.sender !== lyricsPopout\.webContents\(\)/);
   assert.match(index, /BrowserWindow\.fromWebContents\(event\.sender\)/, 'Pin on top pins the window that asked');
+  assert.match(index, /"lyrics-view:window:minimize", \(event\) => \{\n\s+const popout = lyricsPopout\.window\(\);\n\s+if \(!popout \|\| event\.sender !== popout\.webContents\) return false;/, 'only the pop-out minimizes itself');
+  assert.match(index, /popout\.setFullScreen\(Boolean\(on\)\)/);
   const view = src('lyrics-view/lyrics-view.js');
   const css = src('lyrics-view/lyrics-popout.css');
   assert.match(view, /const popout = document\.body\.classList\.contains\("lyrics-popout"\)/);
   assert.match(view, /Math\.max\(popout \? 0\.4 : 0\.6/, 'smaller text in the pop-out');
   assert.match(view, /prefs\.fontScale = 0\.85/, 'a new pop-out starts with smaller text');
-  assert.match(css, /:not\(#lv-close\):not\(#lv-smaller\):not\(#lv-larger\)/, 'a tiny window keeps text size and close');
+  assert.match(css, /\.lv-tools > :not\(#lv-smaller\):not\(#lv-larger\)/, 'a tiny window keeps text size (and the window buttons, which are outside the tools)');
 });

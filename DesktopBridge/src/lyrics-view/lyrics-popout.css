@@ -78,8 +78,60 @@ body.lyrics-popout {
   font-size: 0.74rem;
 }
 
-.lyrics-popout .lv-close {
-  padding: 0 10px;
+/* Minimize, full screen and close: the window has no frame of its own. */
+.lyrics-popout .lv-window-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  align-self: flex-start;
+  transition: opacity 0.35s ease;
+  -webkit-app-region: no-drag;
+}
+
+.lyrics-popout .lv-window-button {
+  width: 32px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--lv-text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.lyrics-popout .lv-window-button:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.lyrics-popout .lv-window-button.lv-close:hover {
+  background: #c42b1c;
+}
+
+.lyrics-popout .lv-window-button svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lyrics-popout .lv-window-button .lv-leave,
+.lyrics-popout .lv-window-button[aria-pressed="true"] .lv-enter {
+  display: none;
+}
+
+.lyrics-popout .lv-window-button[aria-pressed="true"] .lv-leave {
+  display: inline;
+}
+
+/* They fade with the other buttons while the cursor is outside the window. */
+.lyrics-popout .lyrics-view.lv-idle .lv-window-buttons {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .lyrics-popout .lv-dock {
@@ -113,6 +165,12 @@ body.lyrics-popout {
     max-width: none;
     width: 100%;
     justify-content: flex-start;
+    order: 2;
+  }
+
+  /* The window buttons stay on the top row, at the right. */
+  .lyrics-popout .lv-window-buttons {
+    order: 1;
   }
 
   .lyrics-popout .lv-status {
@@ -180,7 +238,7 @@ body.lyrics-popout {
   }
 }
 
-/* Tiny: the lyrics, with only text size and close on hover. */
+/* Tiny: the lyrics, with only text size and the window buttons on hover. */
 @media (max-height: 180px), (max-width: 300px) {
   .lyrics-popout .lv-dock {
     display: none;
@@ -191,8 +249,21 @@ body.lyrics-popout {
     --lv-dock-height: 0px;
   }
 
-  /* Kept: text size (to fit the lyrics to the window) and close. */
-  .lyrics-popout .lv-tools > :not(#lv-close):not(#lv-smaller):not(#lv-larger) {
+  /* One row: text size at the left, the window buttons at the right. */
+  .lyrics-popout .lv-tools {
+    width: auto;
+    order: 0;
+  }
+
+  /* Floating over the lyrics, the window buttons need the glass the other buttons have. */
+  .lyrics-popout .lv-window-button {
+    background: var(--lv-glass);
+    border: 1px solid var(--lv-border);
+    backdrop-filter: blur(18px);
+  }
+
+  /* Kept: text size (to fit the lyrics to the window) and the window buttons. */
+  .lyrics-popout .lv-tools > :not(#lv-smaller):not(#lv-larger) {
     display: none;
   }
 

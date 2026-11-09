@@ -1404,6 +1404,20 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle("lyrics-view:popout:state", () => lyricsPopout.isOpen());
+  // The pop-out's own window buttons (it has no frame). Only the pop-out may use them.
+  ipcMain.handle("lyrics-view:window:minimize", (event) => {
+    const popout = lyricsPopout.window();
+    if (!popout || event.sender !== popout.webContents) return false;
+    popout.minimize();
+    return true;
+  });
+  ipcMain.handle("lyrics-view:window:fullscreen", (event, on) => {
+    const popout = lyricsPopout.window();
+    if (!popout || event.sender !== popout.webContents) return false;
+    popout.setFullScreen(Boolean(on));
+    // The state asked for: the window reports the change a moment later (and the page hears it).
+    return Boolean(on);
+  });
   // From the pop-out: close it, and with showInWindow bring the lyrics back to the main window.
   ipcMain.handle("lyrics-view:popout:close", (_event, options = {}) => {
     lyricsPopout.close();
@@ -1684,6 +1698,8 @@ app.whenReady().then(() => {
       ipcMain.removeHandler("lyrics-view:popout:open");
       ipcMain.removeHandler("lyrics-view:popout:state");
       ipcMain.removeHandler("lyrics-view:popout:close");
+      ipcMain.removeHandler("lyrics-view:window:minimize");
+      ipcMain.removeHandler("lyrics-view:window:fullscreen");
       ipcMain.removeHandler("window:chrome");
       ipcMain.removeHandler("window:menu");
       ipcMain.removeAllListeners("lyrics-view:command");
