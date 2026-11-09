@@ -103,7 +103,7 @@ test('the pop-out page has the main window\'s lyrics view, without Focus, and wi
   const css = src('lyrics-view/lyrics-popout.css');
   assert.match(css, /-webkit-app-region: drag/, 'the frameless window is dragged by its header');
   assert.match(css, /@media \(max-height: 180px\), \(max-width: 300px\)/, 'a tiny window shows the lyrics alone');
-  assert.match(css, /\.lyrics-view\.lv-idle \.lv-window-buttons \{\n\s+opacity: 0;/, 'the window buttons fade while the cursor is away');
+  assert.match(css, /\.lyrics-view\.lv-idle \.lv-window-buttons \{\s+opacity: 0;/, 'the window buttons fade while the cursor is away');
 });
 
 test('the main process sends lyrics to the pop-out and takes its commands', () => {
@@ -111,7 +111,7 @@ test('the main process sends lyrics to the pop-out and takes its commands', () =
   assert.match(index, /lyricsPopout\.webContents\(\)\?\.send\(channel, packet\)/);
   assert.match(index, /event\.sender !== mainWindow\.webContents && event\.sender !== lyricsPopout\.webContents\(\)/);
   assert.match(index, /BrowserWindow\.fromWebContents\(event\.sender\)/, 'Pin on top pins the window that asked');
-  assert.match(index, /"lyrics-view:window:minimize", \(event\) => \{\n\s+const popout = lyricsPopout\.window\(\);\n\s+if \(!popout \|\| event\.sender !== popout\.webContents\) return false;/, 'only the pop-out minimizes itself');
+  assert.match(index, /"lyrics-view:window:minimize", \(event\) => \{\s+const popout = lyricsPopout\.window\(\);\s+if \(!popout \|\| event\.sender !== popout\.webContents\) return false;/, 'only the pop-out minimizes itself');
   assert.match(index, /popout\.setFullScreen\(Boolean\(on\)\)/);
   const view = src('lyrics-view/lyrics-view.js');
   const css = src('lyrics-view/lyrics-popout.css');
