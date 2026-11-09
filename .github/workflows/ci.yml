@@ -92,3 +92,11 @@ jobs:
           npm run typecheck
           npm run lint
           npm test
+      - name: Native lyrics view regressions
+        working-directory: ExpoLyrics
+        # Kept out of `npm test` upstream; run here so mock drift in these
+        # NativeLyricsView harnesses is caught. The incremental check reads a
+        # pinned baseline commit, which needs the full history fetched above.
+        run: |
+          npm run test:native-renderer-ready
+          npm run test:native-translation-incremental

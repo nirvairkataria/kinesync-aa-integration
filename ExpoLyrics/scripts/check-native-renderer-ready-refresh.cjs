@@ -81,6 +81,10 @@ assert.equal(refreshes, 5, 'Refresh does not feed a playback sync loop');
 const viewSource = path.join(__dirname, '../components/lyrics/native/native-lyrics-view.tsx');
 const viewCode = buildSync({ entryPoints: [viewSource], bundle: true, platform: 'node', format: 'cjs', write: false,
   external: ['*'] }).outputFiles[0].text;
+const tapGuardCode = buildSync({ entryPoints: [path.join(__dirname, '../components/lyrics/native/scroll-tap-guard.ts')], bundle: true,
+  platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
+const scrollTapGuard = { exports: {} };
+new Function('module', 'exports', tapGuardCode)(scrollTapGuard, scrollTapGuard.exports);
 let hookCursor = 0;
 const hookSlots = [];
 const appListeners = new Set();
@@ -123,7 +127,17 @@ const modules = {
   '@/lib/native-clock-diagnostics': { emitNativeClockDiagnostic() {} },
   'react-native': { Platform: { OS: 'ios', Version: '17' }, AppState: appState, FlatList: 'FlatList', Linking: { openURL() {} }, Pressable: 'Pressable', StyleSheet: { create: x => x }, Text: 'Text', View: 'View' },
   'expo-image': { Image: 'Image' }, '@shopify/flash-list': { FlashList: 'FlashList' },
-  'react-native-reanimated': { useAnimatedReaction() {}, useDerivedValue: fn => ({ value: fn() }), useSharedValue: value => ({ value }) },
+  'react-native-reanimated': { __esModule: true, default: { View: 'Animated.View' }, useAnimatedReaction() {},
+    useAnimatedStyle: fn => fn(), useDerivedValue: fn => ({ value: fn() }), useSharedValue: value => ({ value }) },
+  // Pinch-to-zoom wraps the list in a GestureDetector. Only the builder calls the
+  // view makes are mocked, so a new gesture API call fails here instead of passing silently.
+  'react-native-gesture-handler': { GestureDetector: 'GestureDetector', Gesture: { Pinch: () => {
+    const gesture = { handlers: {}, enabled(value) { gesture.isEnabled = value; return gesture; } };
+    for (const name of ['onBegin', 'onUpdate', 'onEnd', 'onFinalize']) gesture[name] = fn => { gesture.handlers[name] = fn; return gesture; };
+    return gesture;
+  } } },
+  '@/lib/lyrics-zoom': { useLyricsZoom: () => 1, clampLyricsZoom: value => value, setLyricsZoom() { throw Error('unexpected zoom change'); } },
+  './scroll-tap-guard': scrollTapGuard.exports,
   'react-native-worklets': { scheduleOnRN() {} },
   '../lyrics-packet-transition': { useLyricsPacketTransition: () => null, withLyricsPacketTransition: component => component },
   '@/store/playback-store': { usePlaybackStore: Object.assign(selector => { hookCursor++; return selector(playback); }, { getState: () => playback }) },
@@ -160,6 +174,10 @@ const findFlash = node => !node || typeof node !== 'object' ? null : node.type =
   (Array.isArray(node.props?.children) ? node.props.children : [node.props?.children]).map(findFlash).find(Boolean);
 const flash = findFlash(viewTree);
 assert(flash?.props?.onContentSizeChange, 'actual native renderer exposes its existing ready callback');
+const detector = (function find(node) { return !node || typeof node !== 'object' ? null : node.type === 'GestureDetector' ? node :
+  (Array.isArray(node.props?.children) ? node.props.children : [node.props?.children]).map(find).find(Boolean); })(viewTree);
+assert.equal(detector?.props?.gesture?.isEnabled, true, 'live native lyrics list is wrapped in an enabled pinch GestureDetector');
+assert(findFlash(detector), 'the pinch GestureDetector wraps the FlashList that reports readiness');
 flash.props.onContentSizeChange();
 assert.equal(refreshes, 5, 'actual native view queues readiness before detector registration');
 viewTree = renderView({ ...props, active: false });

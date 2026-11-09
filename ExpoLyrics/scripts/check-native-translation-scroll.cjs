@@ -6,10 +6,15 @@ const assert=require('node:assert/strict'),path=require('node:path'),vm=require(
 const {buildSync}=require('esbuild');
 const native=path.resolve(__dirname,'../components/lyrics/native');
 function bundle(file,external=[]){return buildSync({entryPoints:[file],bundle:true,platform:'node',format:'cjs',write:false,external}).outputFiles[0].text;}
-function evaluate(code,requireImpl=require,dev=false){const module={exports:{}};vm.runInNewContext(code,{module,exports:module.exports,require:requireImpl,console,process,performance,__DEV__:dev});return module.exports;}
+// Held timers: the follow-resume idle timer is recorded but never fires on its own,
+// so manual-follow assertions cannot pass or fail depending on wall-clock time.
+const timers=new Map();let timerId=0;
+const fakeTimers={setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>{timers.delete(id);}};
+function evaluate(code,requireImpl=require,dev=false){const module={exports:{}};vm.runInNewContext(code,{module,exports:module.exports,require:requireImpl,console,process,performance,__DEV__:dev,...fakeTimers});return module.exports;}
 const model=evaluate(bundle(path.join(native,'native-lyrics-model.ts')));
 const layout=evaluate(bundle(path.resolve(__dirname,'../lib/lyrics-layout.ts')));
 const cues=evaluate(bundle(path.join(native,'native-cue-timeline.ts')));
+const tapGuard=evaluate(bundle(path.join(native,'scroll-tap-guard.ts')));
 const code=bundle(path.join(native,'native-lyrics-view.tsx'),['*']);
 const clone=value=>JSON.parse(JSON.stringify(value));
 function harness(style,list,options={}){
@@ -41,10 +46,21 @@ function harness(style,list,options={}){
   'expo-image':{Image:'Image'},'@shopify/flash-list':{FlashList:'FlashList'},
   'react-native-reanimated':{
    useAnimatedReaction(prepare,react){reactions.push({prepare,react});},
+   __esModule:true,default:{View:'Animated.View'},useAnimatedStyle:fn=>fn(),
    useDerivedValue:fn=>{const value=react.useMemo(()=>({value:null}),[]);value.value=fn();return value;},
    useSharedValue:initial=>react.useMemo(()=>{let value=initial;return {get value(){return value;},set value(next){value=next;if(next&&typeof next==='object'&&'serial'in next)commands.push(next);}};},[]),
   },
   'react-native-worklets':{scheduleOnRN:(fn,...args)=>fn(...args)},
+  // Fast loading gates the dev-only shared blur; blur readiness is covered by
+  // check-native-renderer-ready-refresh.cjs, so it stays off here and its host must not mount.
+  '@/lib/fast-lyric-loading':{useFastLyricLoading:()=>false},
+  'expo-blur':{BlurTargetView:'BlurTargetView'},
+  './native-shared-blur':{NativeSharedBlur:'NativeSharedBlur',NativeSharedBlurContext:{Provider:'BlurProvider'},NativeBlurGeometryContext:{Provider:'BlurGeometryProvider'},
+   hasBlurGeometry(){throw Error('unexpected shared blur geometry check');},SHARED_BLUR_PROFILES:{amll:true,spicy:true}},
+  // Pinch-to-zoom: fixed zoom; only the gesture builder calls the view makes exist.
+  'react-native-gesture-handler':{GestureDetector:'GestureDetector',Gesture:{Pinch(){const g={enabled(value){g.isEnabled=value;return g;}};for(const n of ['onBegin','onUpdate','onEnd','onFinalize'])g[n]=()=>g;return g;}}},
+  '@/lib/lyrics-zoom':{useLyricsZoom:()=>1,clampLyricsZoom:value=>value,setLyricsZoom(){throw Error('unexpected zoom change');}},
+  './scroll-tap-guard':tapGuard,
   '../lyrics-packet-transition':{useLyricsPacketTransition:()=>null,withLyricsPacketTransition:component=>component},
   '@/store/playback-store':{usePlaybackStore:Object.assign(selector=>selector(state),{getState:()=>state})},
   '@/lib/lyrics-timing':{detectLyricsTimingMode:()=> 'synced'},'@/lib/lyrics-layout':layout,
