@@ -1,8 +1,9 @@
 /*
  * The lyrics in their own window (lyrics-popout.html). The window has no
- * frame and can be made very small: the lyrics fill it, and the header and
- * the dock float over them while the cursor is in the window. Smaller windows
- * drop details step by step, down to the lyrics alone.
+ * frame and can be made very small. The header is its own row above the
+ * lyrics (its buttons fade while the cursor is away) and the dock floats over
+ * the bottom of them, as in the main window. Smaller windows drop details
+ * step by step, and a tiny one floats the header over the lyrics too.
  */
 
 :root {
@@ -24,17 +25,10 @@ body.lyrics-popout {
   display: flex;
 }
 
-/* The lyrics take the whole window; the header floats over the top of them. */
+/* The header is its own row above the lyrics, as in the main window. */
 .lyrics-popout .lv-header {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 3;
-  padding: 12px 14px 18px;
+  padding: 12px 14px 10px;
   gap: 12px;
-  background: linear-gradient(to bottom, rgba(10, 11, 17, 0.82), rgba(10, 11, 17, 0));
-  transition: opacity 0.35s ease;
   /* No window frame: drag the window by its header. */
   -webkit-app-region: drag;
 }
@@ -45,11 +39,7 @@ body.lyrics-popout {
   -webkit-app-region: no-drag;
 }
 
-/* While the cursor is outside the window: the lyrics alone. */
-.lyrics-popout .lyrics-view.lv-idle .lv-header {
-  opacity: 0;
-  pointer-events: none;
-}
+/* While the cursor is outside the window the buttons fade (lyrics-view.css), and the song stays. */
 
 .lyrics-popout .lv-art-wrap {
   width: 56px;
@@ -206,7 +196,20 @@ body.lyrics-popout {
     display: none;
   }
 
+  /* No room for a header row: it floats over the lyrics, only while the cursor is in the window. */
   .lyrics-popout .lv-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 3;
     padding: 6px 8px 10px;
+    background: linear-gradient(to bottom, rgba(10, 11, 17, 0.82), rgba(10, 11, 17, 0));
+    transition: opacity 0.35s ease;
+  }
+
+  .lyrics-popout .lyrics-view.lv-idle .lv-header {
+    opacity: 0;
+    pointer-events: none;
   }
 }

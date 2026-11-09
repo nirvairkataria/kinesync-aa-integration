@@ -28,7 +28,7 @@ The style, text size, translation, pin and focus choices, and whether the lyrics
 
 ## Pop-out window
 
-**Pop out** moves the lyrics into a window of their own, with no frame, that can be made as small as 220 × 120. The lyrics fill it. While the cursor is in the window, the header (drag it to move the window) and the playback controls float over them. As the window gets smaller, the artwork, the song details, the style switch and the playback controls give way, down to the lyrics alone with **A−**, **A+** and close. A new pop-out starts with smaller text, and its text size can go lower than the main window's.
+**Pop out** moves the lyrics into a window of their own, with no frame, that can be made as small as 220 × 120. The header (drag it to move the window) is its own row above the lyrics, as in the main window, and its buttons fade while the cursor is outside the window. The playback controls float over the bottom of the lyrics while the cursor is in the window. In a tiny window the header floats over the lyrics too. As the window gets smaller, the artwork, the song details, the style switch and the playback controls give way, down to the lyrics alone with **A−**, **A+** and close. A new pop-out starts with smaller text, and its text size can go lower than the main window's.
 
 - **Back in window** closes it and shows the lyrics in the bridge window again. **✕** just closes it.
 - While it is open, **Lyrics** in the sidebar brings it to the front, so the bridge window is free for its other pages.
