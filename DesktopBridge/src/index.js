@@ -159,11 +159,14 @@ app.whenReady().then(() => {
     if (!value || value.length > 2048) throw new Error("QR payload is invalid.");
     // qrcode is bundled with the desktop bridge; no remote renderer is loaded.
     const QRCode = require("qrcode");
+    // Easier for phone cameras: the full four-module quiet zone the standard
+    // asks for, low error correction (fewer, larger modules for the same
+    // text) and enough pixels that each module stays a crisp block.
     return QRCode.toDataURL(value, {
       type: "image/png",
-      errorCorrectionLevel: "M",
-      margin: 2,
-      width: 320,
+      errorCorrectionLevel: "L",
+      margin: 4,
+      width: 640,
     });
   });
   const musixmatchTokenManager = createMusixmatchTokenManager({

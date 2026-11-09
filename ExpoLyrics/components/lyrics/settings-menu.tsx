@@ -23,7 +23,7 @@ import type { BridgeTimingDiagnostics, ConnectionStatus, LyricLine } from "@/typ
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { saveBridgeSettings } from "@/lib/bridge-settings";
 import { bridgeClient } from "@/lib/bridge-client";
-import { isValidBridgeKey, parseBridgeWebSocketUrl } from "@/lib/network";
+import { isValidBridgeKey, readPairingCode } from "@/lib/network";
 import { MotionPressable as Pressable } from "@/components/ui/motion-pressable";
 import Animated, {
   FadeInDown,
@@ -440,9 +440,11 @@ export const SettingsMenu = memo(function SettingsMenu({
   const handleBarcodeScanned = useCallback(({ data }: { data: string }) => {
     if (scanHandled.current) return;
     try {
-      const parsed = JSON.parse(data);
-      const bridgeUrl = parseBridgeWebSocketUrl(parsed?.u);
-      const bridgeKey = String(parsed?.k || "").trim();
+      const code = readPairingCode(data);
+      // A KineSync code that cannot be used says why, at once.
+      if (code && !code.ok) { setScanError(code.reason); return; }
+      const bridgeUrl = code?.ok ? code.url : null;
+      const bridgeKey = code?.ok ? code.key : "";
       if (bridgeUrl && isValidBridgeKey(bridgeKey)) {
         scanHandled.current = true;
         if (scanFailTimer.current) {
@@ -686,6 +688,7 @@ export const SettingsMenu = memo(function SettingsMenu({
           <View style={styles.scannerModalContainer}>
             <CameraView
               style={styles.scannerCamera}
+              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
               onBarcodeScanned={handleBarcodeScanned}
             />
             <View style={styles.scannerOverlay}>

@@ -302,6 +302,25 @@
                   <div id="local-qr-canvas" class="qr-canvas"></div>
                   <p class="qr-hint">Scan with KineSync app to connect on this network</p>
                   <p class="qr-hint" id="local-qr-address"></p>
+                  <!-- Pairing without the camera: the same address and key as text. -->
+                  <div class="pair-manual">
+                    <p class="qr-hint">Can't scan it? In the KineSync app open Bridge settings and paste the pairing code into the Bridge URL field (it fills in the key too), or enter the address and key.</p>
+                    <div class="pair-row">
+                      <span class="pair-label">Pairing code</span>
+                      <code class="pair-value" id="local-pair-code"></code>
+                      <button type="button" class="copy-btn" data-copy-from="local-pair-code" aria-label="Copy pairing code" title="Copy"><svg class="copy-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10" fill="none" stroke="currentColor" stroke-width="1.8"></path></svg></button>
+                    </div>
+                    <div class="pair-row">
+                      <span class="pair-label">Address</span>
+                      <code class="pair-value" id="local-pair-address"></code>
+                      <button type="button" class="copy-btn" data-copy-from="local-pair-address" aria-label="Copy bridge address" title="Copy"><svg class="copy-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10" fill="none" stroke="currentColor" stroke-width="1.8"></path></svg></button>
+                    </div>
+                    <div class="pair-row">
+                      <span class="pair-label">Key</span>
+                      <code class="pair-value" id="local-pair-key"></code>
+                      <button type="button" class="copy-btn" data-copy-from="local-pair-key" aria-label="Copy bridge key" title="Copy"><svg class="copy-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10" fill="none" stroke="currentColor" stroke-width="1.8"></path></svg></button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1904,11 +1923,13 @@
         // The phone must reach this address; a wrong adapter shows here.
         const addressLine = document.getElementById('local-qr-address');
         if (addressLine) addressLine.textContent = `Address in this code: ${url}`;
-        void renderPairingQr(
-          localQrCanvas,
-          JSON.stringify({ u: url, k: key }),
-          'Local bridge pairing QR code',
-        );
+        const pairing = JSON.stringify({ u: url, k: key });
+        // The same, as text to copy or type (the app's Bridge URL field takes the whole code).
+        const setText = (id, text) => { const node = document.getElementById(id); if (node && node.textContent !== text) node.textContent = text; };
+        setText('local-pair-code', pairing);
+        setText('local-pair-address', url);
+        setText('local-pair-key', key);
+        void renderPairingQr(localQrCanvas, pairing, 'Local bridge pairing QR code');
       };
 
       if (toggleQrButton) {

@@ -39,7 +39,7 @@ import {
   extractHost,
   isPrivateIpv4,
   isValidBridgeKey,
-  parseBridgeWebSocketUrl,
+  readPairingCode,
 } from "@/lib/network";
 import { useSpotifySessionStore } from "@/store/spotify-session-store";
 import { usePlaybackStore } from "@/store/playback-store";
@@ -312,9 +312,11 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
     ({ data }: { data: string }) => {
       if (scanHandled.current) return;
       try {
-        const parsed = JSON.parse(data);
-        const bridgeUrl = parseBridgeWebSocketUrl(parsed?.u);
-        const bridgeKey = String(parsed?.k || "").trim();
+        const code = readPairingCode(data);
+        // A KineSync code that cannot be used says why, at once.
+        if (code && !code.ok) { setScanError(code.reason); return; }
+        const bridgeUrl = code?.ok ? code.url : null;
+        const bridgeKey = code?.ok ? code.key : "";
         if (bridgeUrl && isValidBridgeKey(bridgeKey)) {
           scanHandled.current = true;
           if (scanFailTimer.current) {
@@ -757,7 +759,8 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
             <View style={styles.scannerModalContainer}>
               <CameraView
                 style={styles.scannerCamera}
-                onBarcodeScanned={handleBarcodeScanned}
+                barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={handleBarcodeScanned}
               />
               <View style={styles.scannerOverlay}>
                 <View style={styles.scannerFrame} />

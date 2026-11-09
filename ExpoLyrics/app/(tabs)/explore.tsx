@@ -30,7 +30,7 @@ import { clearMobileLyricsCache } from '@/lib/mobile-lyrics-client';
 import { usePlaybackStore } from '@/store/playback-store';
 import type { ConnectionStatus } from '@/types/bridge';
 import { requestShowOnboarding } from '@/providers/bridge-provider';
-import { isValidBridgeKey, parseBridgeWebSocketUrl } from '@/lib/network';
+import { isValidBridgeKey, parseBridgeWebSocketUrl, readPairingCode } from '@/lib/network';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { SpotifyLoginWebView } from '@/components/spotify-login-webview';
@@ -260,6 +260,19 @@ export default function BridgeSettingsScreen() {
     [keyInput, setHandshakeKey, setPlaybackModeStore, setServerUrl, urlInput],
   );
 
+  /**
+   * The URL field also takes the Desktop Bridge's whole pairing code (shown
+   * under its QR code as text): it fills in the address and the key at once.
+   */
+  const changeUrlInput = useCallback((text: string) => {
+    const code = readPairingCode(text);
+    if (!code) { setUrlInput(text); return; }
+    if (!code.ok) { setUrlInput(text); setBridgeSaveError(code.reason); return; }
+    setUrlInput(code.url);
+    setKeyInput(code.key);
+    setBridgeSaveError('');
+  }, []);
+
   const saveAndReconnect = useCallback(async () => {
     const url = parseBridgeWebSocketUrl(urlInput);
     const key = keyInput.trim();
@@ -343,9 +356,11 @@ export default function BridgeSettingsScreen() {
     ({ data }: { data: string }) => {
       if (scanHandledRef.current) return;
       try {
-        const parsed = JSON.parse(data) as { u?: string; k?: string };
-        const bridgeUrl = parseBridgeWebSocketUrl(parsed?.u);
-        const bridgeKey = String(parsed?.k || '').trim();
+        const code = readPairingCode(data);
+        // A KineSync code that cannot be used says why, at once.
+        if (code && !code.ok) { setScanError(code.reason); return; }
+        const bridgeUrl = code?.ok ? code.url : null;
+        const bridgeKey = code?.ok ? code.key : '';
         if (bridgeUrl && isValidBridgeKey(bridgeKey)) {
           scanHandledRef.current = true;
           setScanError('');
@@ -547,14 +562,14 @@ export default function BridgeSettingsScreen() {
                 <FieldRow
                   label="WebSocket URL"
                   value={urlInput}
-                  onChangeText={setUrlInput}
-                  placeholder="ws://192.168.x.x:3001 or wss://relay/bridge/id"
+                  onChangeText={changeUrlInput}
+                  placeholder="ws://192.168.x.x:3001, or paste the pairing code"
                 />
                 <FieldRow
                   label="Handshake Key"
                   value={keyInput}
                   onChangeText={setKeyInput}
-                  placeholder="Scan the desktop pairing QR"
+                  placeholder="Scan the pairing QR, or copy Key from the PC"
                 />
                 <Pressable
                   style={({ pressed }) => [
@@ -860,7 +875,8 @@ export default function BridgeSettingsScreen() {
         visible={scannerOpen}
         onRequestClose={() => setScannerOpen(false)}>
         <View style={styles.scannerModal}>
-          <CameraView style={styles.scannerCamera} onBarcodeScanned={handleBarcodeScanned} />
+          <CameraView style={styles.scannerCamera} barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+              onBarcodeScanned={handleBarcodeScanned} />
           <View style={styles.scannerOverlay}>
             <View style={styles.scannerFrame} />
             <Text style={styles.scannerInstruction}>

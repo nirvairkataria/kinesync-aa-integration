@@ -23,7 +23,10 @@ export function isPrivateIpv4(host: string) {
   }
   const [a, b] = octets;
   return (
-    a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    // Carrier-grade NAT and VPN overlays such as Tailscale (100.64.0.0/10), and
+    // link-local addresses a PC gets on a direct connection (169.254.0.0/16).
+    (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254)
   );
 }
 
@@ -69,4 +72,35 @@ export function isValidBridgeKey(value: unknown): value is string {
     !['password123', 'password', 'changeme', 'change-me', 'bridge-key', 'default', 'kinesync', 'secret', 'test'].includes(lower) &&
     !/^(.)(\1){15,}$/.test(key)
   );
+}
+
+export type PairingCode =
+  | { ok: true; url: string; key: string }
+  | { ok: false; reason: string };
+
+/**
+ * The Desktop Bridge pairing code, from its QR code or pasted as text:
+ * {"u":"ws://192.168.1.20:3001","k":"..."}. Not a pairing code: null. A
+ * pairing code that cannot be used: the reason, to show the user.
+ */
+export function readPairingCode(text: unknown): PairingCode | null {
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (!raw.startsWith('{')) return null;
+  let parsed: { u?: unknown; k?: unknown };
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || (parsed.u === undefined && parsed.k === undefined)) return null;
+  const url = parseBridgeWebSocketUrl(parsed.u);
+  const key = typeof parsed.k === 'string' ? parsed.k.trim() : '';
+  if (!url) {
+    const address = typeof parsed.u === 'string' ? parsed.u : '';
+    return { ok: false, reason: address.startsWith('ws://')
+      ? `The address in this code (${address}) is not on a local network. Show the pairing code again on the PC, or use the relay.`
+      : 'The address in this code is not a bridge address.' };
+  }
+  if (!isValidBridgeKey(key)) return { ok: false, reason: 'The key in this code is not valid. Show a new pairing code on the PC.' };
+  return { ok: true, url, key };
 }
