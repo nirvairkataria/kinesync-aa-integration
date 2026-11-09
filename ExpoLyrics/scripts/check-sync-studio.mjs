@@ -661,5 +661,6 @@ assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor
 await import('./check-script-display.mjs');
 await import('./check-lrc-export.mjs');
 await import('./check-pairing-code.mjs');
+await import('./check-line-hold.mjs');
 
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs.');

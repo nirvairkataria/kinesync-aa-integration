@@ -8,6 +8,8 @@ KineSync supports local vault lyrics and online providers including lrc.red, Spi
 
 Among online providers, `lrc-red-karaoke` has the highest priority, above `spicy-lyrics-syllable`. `lrc-red-line` ranks immediately above `spicy-lyrics-line`, below all karaoke sources. Existing local vault lookup still runs first. lrc.red can also be selected explicitly in the source picker.
 
+Many lrc.red syncs end a line when its last word ends, even while the singer still holds it, so the line used to dim and the lyrics scrolled on before the next line started. On the phone, **Hold lrc.red lines** in the lyrics settings menu (on by default) keeps such a line lit and in place until the next line starts, when the gap is shorter than an instrumental break (3 s). Longer gaps still show the break as before. Only the line's end moves, so every word keeps its own timing. This changes what is shown only. The lyrics in the vault and exports keep lrc.red's timing (`ExpoLyrics/lib/line-hold/`).
+
 ## Spicy Lyrics
 
 Use a publishable `sl_pk_` client key from the [Spicy developer dashboard](https://developers.spicylyrics.org/dashboard). Enter it in Desktop Bridge's Lyrics Sources settings or the mobile app's Advanced lyrics settings. Never embed an `sl_sk_` server key. Spotify credentials are not sent to the Spicy API.

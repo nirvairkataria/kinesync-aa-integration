@@ -19,6 +19,7 @@ import type { PlaybackMode } from "@/lib/playback-source";
 import type { LyricsSourcePreference } from "@/lib/lyrics-sync";
 import { usePlaybackStore, type LyricsStyle } from "@/store/playback-store";
 import { setBilingualMode, useBilingualMode, useScriptDisplayStatus, type BilingualMode } from "@/lib/script-display/setting";
+import { setHoldLrcRedLines, useHoldLrcRedLines } from "@/lib/line-hold/setting";
 import type { BridgeTimingDiagnostics, ConnectionStatus, LyricLine } from "@/types/bridge";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { saveBridgeSettings } from "@/lib/bridge-settings";
@@ -504,6 +505,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   const insets = useSafeAreaInsets();
   const isLandscape = width > height;
   const bilingualMode = useBilingualMode();
+  const holdLrcRedLines = useHoldLrcRedLines();
   const bilingualStatus = useScriptDisplayStatus();
   const landscapeOverlayStyle = isLandscape
     ? {
@@ -624,6 +626,18 @@ export const SettingsMenu = memo(function SettingsMenu({
                   ))}
                 </View>
                 {bilingualMode !== "original" && bilingualStatus ? <Text style={styles.rendererDescription}>{bilingualStatus}</Text> : null}
+              </MenuSection>
+
+              <MenuSection title="Hold lrc.red lines">
+                <View style={[styles.sourceGrid, isLandscape && styles.sourceGridLandscape]}>
+                  <SourceChip icon="pause-outline" label="On" active={holdLrcRedLines}
+                    onPress={() => setHoldLrcRedLines(true)} compact={isLandscape} />
+                  <SourceChip icon="play-skip-forward-outline" label="Off" active={!holdLrcRedLines}
+                    onPress={() => setHoldLrcRedLines(false)} compact={isLandscape} />
+                </View>
+                <Text style={styles.rendererDescription}>
+                  lrc.red lines stay lit until the next line starts, instead of moving on as the last word ends. Instrumental breaks are unchanged.
+                </Text>
               </MenuSection>
 
               <MenuSection title="Connection">
