@@ -191,7 +191,11 @@ function checkInstalledMeasurementLifecycle() {
   ref = undefined;
   useFrameCallback(callback, true); effect(); assert.equal(active, true);
   useFrameCallback(callback, true); effect(); assert.equal(active, true);
-  for (const revision of ['cee7439', '3e2ba41', '9b6ee5c', 'c0c27dc', 'b6dd6eb', 'WORKTREE']) {
+  // Historical revisions of artwork-background.tsx reachable in a full clone:
+  // e9abf50/cee7439/9b6ee5c pass an explicit renderSize (no measurement),
+  // b6dd6eb gates onSize on visibility (hidden-first measurement stranded),
+  // 9317bfc and later always measure.
+  for (const revision of ['e9abf50', 'cee7439', '9b6ee5c', 'b6dd6eb', '9317bfc', 'WORKTREE']) {
     const source = revision === 'WORKTREE' ? fs.readFileSync(path.join(root, 'components/lyrics/artwork-background.tsx'), 'utf8')
       : execFileSync('git', ['show', `${revision}:ExpoLyrics/components/lyrics/artwork-background.tsx`], { cwd: root, encoding: 'utf8' });
     for (const fast of [false, true]) {
@@ -202,7 +206,7 @@ function checkInstalledMeasurementLifecycle() {
       useFrameCallback(callback, measured && !conditional); effect();
       useFrameCallback(callback, measured); effect();
       const stranded = measured && !active;
-      assert.equal(stranded, ['c0c27dc', 'b6dd6eb'].includes(revision));
+      assert.equal(stranded, revision === 'b6dd6eb', `Unexpected measurement state for ${revision}`);
       console.log(`Background source/hook matrix ${revision} Fast${fast ? 'ON' : 'OFF'}: ${stranded ? 'hidden-first measurement stranded' : measured ? 'measurement active' : 'explicit renderSize (no measurement dependency)'}`);
     }
   }
