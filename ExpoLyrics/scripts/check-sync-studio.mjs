@@ -663,4 +663,19 @@ await import('./check-lrc-export.mjs');
 await import('./check-pairing-code.mjs');
 await import('./check-line-hold.mjs');
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs.');
+// Tap mode: the unit Start or Commit starts next stays underlined while another is blue.
+{
+  const pad = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/word-pad.tsx'), 'utf8');
+  assert.match(pad, /const upcoming = tap && focus == null && index === next;/, 'the next unit is underlined even while one is being sung');
+  // The preview plays at normal speed, and going back to syncing restores the speed set for it.
+  assert.match(screenSource, /editRate\.current = current \? current\.rate : null;\s+if \(current && current\.rate !== 1\) setLocalRate\(1\);/);
+  assert.match(screenSource, /if \(rate != null && rate !== 1 && useLocalAudio\.getState\(\)\.local\) setLocalRate\(rate\);/);
+  // Preview fixes replay the line, and the fix buttons stay on it during the lead-in.
+  for (const label of ['Line −50', 'Line \\+50', '1st word −50', '1st word \\+50']) {
+    assert.match(screenSource, new RegExp(`label="${label}" onPress=\\{\\(\\) => nudgeAndReplay\\(playingRow,`), label);
+  }
+  assert.match(screenSource, /apply\(change\);\s+setFixRow\(row\);\s+goTo\(row, true\);/);
+  assert.match(screenSource, /fixRow != null && project\.lines\[fixRow\] && nowRow <= fixRow \? fixRow : nowRow/);
+}
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs, next-unit underline, preview speed and fix replays.');

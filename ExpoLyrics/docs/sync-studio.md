@@ -24,7 +24,12 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    **Start** (F) starts the next word, **Commit** (G) ends the word being sung
    and starts the next one at once, **End** (H) ends the word being sung,
    leaving a gap before the next one. The line above the keys shows synced
-   words green and the word being sung blue. The last word stays blue until
+   words green and the word being sung blue, and underlines the next word,
+   the one Start or Commit starts (it stays underlined while another word is
+   blue). Start and Commit are the same key except on a line's last word and
+   on a word picked to fix. With no word blue, either one just starts the
+   underlined word, so Commit on a new line's first word, after End on the
+   line before, acts as Start. The last word stays blue until
    you end it: Commit (or Start) ends it and starts the next line's first word
    at the same moment, so one tap per word carries through a verse. If that
    next line was already synced, one Undo brings its old timing back and keeps
@@ -65,7 +70,9 @@ instrumental break can be re-tapped too.
 
 In the preview, the line playing can be nudged ±50 ms, its first word alone
 ±50 ms (slide syncs often catch it late), or marked to fix: marked lines show
-red in the editor until they are synced again.
+red in the editor until they are synced again. Each nudge replays the line
+from just before it, so you hear the change at once, and the buttons stay on
+that line while it replays.
 
 Tap mode has a "Restart line" button that clears the line and replays it
 from 0.5 s before, and "Syllables" (also in the line menu as "Split
@@ -155,7 +162,7 @@ is kept on the device.
 Taps use the song position KineSync follows (Spotify via the detector or
 notification access, or the desktop bridge). Settings has a tap delay
 correction, the rewind length, and an option to play an audio file of the
-song instead, which gives exact positions and a speed setting from 0.25× to 1.5× (tap the speed button by the file name to show or hide the slider, 0.05 steps, 1× resets). The file is
+song instead, which gives exact positions and a speed setting from 0.25× to 1.5× (tap the speed button by the file name to show or hide the slider, 0.05 steps, 1× resets). The preview plays at normal speed, and going back to syncing puts the speed you set back. The file is
 played with `expo-video`, which KineSync already ships.
 
 ## Output

@@ -38,7 +38,7 @@ const KEYS = [
 /**
  * The current line, big, with each unit (word or syllable, shown as some·thing)
  * green once synced and blue while it is being synced. Tap mode: three keys,
- * Start, Commit and End. Slide mode: hold the bar and slide right; the
+ * Start, Commit and End; the underlined unit is the one Start or Commit starts. Slide mode: hold the bar and slide right; the
  * highlighter lights the line letter by letter and each unit is synced as its
  * last letter lights up.
  */
@@ -91,7 +91,9 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
   const text = <Text allowFontScaling={false} style={[styles.line, { fontSize, lineHeight: fontSize * 1.35 }, line.background && styles.adLib]}>
     {line.words.map((word, index) => {
       // Tap mode: a unit being sung is blue, a picked one is outlined in gold,
-      // and the next one to start is underlined. Tapping a unit picks it to resync.
+      // and the next one to start is underlined, also while one is blue: Start
+      // or Commit starts the underlined one (and ends the blue one).
+      // Tapping a unit picks it to resync.
       const tap = method === 'tap' && lit == null;
       const pick = tap && onPickUnit ? () => onPickUnit(index) : undefined;
       const singing = word.start != null && word.end == null;
@@ -101,7 +103,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
         </Text>;
       }
       const count = litFor(index);
-      const upcoming = tap && focus == null && open < 0 && index === next;
+      const upcoming = tap && focus == null && index === next;
       return <Text key={index} onPress={pick} suppressHighlighting>
         {count ? <Text style={styles.lit}>{chars[index].slice(0, count).join('')}</Text> : null}
         <Text style={upcoming ? styles.next : undefined}>{chars[index].slice(count).join('')}</Text>
@@ -119,7 +121,9 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
   const hint = method === 'swipe'
     ? 'Hold the bar and slide right as the words are sung. The shaded start syncs nothing; slide back to redo words; let go early to retry.'
     : done ? 'Already synced. Start or Commit syncs it again from the first word.'
-      : open >= 0 ? `Singing “${line.words[open].text.trim()}”: Commit when the next one starts, End if there is a pause.`
+      : open >= 0 ? (next >= 0
+        ? `Singing “${line.words[open].text.trim()}”: Commit when “${line.words[next].text.trim()}” starts (it is underlined), End if there is a pause first.`
+        : `Singing “${line.words[open].text.trim()}”, the last word: End when it ends, or Commit if the next line starts right away.`)
         : next < 0 ? 'End when the line ends.' : `Start when “${line.words[next].text.trim()}” starts.`;
 
   return <View style={styles.pad}>

@@ -9,7 +9,7 @@ import {
   nextIndexToSync, nextUntimedWord, nextWordRow, openUnit, pasteLineAfter, previousLeadIndex, progress, restartUnit, rowStart, rowWindows,
   swipeEnterWord, swipeFinish, swipeRetreat, tapEnd, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
-import { closeLocalAudio, playSong, seekSong, songIsPlaying, songPositionMs, useLocalAudio } from '@/lib/sync-studio/playback';
+import { closeLocalAudio, playSong, seekSong, setLocalRate, songIsPlaying, songPositionMs, useLocalAudio } from '@/lib/sync-studio/playback';
 import { usePlaybackStore } from '@/store/playback-store';
 
 /**
@@ -106,10 +106,23 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(timer); }, [notice]);
 
   /** Back from the preview: the editor opens on the line playing now. */
+  /** The local audio file's speed while syncing: the preview plays at normal speed, and syncing gets it back. */
+  const editRate = useRef<number | null>(null);
+  /** Open the preview, at normal speed. */
+  const openPreview = useCallback(() => {
+    const current = useLocalAudio.getState().local;
+    editRate.current = current ? current.rate : null;
+    if (current && current.rate !== 1) setLocalRate(1);
+    setMode('preview');
+  }, []);
   const backToEdit = useCallback(() => {
     const current = projectRef.current;
     const playing = current ? lineAtTime(current, songPositionMs()) : -1;
     if (playing >= 0) { moveCursor(playing); onShowRow?.(playing); }
+    // The speed set for syncing comes back (unless the file was closed or changed since).
+    const rate = editRate.current;
+    editRate.current = null;
+    if (rate != null && rate !== 1 && useLocalAudio.getState().local) setLocalRate(rate);
     setMode('edit');
   }, [moveCursor, onShowRow, projectRef]);
 
@@ -393,7 +406,7 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
     studio, project, projectRef, apply, settings,
     stage, setStage, cursor, cursorRef, moveCursor, focus, pickUnit, dropFocus, mode, setMode,
     notice, setNotice, clip, position, isPlaying, local, spotifyMatch, match,
-    openProject, backToEdit, goTo, advanceWords,
+    openProject, openPreview, backToEdit, goTo, advanceWords,
     tapLineStart, tapPause, copyLine, cutLine, pasteLine,
     tapStartKey, tapCommitKey, tapEndKey, tapInstrumental, restartTapLine,
     swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd,

@@ -43,8 +43,8 @@ export default function SyncStudioScreen() {
   const onShowRow = useCallback((index: number) => { pendingScroll.current = index; }, []);
   const session = useStudioSession({ onShowRow });
   const {
-    studio, project, projectRef, apply, settings, stage, setStage, cursor, moveCursor, focus, pickUnit, mode, setMode,
-    notice, setNotice, clip, position, isPlaying, local, match, openProject, backToEdit, goTo, advanceWords,
+    studio, project, projectRef, apply, settings, stage, setStage, cursor, moveCursor, focus, pickUnit, mode,
+    notice, setNotice, clip, position, isPlaying, local, match, openProject, openPreview, backToEdit, goTo, advanceWords,
     tapLineStart, tapPause, copyLine, cutLine, pasteLine, tapStartKey, tapCommitKey, tapEndKey, tapInstrumental, restartTapLine,
     swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd, lyrics, windows, stats, saveToVault, exportLyrics,
   } = session;
@@ -64,6 +64,12 @@ export default function SyncStudioScreen() {
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** The TTML / LRC export sheet. */
   const [exportOpen, setExportOpen] = useState(false);
+  /**
+   * Preview: the line just nudged. Its replay starts a little before it, while
+   * the line before still plays, so the fix buttons stay on it until playback
+   * moves past it.
+   */
+  const [fixRow, setFixRow] = useState<number | null>(null);
   const tapKeys = stage === 'words' && settings.wordMethod === 'tap';
   const listRef = useRef<ScrollView>(null);
   const rowY = useRef<number[]>([]);
@@ -157,8 +163,15 @@ export default function SyncStudioScreen() {
   }
 
   const current = project.lines[cursor];
-  const playingRow = lineAtTime(project, position);
+  const nowRow = lineAtTime(project, position);
+  const playingRow = fixRow != null && project.lines[fixRow] && nowRow <= fixRow ? fixRow : nowRow;
   const playingLine = playingRow >= 0 ? project.lines[playingRow] : null;
+  /** Preview fixes: change the line, then hear it again from just before it. */
+  const nudgeAndReplay = (row: number, change: (p: StudioProject) => StudioProject) => {
+    apply(change);
+    setFixRow(row);
+    goTo(row, true);
+  };
   const unsynced = project.lines.filter((row) => rowStart(row) == null).length;
 
   return <View style={styles.screen}><SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
@@ -180,8 +193,8 @@ export default function SyncStudioScreen() {
     {mode === 'preview' ? <View style={styles.flex}>
       <View style={styles.preview}>
         {lyricsStyle === 'amll'
-          ? <NativeAmllLyricsView overrideLyrics={lyrics} clockAnchor={local?.anchor} tapToSeekEnabled onLinePress={(line) => { seekSong(line.lineStartTime); playSong(); }} />
-          : <NativeSpicyLyricsView overrideLyrics={lyrics} clockAnchor={local?.anchor} tapToSeekEnabled onLinePress={(line) => { seekSong(line.lineStartTime); playSong(); }} />}
+          ? <NativeAmllLyricsView overrideLyrics={lyrics} clockAnchor={local?.anchor} tapToSeekEnabled onLinePress={(line) => { setFixRow(null); seekSong(line.lineStartTime); playSong(); }} />
+          : <NativeSpicyLyricsView overrideLyrics={lyrics} clockAnchor={local?.anchor} tapToSeekEnabled onLinePress={(line) => { setFixRow(null); seekSong(line.lineStartTime); playSong(); }} />}
       </View>
       <View style={styles.dock}>
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
@@ -189,11 +202,11 @@ export default function SyncStudioScreen() {
         {playingLine && playingRow >= 0 ? <View style={styles.fixBox}>
           <Text style={styles.dockHint} numberOfLines={1}>Now: {playingLine.instrumental ? '♪ Instrumental' : lineText(playingLine)}</Text>
           <View style={styles.row}>
-            <Chip label="Line −50" onPress={() => apply((p) => shiftLine(p, playingRow, -50))} />
-            <Chip label="Line +50" onPress={() => apply((p) => shiftLine(p, playingRow, 50))} />
+            <Chip label="Line −50" onPress={() => nudgeAndReplay(playingRow, (p) => shiftLine(p, playingRow, -50))} />
+            <Chip label="Line +50" onPress={() => nudgeAndReplay(playingRow, (p) => shiftLine(p, playingRow, 50))} />
             {playingLine.words[0]?.start != null ? <>
-              <Chip label="1st word −50" onPress={() => apply((p) => nudgeFirstWord(p, playingRow, -50))} />
-              <Chip label="1st word +50" onPress={() => apply((p) => nudgeFirstWord(p, playingRow, 50))} />
+              <Chip label="1st word −50" onPress={() => nudgeAndReplay(playingRow, (p) => nudgeFirstWord(p, playingRow, -50))} />
+              <Chip label="1st word +50" onPress={() => nudgeAndReplay(playingRow, (p) => nudgeFirstWord(p, playingRow, 50))} />
             </> : null}
             <Button style={[styles.chip, styles.toggle, playingLine.flagged && styles.chipFlagged]}
               onPress={() => apply((p) => setFlagged(p, playingRow, !playingLine.flagged))}>
@@ -232,7 +245,7 @@ export default function SyncStudioScreen() {
           <Ionicons name="timer-outline" size={14} color={Design.text} />
           <Text style={styles.chipText}>Lead-in {(settings.leadInMs / 1000).toFixed(2)} s</Text>
         </Button>
-        <Button style={styles.previewButton} onPress={() => { setLocalRate(1); setMode('preview'); }} accessibilityLabel="Preview">
+        <Button style={styles.previewButton} onPress={() => { setFixRow(null); openPreview(); }} accessibilityLabel="Preview">
           <Ionicons name="eye-outline" size={18} color={Design.accentInk} /><Text style={styles.previewText}>Preview</Text>
         </Button>
       </View>
