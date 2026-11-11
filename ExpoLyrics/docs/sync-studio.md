@@ -26,7 +26,8 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    leaving a gap before the next one. The line above the keys shows synced
    words green and the word being sung blue, and underlines the next word,
    the one Start or Commit starts (it stays underlined while another word is
-   blue). Start and Commit are the same key except on a line's last word and
+   blue). A line of text under it says what is happening ("Singing
+   “night”: Commit when “falls” starts, End if there is a pause first"). Start and Commit are the same key except on a line's last word and
    on a word picked to fix. With no word blue, either one just starts the
    underlined word, so Commit on a new line's first word, after End on the
    line before, acts as Start. The last word stays blue until

@@ -667,6 +667,7 @@ await import('./check-line-hold.mjs');
 {
   const pad = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/word-pad.tsx'), 'utf8');
   assert.match(pad, /const upcoming = tap && focus == null && index === next;/, 'the next unit is underlined even while one is being sung');
+  assert.match(pad, /<Text style=\{styles\.hint\}[^>]*>\{hint\}<\/Text>\s+<View style=\{styles\.keys\}>/, 'tap mode shows the hint above the keys');
   // The preview plays at normal speed, and going back to syncing restores the speed set for it.
   assert.match(screenSource, /editRate\.current = current \? current\.rate : null;\s+if \(current && current\.rate !== 1\) setLocalRate\(1\);/);
   assert.match(screenSource, /if \(rate != null && rate !== 1 && useLocalAudio\.getState\(\)\.local\) setLocalRate\(rate\);/);

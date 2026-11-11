@@ -117,14 +117,19 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
   // Between passes the puck waits at the start, ready for the next try.
   const position = lit != null ? puck.position : 0;
   const lineAt = (fraction: number) => free + (1 - free) * fraction;
-  // Spoken by screen readers only; the pad itself is self-explanatory.
+  // Tap mode shows it under the line (which word is being sung, which one Start
+  // or Commit starts next); screen readers get it in both modes.
   const hint = method === 'swipe'
     ? 'Hold the bar and slide right as the words are sung. The shaded start syncs nothing; slide back to redo words; let go early to retry.'
+    : focus != null && line.words[focus]
+      ? (line.words[focus].start != null && line.words[focus].end == null
+        ? `Fixing “${line.words[focus].text.trim()}”: Commit or End when it ends. Tap it to let go.`
+        : `Fixing “${line.words[focus].text.trim()}”: Start when it starts. Tap it to let go.`)
     : done ? 'Already synced. Start or Commit syncs it again from the first word.'
       : open >= 0 ? (next >= 0
         ? `Singing “${line.words[open].text.trim()}”: Commit when “${line.words[next].text.trim()}” starts (it is underlined), End if there is a pause first.`
         : `Singing “${line.words[open].text.trim()}”, the last word: End when it ends, or Commit if the next line starts right away.`)
-        : next < 0 ? 'End when the line ends.' : `Start when “${line.words[next].text.trim()}” starts.`;
+        : next < 0 ? 'End when the line ends.' : `Start (or Commit) when “${line.words[next].text.trim()}” starts.`;
 
   return <View style={styles.pad}>
     {line.background ? <Text style={styles.badge}>AD-LIB</Text> : null}
@@ -143,6 +148,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
       </GestureDetector>
     </> : <>
       <View style={styles.surface} accessible accessibilityLabel={hint}>{text}</View>
+      <Text style={styles.hint} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{hint}</Text>
       <View style={styles.keys}>
         {KEYS.map(({ key, label, hint: keyHint }) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}: ${keyHint}`}
           onPressIn={key === 'F' ? onStart : key === 'G' ? onCommit : onEnd}
@@ -157,6 +163,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
 
 const styles = StyleSheet.create({
   pad: { gap: 8 },
+  hint: { color: Design.muted, fontSize: 13, textAlign: 'center' },
   badge: { alignSelf: 'flex-start', color: Design.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.2,
     paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(168,240,207,0.12)' },
   surface: { minHeight: 64, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'center',
