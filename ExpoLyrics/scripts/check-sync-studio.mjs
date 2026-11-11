@@ -532,6 +532,8 @@ assert.equal(copiedSplit.project.lines[4].words[1].joinNext, true);
 const dotted = (text) => { const letters = SW.characters(text); let out = ''; let from = 0;
   for (const at of SY.guessBreaks(text, /[\u0900-\u097F]/u.test(text) ? 'hi' : 'en')) { out += `${letters.slice(from, at).join('')}·`; from = at; } return out + letters.slice(from).join(''); };
 for (const [word, expected] of [['something', 'some·thing'], ['beautiful,', 'beau·ti·ful,'], ['singing', 'sing·ing'], ['thing', 'thing'],
+  // A hyphen always splits, then each piece is guessed on its own.
+  ['b-b-b-beg', 'b-·b-·b-·beg'], ['well-known', 'well-·known'], ['self-destruction,', 'self-·de·struc·tion,'], ['oh-oh', 'oh-·oh'],
   ['tonight', 'to·night'], ['somebody', 'some·bo·dy'], ['little', 'lit·tle'], ["baby's", "ba·by's"], ['love', 'love'], ['(yeah', '(yeah'],
   ['दिल', 'दिल'], ['प्यार', 'प्यार'], ['समझना', 'स·मझ·ना'], ['जानता', 'जान·ता'], ['कहानी', 'क·हा·नी'], ['इश्क़', 'इश्क़'], ['हुए।', 'हु·ए।']]) {
   assert.equal(dotted(word), expected, `guess for ${word}`);

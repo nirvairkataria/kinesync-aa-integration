@@ -90,7 +90,10 @@ unless you tick "Include lines already split differently".
 "Guess this line" and "Whole song" (in the Syllables menu) split words for
 you, offline, in the language picked under "Guess in" (remembered). Each
 language only touches words in its own script, so a mixed song is done one
-language at a time (for example Hindi, then English). Languages:
+language at a time (for example Hindi, then English). In every language a
+hyphen always splits, and each piece is then guessed on its own:
+b-b-b-beg becomes b-·b-·b-·beg, self-destruction becomes self-·de·struc·tion.
+Languages:
 - English: the US English TeX hyphenation patterns (the `hyphen` package,
   ISC) for dependable breaks, then spelling rules up to the syllable count
   from the `syllable` package (MIT): sing·ing, some·bo·dy.

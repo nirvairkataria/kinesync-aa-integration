@@ -207,6 +207,9 @@ const SCRIPT: Record<SyllableLanguage, RegExp> = {
  * language. Punctuation around the word is kept out; a word with letters of
  * another script is left alone.
  */
+/** Hyphens that join a word (the plain one and Unicode's hyphen). */
+const HYPHEN = /^[-\u2010]$/u;
+
 export function guessBreaks(text: string, language: SyllableLanguage = 'en'): number[] {
   const letters = characters(text);
   const isLetter = (unit: string) => SCRIPT[language].test(unit);
@@ -216,8 +219,21 @@ export function guessBreaks(text: string, language: SyllableLanguage = 'en'): nu
   while (end > lead && !isLetter(letters[end - 1])) end -= 1;
   const core = letters.slice(lead, end);
   // Apostrophes and hyphens may sit inside a word (baby's, aujourd'hui); anything else means it is not this language.
-  if (!core.every((unit) => isLetter(unit) || /^['’-]$/u.test(unit))) return [];
+  if (!core.every((unit) => isLetter(unit) || /^['’\-\u2010]$/u.test(unit))) return [];
   if (letters.slice(0, lead).some((unit) => /\p{L}/u.test(unit)) || letters.slice(end).some((unit) => /\p{L}/u.test(unit))) return [];
+  // A hyphen always splits: b-b-b-beg is b- · b- · b- · beg, well-known is
+  // well- · known. Each piece is then guessed on its own.
+  const pieceStarts = core.flatMap((unit, i) => (i > 0 && HYPHEN.test(core[i - 1]) && i < core.length ? [i] : []));
+  if (pieceStarts.length) {
+    const bounds = [0, ...pieceStarts, core.length];
+    const breaks: number[] = [];
+    for (let k = 0; k < bounds.length - 1; k++) {
+      if (k > 0) breaks.push(bounds[k]);
+      const piece = core.slice(bounds[k], bounds[k + 1]).join('');
+      breaks.push(...guessBreaks(piece, language).map((at) => at + bounds[k]));
+    }
+    return [...new Set(breaks)].sort((x, y) => x - y).map((at) => at + lead);
+  }
   let breaks: number[];
   if (language === 'hi') breaks = hindiBreaks(core.join(''));
   else if (language === 'pa') breaks = punjabiBreaks(core.join(''));
