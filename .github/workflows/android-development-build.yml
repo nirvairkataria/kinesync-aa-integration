@@ -101,11 +101,26 @@ jobs:
 
       - name: Collect APK
         working-directory: ExpoLyrics
+        env:
+          TEST_KEYSTORE_BASE64: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           apk="$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)"
           test -s "${apk}"
-          cp "${apk}" KineSync-Android-dev.apk
+          # Signed with the repository's test key, so a new dev build installs
+          # over the last one; without it Gradle's debug key differs per runner.
+          if [ -n "${TEST_KEYSTORE_BASE64:-}" ]; then
+            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            build_tools="$(find "${sdk_root}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+            printf '%s' "${TEST_KEYSTORE_BASE64}" | base64 -d > test.keystore
+            "${build_tools}/apksigner" sign --ks test.keystore --ks-pass pass:android \
+              --ks-key-alias kinesync-test --out KineSync-Android-dev.apk "${apk}"
+            "${build_tools}/apksigner" verify KineSync-Android-dev.apk
+            rm -f test.keystore
+          else
+            echo "::warning::No ANDROID_TEST_KEYSTORE_BASE64 secret: this dev build has a new signature and cannot update the installed one (see docs/development-build.md)."
+            cp "${apk}" KineSync-Android-dev.apk
+          fi
           sha256sum KineSync-Android-dev.apk > KineSync-Android-dev.apk.sha256
           # Updates load only into a build with the same runtime version.
           runtime="$(npx expo-updates runtimeversion:resolve --platform android | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0)).runtimeVersion)")"

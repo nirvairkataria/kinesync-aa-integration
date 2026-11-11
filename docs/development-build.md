@@ -32,6 +32,15 @@ update.
    add it as the repository **secret** `EXPO_TOKEN`.
 3. Run **Actions > Android development build > Run workflow** and install
    `KineSync-Android-dev.apk` from the run's artifacts.
+4. Optional, so each new APK installs over the last one instead of needing an
+   uninstall: add a test signing key as the repository **secret**
+   `ANDROID_TEST_KEYSTORE_BASE64`. Make it once with
+   `keytool -genkeypair -keystore test.keystore -storetype PKCS12 -storepass android -keypass android -alias kinesync-test -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=KineSync test build"`,
+   then paste the output of `base64 -w0 test.keystore` as the secret's value.
+   Both the development build and the test APK are then signed with it.
+   Keep the key private (never commit it): anyone with it can make an APK that
+   installs over yours. Android only updates an app signed with the same key,
+   so the first APK signed with it still replaces the old one by uninstalling.
 
 ## Getting a change onto the phone
 
