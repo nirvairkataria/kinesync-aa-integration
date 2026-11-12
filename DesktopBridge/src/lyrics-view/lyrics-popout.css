@@ -25,10 +25,9 @@ body.lyrics-popout {
   display: flex;
 }
 
-/* The header is its own row above the lyrics, as in the main window. */
+/* The header is its own row above the lyrics, as in the main window, and the
+   same size: the artwork, title, artist and album are the main window's. */
 .lyrics-popout .lv-header {
-  padding: 12px 14px 10px;
-  gap: 12px;
   /* No window frame: drag the window by its header. */
   -webkit-app-region: drag;
 }
@@ -40,24 +39,6 @@ body.lyrics-popout {
 }
 
 /* While the cursor is outside the window the buttons fade (lyrics-view.css), and the song stays. */
-
-.lyrics-popout .lv-art-wrap {
-  width: 56px;
-  height: 56px;
-  border-radius: 10px;
-}
-
-.lyrics-popout .lv-title {
-  font-size: 1.15rem;
-}
-
-.lyrics-popout .lv-artist {
-  font-size: 0.9rem;
-}
-
-.lyrics-popout .lv-album {
-  display: none;
-}
 
 .lyrics-popout .lv-tools {
   max-width: 62%;

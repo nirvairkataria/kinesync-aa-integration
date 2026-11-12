@@ -51,11 +51,24 @@
   };
   const prefs = readPrefs();
   // The pop-out is always showing; Focus belongs to the main window.
-  if (popout) {
-    // A small window starts with smaller text (A− and A+ change it, down to 0.4).
-    if (!localStorage.getItem(PREFS_KEY)) prefs.fontScale = 0.85;
-    Object.assign(prefs, { open: true, focus: false });
-  }
+  if (popout) Object.assign(prefs, { open: true, focus: false });
+
+  // One text size for the main window and the pop-out: A− and A+ in either
+  // change both. It starts as the main window's own size from before.
+  const FONT_KEY = "kinesync.lyricsView.fontScale";
+  const MIN_FONT_SCALE = 0.8;
+  const MAX_FONT_SCALE = 2.6;
+  const clampFontScale = (scale) => Math.round(Math.max(MIN_FONT_SCALE, Math.min(MAX_FONT_SCALE, Number(scale) || DEFAULT_PREFS.fontScale)) * 100) / 100;
+  const readFontScale = () => {
+    try {
+      const shared = localStorage.getItem(FONT_KEY);
+      if (shared != null) return clampFontScale(shared);
+      return clampFontScale(JSON.parse(localStorage.getItem("kinesync.lyricsView") || "{}").fontScale);
+    } catch {
+      return DEFAULT_PREFS.fontScale;
+    }
+  };
+  prefs.fontScale = readFontScale();
   const savePrefs = () => {
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -135,6 +148,8 @@
       tapToSeekEnabled: true,
       landscapeMode: false,
       fontScale: prefs.fontScale,
+      // The AMLL style keeps the phone's narrower range unless told otherwise.
+      fontScaleRange: [MIN_FONT_SCALE, MAX_FONT_SCALE],
       selectedKeys: {},
       autoFollowEnabled: state.autoFollow,
       resumeAutoFollowSignal: state.resumeSignal,
@@ -408,11 +423,19 @@
   });
 
   const setFontScale = (scale) => {
-    // A small pop-out window can go smaller still.
-    prefs.fontScale = Math.round(Math.max(popout ? 0.4 : 0.6, Math.min(1.8, scale)) * 100) / 100;
+    prefs.fontScale = clampFontScale(scale);
+    try { localStorage.setItem(FONT_KEY, String(prefs.fontScale)); } catch { /* the size still changes here */ }
     savePrefs();
     sendOptions();
   };
+  // Changed in the other window (the main window and the pop-out share their storage).
+  window.addEventListener("storage", (event) => {
+    if (event.key !== FONT_KEY) return;
+    const next = readFontScale();
+    if (next === prefs.fontScale) return;
+    prefs.fontScale = next;
+    sendOptions();
+  });
   $("lv-smaller").addEventListener("click", () => setFontScale(prefs.fontScale - 0.1));
   $("lv-larger").addEventListener("click", () => setFontScale(prefs.fontScale + 0.1));
 

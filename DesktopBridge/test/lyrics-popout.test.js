@@ -116,7 +116,20 @@ test('the main process sends lyrics to the pop-out and takes its commands', () =
   const view = src('lyrics-view/lyrics-view.js');
   const css = src('lyrics-view/lyrics-popout.css');
   assert.match(view, /const popout = document\.body\.classList\.contains\("lyrics-popout"\)/);
-  assert.match(view, /Math\.max\(popout \? 0\.4 : 0\.6/, 'smaller text in the pop-out');
-  assert.match(view, /prefs\.fontScale = 0\.85/, 'a new pop-out starts with smaller text');
+  assert.ok(!/prefs\.fontScale = 0\.85/.test(view), 'the pop-out no longer starts with smaller text');
+  assert.match(view, /const FONT_KEY = "kinesync\.lyricsView\.fontScale";/, 'one text size for both windows');
+  assert.match(view, /window\.addEventListener\("storage", \(event\) => \{\s+if \(event\.key !== FONT_KEY\) return;/, 'A− and A+ in one window resize the other');
+  assert.match(view, /const MIN_FONT_SCALE = 0\.8;\s+const MAX_FONT_SCALE = 2\.6;/);
+  assert.match(view, /fontScaleRange: \[MIN_FONT_SCALE, MAX_FONT_SCALE\]/, 'the AMLL style gets the desktop range too');
+  for (const frame of ['amll-frame.html', 'spicy-frame.html']) {
+    const html = src(`lyrics-view/${frame}`);
+    assert.match(html, /--ks-font-scale: var\(--ks-desktop-font-scale\) !important;/, `${frame} uses the size asked for, within the range`);
+    assert.match(html, /document\.documentElement\.style\.setProperty\('--ks-desktop-font-scale', scale\);\s+\}\s+if \(!window\.KineSyncLyrics\) return;\s+window\.KineSyncLyrics\.receive\(message\);/, `${frame} sets the size before the renderer measures`);
+    assert.match(html, /if \(resized && document\.querySelector\('\.kinesync-amll-player'\)\) \{/, `${frame} lays AMLL lines out again after a new size`);
+  }
+  // The header is the main window's size: no smaller artwork, title or artist in the pop-out.
+  for (const rule of [/^\.lyrics-popout \.lv-art-wrap \{/m, /^\.lyrics-popout \.lv-title \{/m, /^\.lyrics-popout \.lv-artist \{/m, /^\.lyrics-popout \.lv-album \{/m]) {
+    assert.ok(!rule.test(css), `${rule} is gone`);
+  }
   assert.match(css, /\.lv-tools > :not\(#lv-smaller\):not\(#lv-larger\)/, 'a tiny window keeps text size (and the window buttons, which are outside the tools)');
 });

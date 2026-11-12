@@ -28,12 +28,35 @@ async function bundle(entry, format) {
 const FRAME_BRIDGE = `<script>
 (function () {
   var host = window.parent;
+  var desktopScale = '';
   window.ReactNativeWebView = {
     postMessage: function (data) { host.postMessage({ kinesyncLyricsFrame: String(data) }, '*'); },
   };
   window.addEventListener('message', function (event) {
     if (event.source !== host || !event.data || typeof event.data.kinesyncLyricsHost !== 'object') return;
-    if (window.KineSyncLyrics) window.KineSyncLyrics.receive(event.data.kinesyncLyricsHost);
+    var message = event.data.kinesyncLyricsHost;
+    // The app's AMLL style keeps text between 0.82x and 1.35x, sized for a
+    // phone. The desktop window sends a wider range (fontScaleRange): the size
+    // it asks for is set before the renderer measures its lines (FRAME_FONT_STYLE
+    // makes it win over the renderer's own), and a new size lays them out again.
+    var range = message && message.type === 'options' && message.fontScaleRange;
+    var scale = range && typeof message.fontScale === 'number' && isFinite(message.fontScale)
+      ? String(Math.max(range[0], Math.min(range[1], message.fontScale))) : '';
+    var resized = Boolean(scale) && desktopScale !== '' && scale !== desktopScale;
+    if (scale) {
+      desktopScale = scale;
+      document.documentElement.style.setProperty('--ks-desktop-font-scale', scale);
+    }
+    if (!window.KineSyncLyrics) return;
+    window.KineSyncLyrics.receive(message);
+    // The AMLL renderer lays its lines out again only when translations or the
+    // orientation change: switching translations away and back (before the
+    // next paint, so nothing shows) makes it measure the new size. The Spicy
+    // renderer does this by itself.
+    if (resized && document.querySelector('.kinesync-amll-player')) {
+      window.KineSyncLyrics.receive(Object.assign({}, message, { showTranslatedText: !message.showTranslatedText }));
+      window.KineSyncLyrics.receive(message);
+    }
   });
   // The page hides its controls while the cursor is outside the window; it
   // cannot see the cursor inside this frame, so the frame reports it.
@@ -53,6 +76,16 @@ const FRAME_BRIDGE = `<script>
 
 // Windows draws these renderers with its own fonts and compositor; the app's
 // WebViews do not need these rules.
+// The desktop's text size (set by FRAME_BRIDGE from fontScaleRange) over the
+// renderer's own, which the AMLL style keeps to a phone's range. Without it the
+// renderer's size stays: --ks-desktop-font-scale is only set by the desktop.
+const FRAME_FONT_STYLE = `<style>
+html[style*="--ks-desktop-font-scale"] [style*="--ks-font-scale"] {
+  --ks-font-scale: var(--ks-desktop-font-scale) !important;
+}
+</style>
+`;
+
 const FRAME_STYLE = `<style>
 /* Text-clipped paint on the interlude line repeats its dots at their resting
    place behind the animated ones, as the app's CSS already prevents for the
@@ -82,7 +115,7 @@ export async function buildDesktopLyricsView() {
     new Function('module', 'exports', code)(module, module.exports);
     const html = module.exports[exported];
     if (typeof html !== 'string' || !html.includes('</head>')) throw new Error(`${entry} did not export a page`);
-    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${name === 'spicy-frame.html' ? FRAME_STYLE : ''}${FRAME_BRIDGE}</head>`);
+    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${name === 'spicy-frame.html' ? FRAME_STYLE : ''}${FRAME_FONT_STYLE}${FRAME_BRIDGE}</head>`);
   }
   files['lyrics-shared.js'] = `// ${header('components/lyrics/web-lyrics-lines.ts and lib/lyrics-timing.ts')}\n${await bundle('scripts/desktop-lyrics-entry.ts', 'iife')}`;
   return files;
