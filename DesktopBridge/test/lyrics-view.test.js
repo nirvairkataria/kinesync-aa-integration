@@ -131,7 +131,10 @@ test("Focus hides the window chrome until the cursor reaches the top", () => {
 
 test("Focus moves the lyrics in from the edge and the tools to the right edge", () => {
   const css = read("src/lyrics-view/lyrics-view.css");
-  assert.match(css, /body\.lyrics-focus \.lv-stage iframe \{\n\s+left: 28px;/);
+  assert.match(css, /body\.lyrics-focus \.lv-stage iframe \{\s+left: calc\(var\(--lv-lyrics-inset\) \+ 28px\);/);
+  // Outside Focus too, the lyrics sit in from both sides, more in a wider window.
+  assert.match(css, /--lv-lyrics-inset: clamp\(16px, 5vw, 96px\);/);
+  assert.match(css, /\.lv-stage iframe \{\s+position: absolute;\s+inset: 0;\s+left: var\(--lv-lyrics-inset\);\s+width: calc\(100% - 2 \* var\(--lv-lyrics-inset\)\);/);
   const page = read("src/index.css");
   assert.match(page, /body\.custom-titlebar\.lyrics-focus \.lv-tools \{\n\s+align-self: flex-end;/);
   assert.doesNotMatch(page, /chrome-hidden \.lv-header \{\n\s+padding-right/, "no gap kept for the hidden window buttons");
