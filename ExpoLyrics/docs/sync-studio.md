@@ -192,17 +192,33 @@ The parts are kept apart so another front end can reuse them as they are:
 - `lib/sync-studio/engine.ts`: every edit, as pure functions that take a
   project and return a new one (`extractAllBracketed`, `tapWord`,
   `markLineStart` and the rest). No React.
-- `lib/sync-studio/` also holds swipe hit-testing, playback, storage,
-  syllables and the script conversion.
-- `components/sync-studio/use-sync-studio.ts`: the open project with undo,
-  drafts and settings.
-- `components/sync-studio/use-studio-session.ts`: a whole session without any
-  layout. It holds the stage, the highlighted line, the song clock and every
-  action the buttons call (tap keys, slide passes, copy / cut / paste, save to
-  the vault, TTML or LRC export with `exportLyrics`). `saveToVault` and `exportLyrics` throw when there is
-  nothing to save, so a front end shows the message its own way.
+- `lib/sync-studio/history.ts`: the open project with undo and redo, and
+  what leaving it does to the drafts (`createStudioHistory`). No React.
+- `lib/sync-studio/session.ts`: a whole session without any UI
+  (`createStudioController`). It holds the stage, the highlighted line, the
+  unit picked to resync and every action the keys and buttons call: line
+  starts and pauses, Start / Commit / End with "Last G: End" and "Hold: End",
+  slide passes, copy / cut / paste. A front end gives it the song (position,
+  seek, play), its settings and, optionally, a tap feel. No React.
+- `lib/sync-studio/settings.ts`: the settings and their defaults, read back
+  safely by `normalizeSyncStudioSettings`.
+- `lib/sync-studio/` also holds swipe hit-testing, playback, storage (on the
+  phone), syllables and the script conversion.
+- `components/sync-studio/use-sync-studio.ts`: the phone's hook over the
+  history, with drafts and settings kept in AsyncStorage.
+- `components/sync-studio/use-studio-session.ts`: the phone's hook over the
+  controller. It adds what is the phone's own: Spotify or a local file as the
+  song, haptics, the song clock, the local file's speed around the preview,
+  saving to the vault and TTML or LRC export with `exportLyrics`.
+  `saveToVault` and `exportLyrics` throw when there is nothing to save, so a
+  front end shows the message its own way.
 - `components/sync-studio/sync-studio-screen.tsx`: the current layout. It
   only arranges the session and keeps track of which sheet is open. A new
   design can replace it and call `useStudioSession()` directly.
 
-Checks: `node scripts/check-sync-studio.mjs`.
+The engine, history, controller and settings have no phone code, so another
+front end (the Desktop Bridge, for one) can drive the same session and tap
+exactly the same way.
+
+Checks: `node scripts/check-sync-studio.mjs` (it runs the controller's tap
+scenarios in `scripts/sync-studio-session-scenarios.mjs` too).

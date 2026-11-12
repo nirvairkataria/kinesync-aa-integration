@@ -9,9 +9,10 @@ import { build } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-// The screen's layout and its session hook (use-studio-session.ts), read together.
-const screenSourceFor = () => ['sync-studio-screen.tsx', 'use-studio-session.ts']
-  .map((file) => require('node:fs').readFileSync(path.join(root, 'components/sync-studio', file), 'utf8')).join('\n');
+// The screen's layout, its session hook (use-studio-session.ts) and the shared
+// session controller (lib/sync-studio/session.ts), read together.
+const screenSourceFor = () => ['components/sync-studio/sync-studio-screen.tsx', 'components/sync-studio/use-studio-session.ts', 'lib/sync-studio/session.ts']
+  .map((file) => require('node:fs').readFileSync(path.join(root, file), 'utf8')).join('\n');
 const bundled = await build({ entryPoints: [path.join(root, 'lib/sync-studio/engine.ts')], bundle: true, format: 'esm',
   platform: 'node', write: false, logLevel: 'silent' });
 const S = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
@@ -471,7 +472,7 @@ assert.equal(S.insertLineAfter(duet, 0, 'echo', true).lines[1].oppositeAligned, 
   const instrumental = S.pasteLineAfter(clipProject, 0, { id: 'x', words: [], start: 5, end: 6, background: false, instrumental: true });
   assert.equal(instrumental.lines[1].instrumental, true);
   assert.equal(S.pasteLineAfter(clipProject, 0, { id: 'y', words: [], start: null, end: null, background: false }), clipProject, 'an empty row is not pasted');
-  assert.match(screenSourceFor('copyLine'), /setClip\(current\)/);
+  assert.match(screenSourceFor('copyLine'), /set\(\{ clip: current/);
 }
 for (const [i, t] of [[0, 1000], [0, 1400], [0, 1800]]) duet = S.tapWord(duet, i, t).project;
 duet = S.markLineStart(duet, 2, 3000);
@@ -585,19 +586,19 @@ const screenSource = screenSourceFor();
 assert.ok(!/setTimeout\(advanceWords/.test(screenSource), 'no delayed move to the next line');
 assert.match(screenSource, /const cursor = cursorRef\.current;/);
 // "Last G: End": Commit on the last word ends the line like End instead of carrying on.
-assert.match(screenSource, /if \(key === 'commit' && settings\.lastCommitEnds\) \{\n\s+apply\(\(p\) => tapEnd\(p, cursor, time\)\.project\);/);
+assert.match(screenSource, /if \(key === 'commit' && settings\(\)\.lastCommitEnds\) \{\n\s+apply\(\(p\) => tapEnd\(p, cursor, time\)\.project\);/);
 // Leaving on purpose asks before keeping changes (back arrow and Android back); saving to the vault resets that.
 assert.equal((screenSource.match(/else leaveProject\(\)/g) || []).length, 2);
 assert.match(screenSource, /saveMobileVaultLyrics\([^)]*\);\n\s+\/\/ What is in the vault[^\n]*\n\s+studio\.markSaved\(\);/);
-const hookSource = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/use-sync-studio.ts'), 'utf8');
-assert.match(hookSource, /else if \(current && original\?\.wasDraft\) remember\(original\.project\);/, 'discard puts the opened version back');
+const hookSource = (await import('node:fs')).readFileSync(path.join(root, 'lib/sync-studio/history.ts'), 'utf8');
+assert.match(hookSource, /else if \(current && original\?\.wasDraft\) return \{ remember: original\.project \};/, 'discard puts the opened version back');
 // Commit onto the next line is two undo steps, so Undo restores that line's old sync and keeps this one finished.
 assert.match(screenSource, /apply\(\(p\) => tapWord\(p, cursor, time\)\.project\);\n\s+const resyncing/);
 // The tapped-row marker resets the moment the cursor moves, never in an effect after the render:
 // a quick Start then Commit on a new line would otherwise restart it (the blue word lagged by one).
 assert.ok(!/useEffect\(\(\) => \{ tappingRow\.current = -1; \}, \[cursor\]\)/.test(screenSource));
-assert.match(screenSource, /if \(index !== cursorRef\.current\) \{ tappingRow\.current = -1;/);
-assert.ok(!/[^.]setCursor\((?!index\))/.test(screenSource.replace('const [cursor, setCursor] = useState(0);', '')), 'every move goes through moveCursor');
+assert.match(screenSource, /if \(index !== cursorRef\.current\) \{ tappingRow\.current = -1; set\(\{ cursor: index, focus: null \}\); \}/);
+assert.ok(!/set\(\{[^}]*\bcursor:/.test(screenSource.replace('set({ cursor: index, focus: null })', '').replace(/set\(\{\n\s+stage: needsLines[\s\S]*?mode: 'edit',\n\s+\}\);/, '')), 'every move goes through moveCursor (or opening a project)');
 
 // Hindi / English script: Gemini's answer is applied only where it is safe, word by word, timing kept.
 {
@@ -664,6 +665,7 @@ await import('./check-script-display.mjs');
 await import('./check-lrc-export.mjs');
 await import('./check-pairing-code.mjs');
 await import('./check-line-hold.mjs');
+await import('./check-sync-studio-session.mjs');
 
 // Tap mode: the unit Start or Commit starts next stays underlined while another is blue.
 {
@@ -673,7 +675,8 @@ await import('./check-line-hold.mjs');
   // "Hold: End": a held Start or Commit ends the word it started when let go (End's own code), taps unchanged.
   assert.match(pad, /onPressOut=\{key === 'H' \? undefined : onRelease\}/, 'Start and Commit report their release; End does not');
   assert.match(screenSource, /export const HOLD_END_MS = 300;/);
-  assert.match(screenSource, /if \(!settings\.holdEnds \|\| !press \|\| Date\.now\(\) - press\.at < HOLD_END_MS\) return;/, 'only with the setting on, and only after a hold');
+  assert.match(screenSource, /export \{ HOLD_END_MS \} from '@\/lib\/sync-studio\/session';/);
+  assert.match(screenSource, /if \(!settings\(\)\.holdEnds \|\| !press \|\| now\(\) - press\.at < HOLD_END_MS\) return;/, 'only with the setting on, and only after a hold');
   assert.match(screenSource, /word\.start != null && word\.end == null && \(cursor !== before\.row \|\| word\.start !== before\.starts\[i\]\)/,
     'only a unit the press itself started is remembered (Commit that only ends a unit remembers nothing)');
   assert.match(screenSource, /if \(press\.row !== cursorRef\.current \|\| !row \|\| !word \|\| word\.start == null \|\| word\.end != null\) return;/, 'still being sung, on the same row');
