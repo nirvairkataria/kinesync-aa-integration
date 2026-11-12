@@ -1,7 +1,13 @@
-# Builds an unsigned test installer of the Windows Desktop Bridge for branches
-# that change it. Production releases still come from build-native-binaries.yml
-# on main. The installer is uploaded as the run's "KineSync-Desktop-Windows-test"
-# artifact and is not published anywhere.
+# Desktop Bridge checks for branches that change it, and an unsigned Windows
+# test installer on request. Production releases still come from
+# build-native-binaries.yml on main.
+#
+# - Every push that changes the Desktop Bridge runs its tests on Linux (cheap,
+#   and nothing is stored).
+# - The installer is built only when started by hand (Actions > Desktop test
+#   build > Run workflow): Windows minutes count double, and each installer is
+#   stored. It is the run's "KineSync-Desktop-Windows-test" artifact, kept for
+#   7 days and not published anywhere.
 
 name: Desktop test build
 
@@ -24,8 +30,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    name: Test the Desktop Bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            DesktopBridge/package-lock.json
+            ExpoLyrics/package-lock.json
+
+      - name: Install DesktopBridge deps
+        working-directory: DesktopBridge
+        run: npm ci --ignore-scripts --audit=false --fund=false
+
+      # Some desktop tests run the phone app's lyrics code too (as upstream's CI does).
+      - name: Install mobile dependencies used by cross-project tests
+        working-directory: ExpoLyrics
+        run: npm ci --ignore-scripts --audit=false --fund=false
+
+      - name: Test
+        working-directory: DesktopBridge
+        run: |
+          npm run lint
+          npm test
+
   build:
     name: Build Windows test installer
+    # Only when asked for: a push runs the tests above and stops there.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -97,3 +139,5 @@ jobs:
           name: KineSync-Desktop-Windows-test
           path: desktop-test
           if-no-files-found: error
+          # Only the newest installer is ever used: older ones would fill the Actions storage.
+          retention-days: 7

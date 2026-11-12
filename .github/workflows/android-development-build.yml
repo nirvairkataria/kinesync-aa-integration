@@ -140,3 +140,5 @@ jobs:
             ExpoLyrics/KineSync-Android-dev.apk
             ExpoLyrics/KineSync-Android-dev.apk.sha256
           if-no-files-found: error
+          # Only the newest APK is ever installed: older ones would fill the Actions storage.
+          retention-days: 7
