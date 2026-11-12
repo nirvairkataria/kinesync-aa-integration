@@ -52,8 +52,8 @@ body.lyrics-focus .lv-dock {
 }
 
 body.lyrics-focus .lv-stage iframe {
-  left: 28px;
-  width: calc(100% - 28px);
+  left: calc(var(--lv-lyrics-inset) + 28px);
+  width: calc(100% - 2 * var(--lv-lyrics-inset) - 28px);
 }
 
 .lv-backdrop {
@@ -248,10 +248,17 @@ body.lyrics-focus .lv-stage iframe {
   min-height: 0;
 }
 
+/* The lyrics sit in from the window's sides, more in a wider window (the
+   renderer adds its own small margin inside this). */
+.lyrics-view {
+  --lv-lyrics-inset: clamp(16px, 5vw, 96px);
+}
+
 .lv-stage iframe {
   position: absolute;
   inset: 0;
-  width: 100%;
+  left: var(--lv-lyrics-inset);
+  width: calc(100% - 2 * var(--lv-lyrics-inset));
   height: 100%;
   border: 0;
   background: transparent;

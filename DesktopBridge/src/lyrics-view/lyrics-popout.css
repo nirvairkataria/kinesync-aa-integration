@@ -228,6 +228,8 @@ body.lyrics-popout {
   .lyrics-popout .lyrics-view {
     --lv-dock-cover: 0px;
     --lv-dock-height: 0px;
+    /* A tiny window keeps every pixel for the lyrics. */
+    --lv-lyrics-inset: 0px;
   }
 
   /* One row: text size at the left, the window buttons at the right. */
