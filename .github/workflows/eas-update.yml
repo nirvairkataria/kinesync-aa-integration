@@ -19,6 +19,8 @@ on:
       - ".github/workflows/eas-update.yml"
       - "!ExpoLyrics/**/*.md"
       - "!ExpoLyrics/scripts/build-desktop-lyrics-view.mjs"
+      - "!ExpoLyrics/scripts/build-desktop-sync-studio.mjs"
+      - "!ExpoLyrics/scripts/desktop-sync-studio-entry.ts"
   workflow_dispatch:
 
 permissions:

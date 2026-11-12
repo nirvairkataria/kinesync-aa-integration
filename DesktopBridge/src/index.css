@@ -1449,3 +1449,9 @@ body.custom-titlebar .main-column {
 body.custom-titlebar.lyrics-focus .lv-tools {
   align-self: flex-end;
 }
+
+/* Sync Studio opens its own window: set apart from the sections above it. */
+.nav-window-link {
+  margin: 8px 0 4px;
+  border-top-color: var(--border-subtle);
+}

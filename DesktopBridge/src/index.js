@@ -26,6 +26,7 @@ const { initLyricsVaultStore, getLyricsVaultStore, defaultExportPath } = require
 const { attachBridgeVault, attachBridgeVaultSync } = require("./bridgeVault");
 const { createLyricsViewTransport } = require("./lyricsViewTransport");
 const { createLyricsPopout } = require("./lyricsPopout");
+const { createSyncStudioWindow, studioTrack } = require("./syncStudioWindow");
 
 
 
@@ -195,10 +196,22 @@ app.whenReady().then(() => {
     iconPath: APP_ICON_PATH,
     onChange: (isOpen) => sendToMain("lyrics-view:popout", isOpen),
   });
+  // Sync Studio in its own window (Sync Studio in the sidebar, see syncStudioWindow.js).
+  const syncStudio = createSyncStudioWindow({
+    BrowserWindow,
+    screen,
+    dialog,
+    userDataPath: app.getPath("userData"),
+    preloadPath: path.join(__dirname, "preload.js"),
+    htmlPath: path.join(__dirname, "sync-studio.html"),
+    iconPath: APP_ICON_PATH,
+  });
   // Closing the main window closes the pop-out too; it opens again with the bridge.
+  // Sync Studio closes with it (its drafts are saved after every change).
   mainWindow.on("close", () => {
     lyricsPopout.quitting();
     lyricsPopout.close();
+    syncStudio.close();
   });
   mainWindow.webContents.once("did-finish-load", () => lyricsPopout.restore());
   // The window's own lyrics view (and the pop-out) get what the phone gets (see lyricsViewTransport.js).
@@ -206,6 +219,7 @@ app.whenReady().then(() => {
     send: (channel, packet) => {
       sendToMain(channel, packet);
       lyricsPopout.webContents()?.send(channel, packet);
+      syncStudio.webContents()?.send(channel, packet);
     },
   });
     const bridgeTransports = [bridge, relayBridge, lyricsViewTransport];
@@ -1378,8 +1392,51 @@ app.whenReady().then(() => {
     lyrics: latestLyricsPacket,
   }));
   ipcMain.on("lyrics-view:command", (event, packet) => {
-    if (event.sender !== mainWindow.webContents && event.sender !== lyricsPopout.webContents()) return;
+    if (event.sender !== mainWindow.webContents && event.sender !== lyricsPopout.webContents() && !syncStudio.isStudio(event.sender)) return;
     lyricsViewTransport.receive(packet);
+  });
+  // ---- Sync Studio ----
+  ipcMain.handle("sync-studio:open", () => {
+    syncStudio.open();
+    return true;
+  });
+  // Save a sync to the desktop vault; the lyrics switch to it when Spotify is playing that very song.
+  ipcMain.handle("sync-studio:vault:save", async (event, { track, lyrics } = {}) => {
+    if (!syncStudio.isStudio(event.sender)) return { ok: false, error: "Not allowed." };
+    if (!Array.isArray(lyrics) || !lyrics.length) return { ok: false, error: "Nothing to save yet: sync at least one line first." };
+    if (lyrics.length > 5000) return { ok: false, error: "Too many lines to save." };
+    const store = getLyricsVaultStore();
+    if (!store) return { ok: false, error: "Lyrics vault is not initialized." };
+    try {
+      const safeTrack = studioTrack(track);
+      const saved = store.save({ track: safeTrack, lyrics, originalSource: "sync-studio" });
+      const playing = latestSnapshot || {};
+      const same = playing.spotifyTrackId && safeTrack.spotifyTrackId
+        ? playing.spotifyTrackId === safeTrack.spotifyTrackId
+        : String(playing.title || "").trim().toLowerCase() === safeTrack.title.toLowerCase();
+      const switched = Boolean(playing.trackId && same);
+      if (switched) runLyricsSync(latestSnapshot, { force: true, preferredSource: "local-vault" });
+      return { ok: true, vaultId: saved.vaultId, lineCount: saved.lineCount, switched };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  // Export a sync: TTML is written here (the vault's own TTML), LRC comes from the page (the app's LRC export).
+  ipcMain.handle("sync-studio:export", async (event, { format, lyrics, track, body } = {}) => {
+    if (!syncStudio.isStudio(event.sender)) return { ok: false, error: "Not allowed." };
+    try {
+      const safeTrack = studioTrack(track);
+      let text = body;
+      if (format === "ttml") {
+        if (!Array.isArray(lyrics) || !lyrics.length) return { ok: false, error: "Nothing to export yet: sync at least one line first." };
+        // As the phone exports a sync: a new document, with the Spotify ID that Spicy Lyrics and AMLL match uploads by.
+        text = lyricsToTtml({ lyrics, title: safeTrack.title, artist: safeTrack.artist, album: safeTrack.album,
+          durationMs: safeTrack.durationMs, spotifyTrackId: safeTrack.spotifyTrackId, preserveOriginal: false });
+      }
+      return await syncStudio.exportFile({ format, body: text, track: safeTrack });
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   });
   // Focus in the lyrics view hides the window chrome until the cursor reaches the top.
   ipcMain.handle("window:chrome", (_event, hidden) => {
@@ -1706,6 +1763,9 @@ app.whenReady().then(() => {
       ipcMain.removeHandler("window:chrome");
       ipcMain.removeHandler("window:menu");
       ipcMain.removeAllListeners("lyrics-view:command");
+      ipcMain.removeHandler("sync-studio:open");
+      ipcMain.removeHandler("sync-studio:vault:save");
+      ipcMain.removeHandler("sync-studio:export");
       clearInterval(statusTimer);
       detector.stop();
       containerSpotifyTokenWatcher?.stop();

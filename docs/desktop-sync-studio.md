@@ -1,0 +1,75 @@
+# Desktop Sync Studio
+
+[← Documentation](README.md) · [Desktop Bridge](../DesktopBridge/README.md) · [Sync Studio on the phone](../ExpoLyrics/docs/sync-studio.md)
+
+The Desktop Bridge has the phone app's Sync Studio in its own window. Open
+**Sync Studio** in the bridge's sidebar. It times lyrics the same way the
+phone does, because it runs the phone's own code; only the window and the
+keys are the desktop's.
+
+## Starting
+
+- **Now playing**: sync the lyrics loaded for the song playing in Spotify. Their
+  text is kept, and lines that already have timing show it.
+- **Paste lyrics**: one lyric line per line. A whole line in brackets becomes
+  an ad-lib. The title and artist default to the song playing.
+- **Continue**: your last five songs in progress. Every change is saved as you
+  make it, so closing the window loses nothing.
+
+## Syncing
+
+The song is Spotify through the bridge, or an audio file (**Audio file…**),
+which is exact and can be slowed down to 0.5×.
+
+**Lines** gives each line its start: press **F** (or Space) when a line starts,
+and **H** where the singing pauses. **Words** times each word or syllable:
+
+| Key | |
+| --- | --- |
+| **F** Start | Starts the underlined word (and ends the one being sung) |
+| **G** Commit | The same, and on a line's last word it carries straight into the next line |
+| **H** End | Ends the word being sung, leaving a gap. On the last word it finishes the line |
+| **R** | Syncs the line again from its first word |
+| **↑ ↓** | Previous and next line |
+| **K** | Play or pause |
+| **← →** | Back or forward 2 s (5 s with Shift) |
+| **P**, Esc | Preview, and back to editing |
+| **Ctrl+Z**, **Ctrl+Shift+Z** | Undo, redo |
+| **Ctrl+C / X / V** | Lines stage: copy, cut and paste a line |
+
+Holding a key down counts as one press. Click a word in the pad to fix just
+that word (it turns gold), and click it again to let go. The three keys on
+screen work with the mouse too.
+
+The chips above the song:
+
+- **Last G: End / Carry**: what Commit does on a line's last word.
+- **Hold: End / Off**: with End, holding F or G for 0.3 s or more ends that
+  word when you let go. Quick taps are unchanged.
+- **Rewind**: after a line, jump to just before the next one.
+- **Tap offset**: taken off every tap, for your reaction time.
+- **Lead-in**: how far before a line playback starts when you go to it.
+- **Guess syllables** splits every word into syllables in the chosen language.
+
+## Saving
+
+**Save to vault** puts the sync in the desktop vault. If Spotify is playing that
+song, the bridge switches its lyrics to your sync. Vault sync then brings it to
+the phone when the phone connects. **Export** writes TTML (word by word, with
+ad-libs) or LRC (word, syllable or line timing).
+
+## How it is built
+
+- `ExpoLyrics/lib/sync-studio/` holds the engine, the undo history
+  (`history.ts`) and the session controller (`session.ts`). The phone and the
+  bridge both drive that controller.
+- `ExpoLyrics/scripts/build-desktop-sync-studio.mjs` bundles it into
+  `DesktopBridge/src/sync-studio/sync-studio-shared.js`. Run it after changing
+  anything in `lib/sync-studio` or `lib/lyrics-lrc-export.ts`; the bridge's
+  tests fail while that copy is out of date.
+- `DesktopBridge/src/sync-studio.html` and `src/sync-studio/sync-studio.js` are
+  the window and its keys. `src/syncStudioWindow.js` opens it and writes
+  exports; `src/index.js` saves to the vault.
+- `DesktopBridge/test/sync-studio.test.js` runs the phone's own tap scenarios
+  (`ExpoLyrics/scripts/sync-studio-session-scenarios.mjs`) on the desktop
+  bundle, so the two cannot drift apart.
