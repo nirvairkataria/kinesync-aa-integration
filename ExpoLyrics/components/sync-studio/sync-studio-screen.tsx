@@ -45,7 +45,7 @@ export default function SyncStudioScreen() {
   const {
     studio, project, projectRef, apply, settings, stage, setStage, cursor, moveCursor, focus, pickUnit, mode,
     notice, setNotice, clip, position, isPlaying, local, match, openProject, openPreview, backToEdit, goTo, advanceWords,
-    tapLineStart, tapPause, copyLine, cutLine, pasteLine, tapStartKey, tapCommitKey, tapEndKey, tapInstrumental, restartTapLine,
+    tapLineStart, tapPause, copyLine, cutLine, pasteLine, tapStartKey, tapCommitKey, tapEndKey, releaseKey, tapInstrumental, restartTapLine,
     swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd, lyrics, windows, stats, saveToVault, exportLyrics,
   } = session;
   const { close: closeProject, replace } = studio;
@@ -317,6 +317,13 @@ export default function SyncStudioScreen() {
             <Ionicons name={settings.lastCommitEnds ? 'stop-circle-outline' : 'return-down-forward'} size={14} color={Design.text} />
             <Text style={styles.chipText}>Last G: {settings.lastCommitEnds ? 'End' : 'Carry'}</Text>
           </Button> : null}
+          {tapKeys ? <Button style={[styles.chip, styles.speedChip, settings.holdEnds && styles.chipActive]}
+            onPress={() => studio.updateSettings({ holdEnds: !settings.holdEnds })}
+            accessibilityRole="switch" accessibilityState={{ checked: settings.holdEnds }}
+            accessibilityLabel={settings.holdEnds ? 'Holding Start or Commit ends the word when you let go' : 'Start and Commit only start words'}>
+            <Ionicons name={settings.holdEnds ? 'hand-left-outline' : 'finger-print-outline'} size={14} color={Design.text} />
+            <Text style={styles.chipText}>Hold: {settings.holdEnds ? 'End' : 'Off'}</Text>
+          </Button> : null}
           {local ? <Button style={[styles.chip, styles.speedChip, speedOpen && styles.chipActive]} onPress={() => setSpeedOpen((open) => !open)}
             accessibilityRole="button" accessibilityState={{ expanded: speedOpen }} accessibilityLabel={`Speed ${local.rate.toFixed(2)} times. ${speedOpen ? 'Hide' : 'Show'} the speed slider`}>
             <Ionicons name="speedometer-outline" size={14} color={Design.text} />
@@ -358,7 +365,7 @@ export default function SyncStudioScreen() {
           </Pressable>
           <Button style={styles.secondary} onPress={() => advanceWords()}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
         </> : current ? <>
-          <WordPad line={current} method={settings.wordMethod} onStart={tapStartKey} onCommit={tapCommitKey} onEnd={tapEndKey}
+          <WordPad line={current} method={settings.wordMethod} onStart={tapStartKey} onCommit={tapCommitKey} onEnd={tapEndKey} onRelease={releaseKey}
             focus={focus} onPickUnit={pickUnit}
             onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} />
           <View style={styles.row}>

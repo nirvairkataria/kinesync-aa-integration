@@ -37,7 +37,12 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    next line was already synced, one Undo brings its old timing back and keeps
    the line you just finished. The "Last G" chip above the keys switches this:
 on "End", Commit on the last word acts as End and the next line waits for
-its own first tap (Start still carries on). End ends
+its own first tap (Start still carries on). The "Hold" chip next to it switches
+on holding: hold Start or Commit for 0.3 s or more and letting go ends the
+word that press started, as End would (a quick tap still only starts it). It
+only ends that very word while it is still being sung, so a Commit that
+ended the line ("Last G: End") or a Commit that only ended a picked word
+leaves everything as it is when you let go. End ends
    it and moves on when there is a pause (with nothing started on the new
    line, End re-ends the line before). To fix one word, tap it in the line
    above the keys (it turns gold): Start re-times its start, then Commit or End

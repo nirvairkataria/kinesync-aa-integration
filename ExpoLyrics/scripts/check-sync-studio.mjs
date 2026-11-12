@@ -670,6 +670,27 @@ await import('./check-line-hold.mjs');
   const pad = (await import('node:fs')).readFileSync(path.join(root, 'components/sync-studio/word-pad.tsx'), 'utf8');
   assert.match(pad, /const upcoming = tap && focus == null && index === next;/, 'the next unit is underlined even while one is being sung');
   assert.match(pad, /<Text style=\{styles\.hint\}[^>]*>\{hint\}<\/Text>\s+<View style=\{styles\.keys\}>/, 'tap mode shows the hint above the keys');
+  // "Hold: End": a held Start or Commit ends the word it started when let go (End's own code), taps unchanged.
+  assert.match(pad, /onPressOut=\{key === 'H' \? undefined : onRelease\}/, 'Start and Commit report their release; End does not');
+  assert.match(screenSource, /export const HOLD_END_MS = 300;/);
+  assert.match(screenSource, /if \(!settings\.holdEnds \|\| !press \|\| Date\.now\(\) - press\.at < HOLD_END_MS\) return;/, 'only with the setting on, and only after a hold');
+  assert.match(screenSource, /word\.start != null && word\.end == null && \(cursor !== before\.row \|\| word\.start !== before\.starts\[i\]\)/,
+    'only a unit the press itself started is remembered (Commit that only ends a unit remembers nothing)');
+  assert.match(screenSource, /if \(press\.row !== cursorRef\.current \|\| !row \|\| !word \|\| word\.start == null \|\| word\.end != null\) return;/, 'still being sung, on the same row');
+  assert.match(screenSource, /if \(picked != null \? picked !== press\.unit : openUnit\(row\) !== press\.unit\) return;\s+tapEndKey\(\);/);
+  // What it does to the timing: start at the press, end at the release, and the next word's tap leaves a gap.
+  let held = S.projectFromPlainText('hold this', meta);
+  held = S.tapWord(held, 0, 1000).project;      // Start pressed
+  held = S.tapEnd(held, 0, 1600).project;       // let go after a hold: End
+  held = S.tapWord(held, 0, 2000).project;      // next word's tap
+  assert.deepEqual(held.lines[0].words.map((w) => [w.start, w.end]), [[1000, 1600], [2000, null]], 'the held word ends at the release, leaving a gap');
+}
+{
+  const ST = await import(`data:text/javascript;base64,${Buffer.from((await build({ entryPoints: [path.join(root, 'lib/sync-studio/storage.ts')], bundle: true, format: 'esm',
+    platform: 'node', write: false, logLevel: 'silent', alias: { '@': root },
+    plugins: [{ name: 'storage', setup(b) { b.onResolve({ filter: /^@react-native-async-storage\/async-storage$/ }, () => ({ path: 'as', namespace: 'stub' }));
+      b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} };' })); } }] })).outputFiles[0].text).toString('base64')}`);
+  assert.equal(ST.DEFAULT_SYNC_STUDIO_SETTINGS.holdEnds, false, '"Hold: End" starts off');
   // The preview plays at normal speed, and going back to syncing restores the speed set for it.
   assert.match(screenSource, /editRate\.current = current \? current\.rate : null;\s+if \(current && current\.rate !== 1\) setLocalRate\(1\);/);
   assert.match(screenSource, /if \(rate != null && rate !== 1 && useLocalAudio\.getState\(\)\.local\) setLocalRate\(rate\);/);

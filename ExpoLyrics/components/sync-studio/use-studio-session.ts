@@ -28,6 +28,8 @@ import { usePlaybackStore } from '@/store/playback-store';
 
 /** A slide that stops early replays the line from this far before it. */
 const RETRY_LEAD_IN_MS = 500;
+/** "Hold: End": a Start or Commit held at least this long ends its word when let go; shorter is a tap. */
+export const HOLD_END_MS = 300;
 /** With "Rewind" on, moving to the next line plays it from this far before it. */
 const NEXT_LINE_LEAD_IN_MS = 500;
 const tick = () => { void impactAsync(ImpactFeedbackStyle.Light).catch(() => {}); };
@@ -284,8 +286,27 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
     apply((p) => tapWord(restart ? clearLineWords(p, cursor) : p, cursor, time).project);
     if (restart) setNotice('Syncing this line again. Undo brings back its old timing.');
   }, [advanceWords, apply, capture, dropFocus, projectRef, settings.lastCommitEnds]);
-  const tapStartKey = useCallback(() => tapNextWord('start'), [tapNextWord]);
-  const tapCommitKey = useCallback(() => tapNextWord('commit'), [tapNextWord]);
+  /**
+   * "Hold: End": the word a Start or Commit press started (row and unit), and
+   * when, so letting go after a hold can end that very word.
+   */
+  const pressed = useRef<{ row: number; unit: number; at: number } | null>(null);
+  /** The row and its units' starts just before a press, to see which unit the press started. */
+  const beforePress = useCallback(() => {
+    const cursor = cursorRef.current;
+    return { row: cursor, starts: (projectRef.current?.lines[cursor]?.words ?? []).map((word) => word.start) };
+  }, [projectRef]);
+  const rememberPress = useCallback((before: { row: number; starts: (number | null)[] }) => {
+    const cursor = cursorRef.current;
+    const words = projectRef.current?.lines[cursor]?.words ?? [];
+    // Only a unit this press started (its start is new) and still being sung:
+    // a press that only ended a unit (Commit on a picked one, or on the last
+    // word with "Last G: End") remembers nothing.
+    const unit = words.findIndex((word, i) => word.start != null && word.end == null && (cursor !== before.row || word.start !== before.starts[i]));
+    pressed.current = unit >= 0 ? { row: cursor, unit, at: Date.now() } : null;
+  }, [projectRef]);
+  const tapStartKey = useCallback(() => { const before = beforePress(); tapNextWord('start'); rememberPress(before); }, [beforePress, rememberPress, tapNextWord]);
+  const tapCommitKey = useCallback(() => { const before = beforePress(); tapNextWord('commit'); rememberPress(before); }, [beforePress, rememberPress, tapNextWord]);
 
   /**
    * Tap mode End (H): the unit being sung ends now, leaving a gap. Ending the
@@ -319,6 +340,24 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
     tick();
     apply((p) => endLastWord(p, previous, time));
   }, [advanceWords, apply, capture, dropFocus, projectRef]);
+
+  /**
+   * Letting go of Start or Commit. With "Hold: End" on and the key held for
+   * HOLD_END_MS or more, the word that press started ends now, as End would,
+   * but only while it is still the word being sung: a press that ended the
+   * line (Commit with "Last G: End") or anything tapped since leaves it alone.
+   */
+  const releaseKey = useCallback(() => {
+    const press = pressed.current;
+    pressed.current = null;
+    if (!settings.holdEnds || !press || Date.now() - press.at < HOLD_END_MS) return;
+    const row = projectRef.current?.lines[press.row];
+    const word = row?.words[press.unit];
+    if (press.row !== cursorRef.current || !row || !word || word.start == null || word.end != null) return;
+    const picked = focusRef.current;
+    if (picked != null ? picked !== press.unit : openUnit(row) !== press.unit) return;
+    tapEndKey();
+  }, [projectRef, settings.holdEnds, tapEndKey]);
 
   /** Words stage on an instrumental break: tap when it starts, then move on. */
   const tapInstrumental = useCallback(() => {
@@ -408,7 +447,7 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
     notice, setNotice, clip, position, isPlaying, local, spotifyMatch, match,
     openProject, openPreview, backToEdit, goTo, advanceWords,
     tapLineStart, tapPause, copyLine, cutLine, pasteLine,
-    tapStartKey, tapCommitKey, tapEndKey, tapInstrumental, restartTapLine,
+    tapStartKey, tapCommitKey, tapEndKey, releaseKey, tapInstrumental, restartTapLine,
     swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd,
     lyrics, windows, stats, saveToVault, exportLyrics, exportTtml,
   };

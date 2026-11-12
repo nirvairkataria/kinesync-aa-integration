@@ -12,6 +12,8 @@ type Props = {
   onStart: () => void;
   onCommit: () => void;
   onEnd: () => void;
+  /** Start or Commit let go ("Hold: End" in use-studio-session.ts decides what that does). */
+  onRelease?: () => void;
   /** Tap mode: the unit picked to resync on its own, and picking one (tap a word in the line). */
   focus?: number | null;
   onPickUnit?: (unit: number) => void;
@@ -42,7 +44,7 @@ const KEYS = [
  * highlighter lights the line letter by letter and each unit is synced as its
  * last letter lights up.
  */
-export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, focus = null, onPickUnit, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
+export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onRelease, focus = null, onPickUnit, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
   const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text)), [line.words]);
   const chars = useMemo(() => line.words.map((word) => characters(word.text)), [line.words]);
   const [lit, setLit] = useState<number | null>(null);
@@ -152,6 +154,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
       <View style={styles.keys}>
         {KEYS.map(({ key, label, hint: keyHint }) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}: ${keyHint}`}
           onPressIn={key === 'F' ? onStart : key === 'G' ? onCommit : onEnd}
+          onPressOut={key === 'H' ? undefined : onRelease}
           style={({ pressed }) => [styles.key, pressed && styles.surfacePressed]}>
           <Text style={styles.keyLetter}>{key}</Text>
           <Text style={styles.keyLabel}>{label}</Text>
