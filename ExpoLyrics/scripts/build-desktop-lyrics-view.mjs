@@ -86,6 +86,19 @@ html[style*="--ks-desktop-font-scale"] [style*="--ks-font-scale"] {
 </style>
 `;
 
+// The bridge window gives the frame 32 px of room beyond the lyrics on each
+// side (--lv-frame-room in DesktopBridge/src/lyrics-view/lyrics-view.css): the
+// lines sit that much in from the frame's edges, so a hovered line's box keeps
+// its rounded corners instead of being cut off at the frame's edge.
+const FRAME_LAYOUT_STYLE = `<style>
+.KineSyncLyricsRows,
+.kinesync-amll-player,
+.static-lyrics-root {
+  margin-inline: 32px !important;
+}
+</style>
+`;
+
 const FRAME_STYLE = `<style>
 /* Text-clipped paint on the interlude line repeats its dots at their resting
    place behind the animated ones, as the app's CSS already prevents for the
@@ -115,7 +128,7 @@ export async function buildDesktopLyricsView() {
     new Function('module', 'exports', code)(module, module.exports);
     const html = module.exports[exported];
     if (typeof html !== 'string' || !html.includes('</head>')) throw new Error(`${entry} did not export a page`);
-    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${name === 'spicy-frame.html' ? FRAME_STYLE : ''}${FRAME_FONT_STYLE}${FRAME_BRIDGE}</head>`);
+    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${name === 'spicy-frame.html' ? FRAME_STYLE : ''}${FRAME_FONT_STYLE}${FRAME_LAYOUT_STYLE}${FRAME_BRIDGE}</head>`);
   }
   files['lyrics-shared.js'] = `// ${header('components/lyrics/web-lyrics-lines.ts and lib/lyrics-timing.ts')}\n${await bundle('scripts/desktop-lyrics-entry.ts', 'iife')}`;
   return files;

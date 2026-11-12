@@ -131,10 +131,14 @@ test("Focus hides the window chrome until the cursor reaches the top", () => {
 
 test("Focus moves the lyrics in from the edge and the tools to the right edge", () => {
   const css = read("src/lyrics-view/lyrics-view.css");
-  assert.match(css, /body\.lyrics-focus \.lv-stage iframe \{\s+left: calc\(var\(--lv-lyrics-inset\) \+ 28px\);/);
+  assert.match(css, /body\.lyrics-focus \.lv-stage iframe \{\s+left: calc\(var\(--lv-lyrics-inset\) - var\(--lv-frame-room\) \+ 28px\);/);
   // Outside Focus too, the lyrics sit in from both sides, more in a wider window.
-  assert.match(css, /--lv-lyrics-inset: clamp\(16px, 5vw, 96px\);/);
-  assert.match(css, /\.lv-stage iframe \{\s+position: absolute;\s+inset: 0;\s+left: var\(--lv-lyrics-inset\);\s+width: calc\(100% - 2 \* var\(--lv-lyrics-inset\)\);/);
+  assert.match(css, /--lv-lyrics-inset: clamp\(16px, 5vw, 96px\);\s+--lv-frame-room: 32px;/);
+  assert.match(css, /\.lv-stage iframe \{\s+position: absolute;\s+inset: 0;\s+left: calc\(var\(--lv-lyrics-inset\) - var\(--lv-frame-room\)\);\s+width: calc\(100% - 2 \* var\(--lv-lyrics-inset\) \+ 2 \* var\(--lv-frame-room\)\);/);
+  // The frame's lines sit in by that same room, so a hovered line's rounded box is never cut off at the frame's edge.
+  for (const frame of ["spicy-frame.html", "amll-frame.html"]) {
+    assert.match(read(`src/lyrics-view/${frame}`), /\.KineSyncLyricsRows,\s+\.kinesync-amll-player,\s+\.static-lyrics-root \{\s+margin-inline: 32px !important;/, frame);
+  }
   const page = read("src/index.css");
   assert.match(page, /body\.custom-titlebar\.lyrics-focus \.lv-tools \{\n\s+align-self: flex-end;/);
   assert.doesNotMatch(page, /chrome-hidden \.lv-header \{\n\s+padding-right/, "no gap kept for the hidden window buttons");

@@ -52,8 +52,8 @@ body.lyrics-focus .lv-dock {
 }
 
 body.lyrics-focus .lv-stage iframe {
-  left: calc(var(--lv-lyrics-inset) + 28px);
-  width: calc(100% - 2 * var(--lv-lyrics-inset) - 28px);
+  left: calc(var(--lv-lyrics-inset) - var(--lv-frame-room) + 28px);
+  width: calc(100% - 2 * var(--lv-lyrics-inset) + 2 * var(--lv-frame-room) - 28px);
 }
 
 .lv-backdrop {
@@ -249,16 +249,21 @@ body.lyrics-focus .lv-stage iframe {
 }
 
 /* The lyrics sit in from the window's sides, more in a wider window (the
-   renderer adds its own small margin inside this). */
+   renderer adds its own small margin inside this). The frame reaches
+   --lv-frame-room further out on each side, and the frame's own lines sit
+   that much in from its edges (FRAME_LAYOUT_STYLE in
+   ExpoLyrics/scripts/build-desktop-lyrics-view.mjs), so a line's hover box
+   has room for its rounded corners. */
 .lyrics-view {
   --lv-lyrics-inset: clamp(16px, 5vw, 96px);
+  --lv-frame-room: 32px;
 }
 
 .lv-stage iframe {
   position: absolute;
   inset: 0;
-  left: var(--lv-lyrics-inset);
-  width: calc(100% - 2 * var(--lv-lyrics-inset));
+  left: calc(var(--lv-lyrics-inset) - var(--lv-frame-room));
+  width: calc(100% - 2 * var(--lv-lyrics-inset) + 2 * var(--lv-frame-room));
   height: 100%;
   border: 0;
   background: transparent;
