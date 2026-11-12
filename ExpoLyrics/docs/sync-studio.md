@@ -24,7 +24,8 @@ Open it from the player menu (Lyrics → Sync Studio) or the Local vault screen.
    **Start** (F) starts the next word, **Commit** (G) ends the word being sung
    and starts the next one at once, **End** (H) ends the word being sung,
    leaving a gap before the next one. The line above the keys shows synced
-   words green and the word being sung blue, and underlines the next word,
+   words green and the word being sung blue, and marks the next word (white
+   on a faint highlight, underlined in blue),
    the one Start or Commit starts (it stays underlined while another word is
    blue). A line of text under it says what is happening ("Singing
    “night”: Commit when “falls” starts, End if there is a pause first"). Start and Commit are the same key except on a line's last word and

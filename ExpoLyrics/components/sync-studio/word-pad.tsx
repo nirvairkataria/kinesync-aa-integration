@@ -177,7 +177,10 @@ const styles = StyleSheet.create({
   line: { color: 'rgba(245,247,252,0.55)', fontWeight: '800' },
   adLib: { fontWeight: '600', fontStyle: 'italic' },
   lit: { color: Design.accent, backgroundColor: 'rgba(168,240,207,0.16)' },
-  next: { color: Design.text, textDecorationLine: 'underline' },
+  // The unit Start or Commit starts next: full white on a faint highlight,
+  // underlined in the blue it turns once started (an underline alone is too
+  // thin to see on Android, where its thickness cannot be set).
+  next: { color: '#FFFFFF', backgroundColor: 'rgba(255,255,255,0.12)', textDecorationLine: 'underline', textDecorationColor: '#8EC5FF' },
   syncing: { color: '#8EC5FF', backgroundColor: 'rgba(110,170,255,0.2)' },
   picked: { color: '#FFD98A', backgroundColor: 'rgba(255,214,102,0.18)' },
   pickedLine: { textDecorationLine: 'underline', textDecorationColor: '#FFD98A' },
