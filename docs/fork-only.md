@@ -23,3 +23,26 @@ These may stay in this fork. Each is self-contained so it can be left out.
   `ExpoLyrics/components/sync-studio/sync-studio-screen.tsx`, and its checks in
   `ExpoLyrics/scripts/check-sync-studio.mjs`.
 - Both use `ExpoLyrics/lib/hindi-script.ts`. Leave it out when leaving out both.
+
+## Sync Studio: phone and desktop as separate pull requests
+
+The desktop Sync Studio is built on the phone's, so they go upstream as two
+pull requests, phone first. Each lives in its own commits on this branch.
+
+1. **Phone: shared session controller** (commit "Sync Studio: move the session
+   rules into a shared controller"). ExpoLyrics only, no behaviour change:
+   `lib/sync-studio/history.ts`, `session.ts`, `settings.ts`, the hooks in
+   `components/sync-studio/` slimmed down to drive them, `lib/sync-studio/storage.ts`,
+   `scripts/check-sync-studio-session.mjs`,
+   `scripts/sync-studio-session-scenarios.mjs`, `scripts/check-sync-studio.mjs`
+   and `docs/sync-studio.md`. It stands on its own.
+2. **Desktop: Sync Studio window** (commit "Desktop Bridge: Sync Studio in its
+   own window"). Needs pull request 1. Everything under `DesktopBridge/` it
+   adds or changes, plus `ExpoLyrics/scripts/build-desktop-sync-studio.mjs`,
+   `ExpoLyrics/scripts/desktop-sync-studio-entry.ts`,
+   `docs/desktop-sync-studio.md`, its line in `docs/README.md` and the two
+   exclusions in `.github/workflows/eas-update.yml`. It does not touch the
+   phone app.
+
+To build either from this branch, cherry-pick its commit(s) onto a branch
+from upstream's main, in that order.
