@@ -4,7 +4,7 @@
 
 The Desktop Bridge has the phone app's Sync Studio in its own window. Open
 **Sync Studio** in the bridge's sidebar. It times lyrics the same way the
-phone does, because it runs the phone's own code; only the window and the
+phone does, because it runs the phone's own code. Only the window and the
 keys are the desktop's.
 
 ## Starting
@@ -65,11 +65,11 @@ ad-libs) or LRC (word, syllable or line timing).
   bridge both drive that controller.
 - `ExpoLyrics/scripts/build-desktop-sync-studio.mjs` bundles it into
   `DesktopBridge/src/sync-studio/sync-studio-shared.js`. Run it after changing
-  anything in `lib/sync-studio` or `lib/lyrics-lrc-export.ts`; the bridge's
+  anything in `lib/sync-studio` or `lib/lyrics-lrc-export.ts`. The bridge's
   tests fail while that copy is out of date.
 - `DesktopBridge/src/sync-studio.html` and `src/sync-studio/sync-studio.js` are
   the window and its keys. `src/syncStudioWindow.js` opens it and writes
-  exports; `src/index.js` saves to the vault.
+  exports, and `src/index.js` saves to the vault.
 - `DesktopBridge/test/sync-studio.test.js` runs the phone's own tap scenarios
   (`ExpoLyrics/scripts/sync-studio-session-scenarios.mjs`) on the desktop
   bundle, so the two cannot drift apart.
