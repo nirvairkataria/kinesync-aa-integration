@@ -52041,11 +52041,9 @@
     shiftLine: () => shiftLine,
     shiftWordEdges: () => shiftWordEdges,
     shiftWords: () => shiftWords,
+    slideLine: () => slideLine,
     splitUnit: () => splitUnit,
     splitWords: () => splitWords,
-    swipeEnterWord: () => swipeEnterWord,
-    swipeFinish: () => swipeFinish,
-    swipeRetreat: () => swipeRetreat,
     tapEnd: () => tapEnd,
     tapWord: () => tapWord,
     toggleSplit: () => toggleSplit,
@@ -52063,6 +52061,16 @@
       else merged.push(cluster);
     }
     return merged.filter((cluster) => cluster.trim());
+  }
+  function scrubPlan(words) {
+    const counts = words.map((word) => Math.max(1, characters(word).length));
+    const starts = [];
+    let total = 0;
+    for (const count of counts) {
+      starts.push(total);
+      total += count;
+    }
+    return { counts, starts, total };
   }
 
   // lib/sync-studio/engine.ts
@@ -52363,34 +52371,47 @@
     if (!target) return project;
     return replaceLine(project, index, { ...target, words: target.words.map((word) => ({ ...word, start: null, end: null })) });
   }
-  function swipeEnterWord(project, index, wordIndex, fromIndex, time) {
+  var SLIDE_SPREAD_MS = 50;
+  function slideLine(project, index, from, to, fromTime, time) {
     const target = at(project, index);
-    if (!target || wordIndex <= fromIndex || wordIndex >= target.words.length) return project;
-    const t = clampTime(time);
+    if (!target || !target.words.length || from === to) return project;
+    const plan = scrubPlan(target.words.map((word) => word.text));
     const words = target.words.slice();
-    const anchor = fromIndex >= 0 ? words[fromIndex].start ?? t : t;
-    const span = Math.max(0, t - anchor);
-    const steps = wordIndex - fromIndex;
-    for (let i = fromIndex + 1; i <= wordIndex; i++) {
-      const start = fromIndex < 0 ? t : clampTime(anchor + span * (i - fromIndex) / steps);
-      words[i] = { ...words[i], start: Math.max(start, (i > 0 ? words[i - 1].start ?? 0 : 0) + (i > 0 ? MIN_WORD_MS : 0)), end: null };
+    const last = words.length - 1;
+    let { start: lineStart, end: lineEnd, flagged } = target;
+    if (to > from) {
+      const t1 = clampTime(time);
+      const t0 = Math.min(t1, Math.max(clampTime(fromTime), t1 - SLIDE_SPREAD_MS));
+      const timeAt = (lit) => clampTime(t0 + (t1 - t0) * (lit - from) / (to - from));
+      for (let i = 0; i <= last; i++) {
+        const first = plan.starts[i];
+        const end = first + plan.counts[i];
+        const previous = i > 0 ? words[i - 1] : null;
+        if (from <= first && to > first) {
+          const floor = previous ? previous.end ?? (previous.start ?? 0) + MIN_WORD_MS : 0;
+          words[i] = { ...words[i], start: Math.max(timeAt(first), floor), end: null };
+          if (i === 0) lineStart = words[0].start;
+        }
+        if (from < end && to >= end && words[i].start != null) {
+          words[i] = { ...words[i], end: Math.max(words[i].start + MIN_WORD_MS, timeAt(end)) };
+          if (i === last) {
+            lineEnd = words[i].end;
+            flagged = false;
+          }
+        }
+      }
+    } else {
+      for (let i = last; i >= 0; i--) {
+        const first = plan.starts[i];
+        const end = first + plan.counts[i];
+        if (from >= end && to < end) {
+          words[i] = { ...words[i], end: null };
+          if (i === last) lineEnd = null;
+        }
+        if (from > first && to <= first) words[i] = { ...words[i], start: null, end: null };
+      }
     }
-    for (let i = Math.max(0, fromIndex); i < wordIndex; i++) words[i] = { ...words[i], end: words[i + 1].start };
-    return replaceLine(project, index, { ...target, words, start: fromIndex < 0 ? words[0].start : target.start ?? words[0].start });
-  }
-  function swipeFinish(project, index, lastIndex, time) {
-    const target = at(project, index);
-    if (!target || lastIndex !== target.words.length - 1) return { project, finished: false };
-    const words = target.words.slice();
-    const end = Math.max((words[lastIndex].start ?? 0) + MIN_WORD_MS, clampTime(time));
-    words[lastIndex] = { ...words[lastIndex], end };
-    return { project: replaceLine(project, index, { ...target, words, end, flagged: false }), finished: true };
-  }
-  function swipeRetreat(project, index, wordIndex) {
-    const target = at(project, index);
-    if (!target) return project;
-    const words = target.words.map((word, i) => i > wordIndex ? { ...word, start: null, end: null } : i === wordIndex ? { ...word, end: null } : word);
-    return replaceLine(project, index, { ...target, words, end: null, start: wordIndex < 0 ? null : target.start });
+    return replaceLine(project, index, { ...target, words, start: lineStart, end: lineEnd, flagged });
   }
   function setWordTiming(project, index, wordIndex, timing) {
     const target = at(project, index);
@@ -53011,7 +53032,6 @@
   }
 
   // lib/sync-studio/session.ts
-  var RETRY_LEAD_IN_MS = 500;
   var HOLD_END_MS = 300;
   var NEXT_LINE_LEAD_IN_MS = 500;
   function nextLeadAfter(project, index) {
@@ -53288,38 +53308,46 @@
       player.seek(leadInPosition(current, cursor, settings().leadInMs));
       player.play();
     };
-    let passStart = null;
+    let pass = null;
     const swipeBegin = () => {
-      const cursor = cursorRef.current;
-      passStart = projectRef.current;
+      pass = { lit: 0, time: capture(), changed: false };
       history.checkpoint();
-      replace((p) => clearLineWords(p, cursor), { pass: true });
     };
-    const swipeEnter = (wordIndex, fromIndex) => {
+    const swipeTo = (lit) => {
       const cursor = cursorRef.current;
-      feedback.select?.();
-      replace((p) => swipeEnterWord(p, cursor, wordIndex, fromIndex, capture()), { pass: true });
+      const current = projectRef.current;
+      if (!pass || !current?.lines[cursor] || lit === pass.lit) return;
+      const time = capture();
+      const from = pass.lit;
+      const started = (p) => p.lines[cursor]?.words.filter((word) => word.start != null).length ?? 0;
+      const fresh = !pass.changed && lit > from;
+      const before = fresh ? 0 : started(current);
+      const wasDone = !fresh && isLineWordSynced(current.lines[cursor]);
+      replace((p) => slideLine(fresh ? clearLineWords(p, cursor) : p, cursor, from, lit, pass.time, time), { pass: true });
+      const after = projectRef.current;
+      if (after && lit > from) {
+        if (!wasDone && isLineWordSynced(after.lines[cursor])) tick();
+        else if (started(after) > before) feedback.select?.();
+      }
+      pass = { lit, time, changed: pass.changed || lit > from };
     };
-    const swipeRetreatTo = (wordIndex) => {
+    const swipeEnd = () => {
       const cursor = cursorRef.current;
-      replace((p) => swipeRetreat(p, cursor, wordIndex), { pass: true });
-    };
-    const swipeComplete = (lastIndex) => {
-      const cursor = cursorRef.current;
-      tick();
-      replace((p) => swipeFinish(p, cursor, lastIndex, capture()).project, { pass: true });
-    };
-    const swipeEnd = ({ completed, moved }) => {
-      const cursor = cursorRef.current;
-      if (completed) {
-        history.commit();
+      const done = pass;
+      pass = null;
+      if (!done?.changed) {
+        history.revertToCheckpoint();
+        return;
+      }
+      history.commit();
+      const current = projectRef.current;
+      if (current && isLineWordSynced(current.lines[cursor])) {
         advanceWords();
         return;
       }
-      const before = passStart;
-      history.revertToCheckpoint();
-      if (moved && before) {
-        player.seek(leadInPosition(before, cursor, RETRY_LEAD_IN_MS));
+      tappingRow.current = cursor;
+      if (current) {
+        player.seek(leadInPosition(current, cursor, settings().leadInMs));
         player.play();
       }
     };
@@ -53357,9 +53385,7 @@
       tapInstrumental,
       restartTapLine,
       swipeBegin,
-      swipeEnter,
-      swipeRetreatTo,
-      swipeComplete,
+      swipeTo,
       swipeEnd
     };
   }
@@ -54023,7 +54049,6 @@
     createStudioController,
     HOLD_END_MS,
     NEXT_LINE_LEAD_IN_MS,
-    RETRY_LEAD_IN_MS,
     songMatches,
     DEFAULT_SYNC_STUDIO_SETTINGS,
     normalizeSyncStudioSettings,
