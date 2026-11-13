@@ -3,9 +3,11 @@
 // - spicy-frame.html and amll-frame.html: the app's renderer pages plus a
 //   small bridge that turns window messages into the WebView protocol.
 // - lyrics-shared.js: the app's timing detection and line conversion.
+// - fonts/: the app's lyrics font (SF Pro Display), which the pages use.
 // Run after changing a renderer, its page or lib/lyrics-timing.ts:
 //   npm run build:desktop-lyrics-view
 import * as esbuild from 'esbuild';
+import { Buffer } from 'node:buffer';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +88,17 @@ html[style*="--ks-desktop-font-scale"] [style*="--ks-font-scale"] {
 </style>
 `;
 
+// The app's own lyrics font. The phone draws lyrics (and the interlude dots)
+// in SF Pro Display from assets/fonts; without it Windows falls back to Segoe
+// UI, whose bullet is larger and wider. The files are copied next to the
+// frames (lyrics-view/fonts). "SpicyLyrics" is the dots' font name.
+const FONT_FILES = ['SF-Pro-Display-Regular.otf', 'SF-Pro-Display-Bold.otf'];
+const FRAME_FONT_FACES = `<style>
+${['SF Pro Display', 'SpicyLyrics'].map((family) => `@font-face { font-family: "${family}"; src: url("fonts/SF-Pro-Display-Regular.otf") format("opentype"); font-weight: 100 549; font-display: block; }
+@font-face { font-family: "${family}"; src: url("fonts/SF-Pro-Display-Bold.otf") format("opentype"); font-weight: 550 900; font-display: block; }`).join('\n')}
+</style>
+`;
+
 // The bridge window gives the frame 32 px of room beyond the lyrics on each
 // side (--lv-frame-room in DesktopBridge/src/lyrics-view/lyrics-view.css): the
 // lines sit that much in from the frame's edges, so a hovered line's box keeps
@@ -109,6 +122,13 @@ const FRAME_STYLE = `<style>
 }
 /* Ad-lib words are painted through their text, only inside their box: give
    descenders (y, j, g) room in fonts that hang lower, such as Segoe UI. */
+/* The interlude dots are painted through their text too, inside a box much
+   shorter than the dot: Windows' bullet is larger and sat outside it, cut
+   flat into ovals and dashes. Room to paint it, without moving it. */
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .line.musical-line .dotGroup .dot {
+  padding: 0.4em 0.15em;
+  margin: -0.4em -0.15em;
+}
 #SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .word,
 #SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .letter {
   padding-bottom: 0.25em;
@@ -128,8 +148,9 @@ export async function buildDesktopLyricsView() {
     new Function('module', 'exports', code)(module, module.exports);
     const html = module.exports[exported];
     if (typeof html !== 'string' || !html.includes('</head>')) throw new Error(`${entry} did not export a page`);
-    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${name === 'spicy-frame.html' ? FRAME_STYLE : ''}${FRAME_FONT_STYLE}${FRAME_LAYOUT_STYLE}${FRAME_BRIDGE}</head>`);
+    files[name] = html.replace('<!doctype html>', `<!doctype html>\n<!-- ${header(entry)} -->`).replace('</head>', `${name === 'spicy-frame.html' ? FRAME_STYLE : ''}${FRAME_FONT_FACES}${FRAME_FONT_STYLE}${FRAME_LAYOUT_STYLE}${FRAME_BRIDGE}</head>`);
   }
+  for (const font of FONT_FILES) files[`fonts/${font}`] = await readFile(resolve(root, 'assets/fonts', font));
   files['lyrics-shared.js'] = `// ${header('components/lyrics/web-lyrics-lines.ts and lib/lyrics-timing.ts')}\n${await bundle('scripts/desktop-lyrics-entry.ts', 'iife')}`;
   return files;
 }
@@ -141,10 +162,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const [name, contents] of Object.entries(files)) {
     const target = resolve(outDir, name);
     if (check) {
-      const current = await readFile(target, 'utf8').catch(() => '');
-      if (current !== contents) throw new Error(`${target} is out of date. Run npm run build:desktop-lyrics-view.`);
+      const current = await readFile(target).catch(() => Buffer.alloc(0));
+      if (!current.equals(Buffer.from(contents))) throw new Error(`${target} is out of date. Run npm run build:desktop-lyrics-view.`);
     } else {
-      await writeFile(target, contents, 'utf8');
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, contents);
       console.log(`Wrote ${target}`);
     }
   }

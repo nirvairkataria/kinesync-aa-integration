@@ -169,11 +169,24 @@ body {
 }
 /* Ad-lib words are painted through their text, only inside their box: give
    descenders (y, j, g) room in fonts that hang lower, such as Segoe UI. */
+/* The interlude dots are painted through their text too, inside a box much
+   shorter than the dot: Windows' bullet is larger and sat outside it, cut
+   flat into ovals and dashes. Room to paint it, without moving it. */
+#SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .line.musical-line .dotGroup .dot {
+  padding: 0.4em 0.15em;
+  margin: -0.4em -0.15em;
+}
 #SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .word,
 #SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .KineSyncLyricsRows .line.bg-line .letter {
   padding-bottom: 0.25em;
   margin-bottom: -0.25em;
 }
+</style>
+<style>
+@font-face { font-family: "SF Pro Display"; src: url("fonts/SF-Pro-Display-Regular.otf") format("opentype"); font-weight: 100 549; font-display: block; }
+@font-face { font-family: "SF Pro Display"; src: url("fonts/SF-Pro-Display-Bold.otf") format("opentype"); font-weight: 550 900; font-display: block; }
+@font-face { font-family: "SpicyLyrics"; src: url("fonts/SF-Pro-Display-Regular.otf") format("opentype"); font-weight: 100 549; font-display: block; }
+@font-face { font-family: "SpicyLyrics"; src: url("fonts/SF-Pro-Display-Bold.otf") format("opentype"); font-weight: 550 900; font-display: block; }
 </style>
 <style>
 html[style*="--ks-desktop-font-scale"] [style*="--ks-font-scale"] {
