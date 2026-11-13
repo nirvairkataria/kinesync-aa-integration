@@ -139,7 +139,13 @@ export function runSessionScenarios(api, assert) {
     s.press('F', 1000); s.press('H', 1500);
     assert.deepEqual(s.song.seeks, [4000 - 500], 'the next line plays from 0.5 s before it');
     s.controller.restartTapLine();
-    assert.equal(s.song.seeks.at(-1), 4000 - 500);
+    assert.equal(s.song.seeks.at(-1), 4000 - 1000, 'Restart line plays from the Lead-in (1 s by default) before the line');
+    s.settings.leadInMs = 2000;
+    s.controller.restartTapLine();
+    assert.equal(s.song.seeks.at(-1), 4000 - 2000, 'and follows the Lead-in setting');
+    s.settings.leadInMs = 0;
+    s.controller.restartTapLine();
+    assert.equal(s.song.seeks.at(-1), 4000);
   }
 
   // Tap offset: every tap lands earlier by it.

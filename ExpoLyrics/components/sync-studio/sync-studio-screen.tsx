@@ -546,7 +546,7 @@ function LeadInModal({ open, value, onClose, onChange }: { open: boolean; value:
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Lead-in: {(draft / 1000).toFixed(2)} s</Text>
-        <Text style={styles.dockHint}>When you tap a line, it starts playing this long before the line, so you can check how it starts or get ready to sync it.</Text>
+        <Text style={styles.dockHint}>When you tap a line or press Restart line, it starts playing this long before the line, so you can check how it starts or get ready to sync it.</Text>
         {/* React Native's own touch responder: gesture-handler gestures get no touches inside a Modal on Android. */}
         <View style={styles.slider} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
           onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true}

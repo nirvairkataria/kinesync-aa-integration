@@ -20,7 +20,7 @@ import type { SyncStudioSettings } from '@/lib/sync-studio/settings';
  * taps. Saving, exporting and the layout are each front end's own.
  */
 
-/** A slide that stops early replays the line from this far before it. */
+/** A slide that stops early replays the line from this far before it (Restart line uses the Lead-in setting). */
 export const RETRY_LEAD_IN_MS = 500;
 /** "Hold: End": a Start or Commit held at least this long ends its word when let go; shorter is a tap. */
 export const HOLD_END_MS = 300;
@@ -370,7 +370,7 @@ export function createStudioController({ history, player, settings, feedback = {
     advanceWords();
   };
 
-  /** Tap mode: start this line over from its first word, playing from just before it. */
+  /** Tap mode: start this line over from its first word, playing from the lead-in before it (as going to a line does). */
   const restartTapLine = () => {
     const current = projectRef.current;
     const cursor = cursorRef.current;
@@ -378,7 +378,7 @@ export function createStudioController({ history, player, settings, feedback = {
     tappingRow.current = cursor;
     dropFocus();
     apply((p) => clearLineWords(p, cursor));
-    player.seek(leadInPosition(current, cursor, RETRY_LEAD_IN_MS));
+    player.seek(leadInPosition(current, cursor, settings().leadInMs));
     player.play();
   };
 

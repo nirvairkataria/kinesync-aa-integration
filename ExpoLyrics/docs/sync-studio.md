@@ -82,7 +82,7 @@ from just before it, so you hear the change at once, and the buttons stay on
 that line while it replays.
 
 Tap mode has a "Restart line" button that clears the line and replays it
-from 0.5 s before, and "Syllables" (also in the line menu as "Split
+from the Lead-in before it (the same lead-in as going to a line), and "Syllables" (also in the line menu as "Split
 syllables"): pick a word, move the cursor with the arrows or tap a letter, and
 press "Split here" to make some·thing. "Remove all splits" makes the picked word whole again (from its first
 syllable's start to its last one's end), to undo a guess or start that word over. Each part is then synced on its own by
