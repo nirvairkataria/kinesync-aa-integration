@@ -417,8 +417,10 @@ export function clearLineWords(project: StudioProject, index: number) {
  * Slide mode (like Musixmatch): the highlighter moved along the line from
  * `from` to `to` characters lit (see scrubPlan in swipe.ts), between
  * `fromTime` and `time`. A unit starts when its first letter lights and ends
- * when its last letter lights, so a pause between words leaves a gap, as End
- * does in tap mode. Sliding back undoes it: a unit whose last letter goes dark
+ * when its last letter lights. Between words the bar has a little room that
+ * lights nothing: resting there for SLIDE_JOIN_MS or more leaves a gap (as
+ * End then Start), a shorter pause joins the words (as Commit). Syllables of
+ * one word always join. Sliding back undoes it: a unit whose last letter goes dark
  * is open again, and one whose first letter goes dark loses its timing.
  *
  * Several letters lit in one move (a quick slide) get their times spread over
@@ -427,11 +429,13 @@ export function clearLineWords(project: StudioProject, index: number) {
  */
 /** A quick slide's letters share at most this much of its time. */
 const SLIDE_SPREAD_MS = 50;
+/** Slide mode: a word starting less than this after the one before ended joins it (Commit); a longer pause is a gap (End). */
+export const SLIDE_JOIN_MS = 150;
 
 export function slideLine(project: StudioProject, index: number, from: number, to: number, fromTime: number, time: number) {
   const target = at(project, index);
   if (!target || !target.words.length || from === to) return project;
-  const plan = scrubPlan(target.words.map((word) => word.text));
+  const plan = scrubPlan(target.words.map((word) => word.text), target.words.map((word) => Boolean(word.joinNext)));
   const words = target.words.slice();
   const last = words.length - 1;
   let { start: lineStart, end: lineEnd, flagged } = target;
@@ -449,7 +453,12 @@ export function slideLine(project: StudioProject, index: number, from: number, t
       if (from <= first && to > first) {
         // Never before the unit before it, so the units stay in order.
         const floor = previous ? (previous.end ?? (previous.start ?? 0) + MIN_WORD_MS) : 0;
-        words[i] = { ...words[i], start: Math.max(timeAt(first), floor), end: null };
+        let start = Math.max(timeAt(first), floor);
+        // As Commit does: a syllable always starts where the one before it in
+        // its word ended, and a word that starts within SLIDE_JOIN_MS of the
+        // one before ending does too. A longer pause stays a gap (as End).
+        if (previous?.end != null && (previous.joinNext || start - previous.end < SLIDE_JOIN_MS)) start = previous.end;
+        words[i] = { ...words[i], start, end: null };
         if (i === 0) lineStart = words[0].start;
       }
       if (from < end && to >= end && words[i].start != null) {

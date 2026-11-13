@@ -85,28 +85,43 @@ let quick = S.tapWord(S.tapWord(S.projectFromPlainText('a b', meta), 0, 500).pro
 assert.ok(quick.lines[0].words[1].start - quick.lines[0].words[0].start >= S.MIN_WORD_MS);
 
 // Slide mode (like Musixmatch): a unit starts when its first letter lights and ends when its last
-// letter lights, so a pause between words leaves a gap; sliding back undoes it.
-// "We " (2 letters), "are " (3), "dancing" (7): 12 letters.
+// letter lights. Between words the bar has half a letter that lights nothing: resting there 150 ms
+// or more leaves a gap (End then Start), less joins the words (Commit). Sliding back undoes it.
+// "We " (2 letters) gap "are " (3) gap "dancing" (7): "are" from 2.5, "dancing" from 6, 13 in all.
 p = S.clearLineWords(p, 2);
 p = S.slideLine(p, 2, 0, 0.5, 5100, 5100);
 assert.deepEqual(words(p.lines[2])[0], ['We', 5100, null], 'the first letter lit starts the first word');
 assert.equal(p.lines[2].start, 5100, 'and the line');
 p = S.slideLine(p, 2, 0.5, 2, 5100, 5400);
-assert.deepEqual(words(p.lines[2]).slice(0, 2), [['We', 5100, 5400], ['are', null, null]], 'its last letter ends it, and nothing starts yet');
+assert.deepEqual(words(p.lines[2]).slice(0, 2), [['We', 5100, 5400], ['are', null, null]], 'its last letter ends it');
 p = S.slideLine(p, 2, 2, 2.3, 5400, 5700);
-assert.deepEqual(words(p.lines[2])[1], ['are', 5650, null], 'after a pause, the next word starts as the slide moves on (a gap, as End leaves)');
-p = S.slideLine(p, 2, 2.3, 12, 5700, 6100);
-assert.deepEqual(words(p.lines[2]), [['We', 5100, 5400], ['are', 5650, 6064], ['dancing', 6064, 6124]], 'a quick slide spreads its letters over the move (a unit lasts at least 60 ms)');
-assert.equal(p.lines[2].end, 6124, 'the last letter ends the line');
-let back = S.slideLine(p, 2, 12, 6, 6200, 6250);
-assert.deepEqual(words(back.lines[2])[2], ['dancing', 6064, null], 'sliding back off its last letter opens the word again');
+assert.equal(p.lines[2].words[1].start, null, 'resting between the words starts nothing');
+p = S.slideLine(p, 2, 2.3, 2.8, 5700, 5900);
+assert.deepEqual(words(p.lines[2])[1], ['are', 5870, null], 'moving on after a long rest leaves a gap (as End then Start)');
+p = S.slideLine(p, 2, 2.8, 13, 5900, 6100);
+assert.deepEqual(words(p.lines[2]), [['We', 5100, 5400], ['are', 5870, 6063], ['dancing', 6063, 6123]],
+  'sliding straight through joins the words (as Commit), and a unit lasts at least 60 ms');
+assert.equal(p.lines[2].end, 6123, 'the last letter ends the line');
+let joinedSlide = S.clearLineWords(S.projectFromPlainText('We are', meta), 0);
+joinedSlide = S.slideLine(joinedSlide, 0, 0, 0.5, 1000, 1000);
+joinedSlide = S.slideLine(joinedSlide, 0, 0.5, 2.2, 1000, 1300);
+joinedSlide = S.slideLine(joinedSlide, 0, 2.2, 2.6, 1300, 1420);
+assert.equal(joinedSlide.lines[0].words[1].start, joinedSlide.lines[0].words[0].end, 'a pause under 150 ms joins the words');
+assert.equal(S.SLIDE_JOIN_MS, 150);
+let syllableSlide = S.clearLineWords(S.projectFromPlainText('x', meta), 0);
+syllableSlide.lines[0] = { ...syllableSlide.lines[0], words: [{ text: 'beau', start: null, end: null, joinNext: true }, { text: 'ti', start: null, end: null, joinNext: true }, { text: 'ful', start: null, end: null }] };
+syllableSlide = S.slideLine(syllableSlide, 0, 0, 0.5, 1000, 1000);
+syllableSlide = S.slideLine(syllableSlide, 0, 0.5, 4, 1000, 1300);
+syllableSlide = S.slideLine(syllableSlide, 0, 4, 4.2, 1300, 1800);
+assert.deepEqual(words(syllableSlide.lines[0]).slice(0, 2), [['beau', 1000, 1300], ['ti', 1300, null]], 'syllables of one word always join, even after a long rest');
+let back = S.slideLine(p, 2, 13, 7, 6200, 6250);
+assert.deepEqual(words(back.lines[2])[2], ['dancing', 6063, null], 'sliding back off its last letter opens the word again');
 assert.equal(back.lines[2].end, null);
-back = S.slideLine(back, 2, 6, 4, 6250, 6300);
-assert.deepEqual(words(back.lines[2]).slice(1), [['are', 5650, null], ['dancing', null, null]], 'off its first letter, it loses its timing');
-back = S.slideLine(back, 2, 4, 12, 6300, 6500);
-assert.deepEqual(words(back.lines[2]).slice(1).map((w) => w[0]), ['are', 'dancing']);
+back = S.slideLine(back, 2, 7, 5, 6250, 6300);
+assert.deepEqual(words(back.lines[2]).slice(1), [['are', 5870, null], ['dancing', null, null]], 'off its first letter, it loses its timing');
+back = S.slideLine(back, 2, 5, 13, 6300, 6500);
 assert.ok(words(back.lines[2]).slice(1).every((w) => w[1] != null && w[2] != null), 'sliding forward again redoes it');
-assert.equal(S.slideLine(back, 2, 12, 0, 6500, 6600).lines[2].words.every((w) => w.start == null), true, 'back into the free zone clears the line');
+assert.equal(S.slideLine(back, 2, 13, 0, 6500, 6600).lines[2].words.every((w) => w.start == null), true, 'back into the free zone clears the line');
 assert.equal(S.slideLine(p, 2, 3, 3, 1, 2), p, 'no move, no change');
 
 // Ad-lib rows are word-synced the same way and may overlap the lead line.
@@ -161,13 +176,13 @@ assert.equal(S.lineAtTime(p, 5200), 2);
 // Slide bar: the whole bar spans the whole line.
 const plan = SW.scrubPlan(['Dreams ', 'are ', "nothin' ", 'more']);
 assert.deepEqual(plan.counts, [6, 3, 7, 4]);
-assert.equal(plan.total, 20);
+assert.deepEqual(plan.starts, [0, 6.5, 10, 17.5], 'half a letter of room between words');
+assert.equal(plan.total, 21.5);
+assert.equal(SW.scrubPlan(['beau', 'ti', 'ful'], [true, true]).total, 9, 'none between syllables of one word');
 assert.equal(SW.reachedWord(plan, 0), -1, 'nothing before the bar moves');
 assert.equal(SW.reachedWord(plan, 0.5), 0, 'the first word starts as soon as the highlighter moves');
-assert.equal(SW.reachedWord(plan, 5.9), 0, '"Dreams" is not synced until its last letter lights');
-assert.equal(SW.reachedWord(plan, 6), 1, 'lighting the "s" ends "Dreams" and starts "are"');
-assert.equal(SW.reachedWord(plan, SW.highlightedCharacters(plan, 0.5)), 2, 'half the bar is half the characters, whatever the line length');
-assert.equal(SW.lineComplete(plan, 19.5), false);
+assert.equal(SW.reachedWord(plan, SW.highlightedCharacters(plan, 0.5)), 2, 'half the bar is half the line, whatever its length');
+assert.equal(SW.lineComplete(plan, 21), false);
 assert.equal(SW.lineComplete(plan, SW.highlightedCharacters(plan, 1)), true, 'the right end of the bar syncs the last word');
 const long = SW.scrubPlan(Array.from({ length: 14 }, (_, i) => `word${i} `));
 assert.equal(SW.reachedWord(long, SW.highlightedCharacters(long, 1)), 13, 'a long line also fits one full slide');
@@ -279,8 +294,8 @@ assert.deepEqual(windows, [null, null, null]);
 assert.deepEqual(S.rowWindows(fix)[0], { start: 1000, end: 2200 });
 
 // The bar's word under the highlighter (for drawing the pad).
-assert.equal(SW.reachedWord(plan, 9), 2, '"nothin\'" is reached once "are" is fully lit');
-assert.equal(SW.reachedWord(plan, 8.9), 1);
+assert.equal(SW.reachedWord(plan, 10), 2, '"nothin\'" is reached past the room after "are"');
+assert.equal(SW.reachedWord(plan, 9.9), 1);
 
 // A line lasts until its ad-lib ends, so the player does not see a gap and skip to "…" during it.
 let tail = S.projectFromPlainText("Baby you'll get\n(I know you want it)\nAnd I can promise", meta);

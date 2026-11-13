@@ -45,7 +45,7 @@ const KEYS = [
  * last letter lights up.
  */
 export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onRelease, focus = null, onPickUnit, onSwipeBegin, onSwipeMove, onSwipeEnd }: Props) {
-  const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text)), [line.words]);
+  const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text), line.words.map((word) => Boolean(word.joinNext))), [line.words]);
   const chars = useMemo(() => line.words.map((word) => characters(word.text)), [line.words]);
   const [lit, setLit] = useState<number | null>(null);
   const [puck, setPuck] = useState({ position: 0, free: 0 });

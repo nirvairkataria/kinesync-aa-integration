@@ -175,7 +175,7 @@ export function runSessionScenarios(api, assert) {
   }
 
   // Slide passes (like Musixmatch): first letter lit starts a unit, last letter lit ends it.
-  // "a " and "b" are one letter each: 2 letters in all.
+  // "a " and "b" are one letter each, with half a letter of room between them: "b" from 1.5, 2.5 in all.
   {
     const s = studio('a b\nnext line', { autoRewind: false });
     const slide = (lit, at) => { s.song.position = at; s.controller.swipeTo(lit); };
@@ -204,9 +204,10 @@ export function runSessionScenarios(api, assert) {
     slide(0.5, 2000);
     assert.deepEqual(timings(s.project(), 0), [[2000, null], [null, null]], 'the earlier pass is replaced');
     slide(1, 2400);
-    slide(1.5, 2600);
-    slide(2, 2900);
-    assert.deepEqual(timings(s.project(), 0), [[2000, 2400], [2550, 2900]], 'the pause before "b" is a gap');
+    slide(1.3, 2500);
+    slide(1.7, 2650);
+    slide(2.5, 2900);
+    assert.deepEqual(timings(s.project(), 0), [[2000, 2400], [2625, 2900]], 'resting between "a" and "b" for 150 ms or more is a gap');
     s.controller.swipeEnd();
     assert.equal(s.controller.getState().cursor, 1, 'a finished line moves on');
     s.history.undo();
@@ -214,11 +215,12 @@ export function runSessionScenarios(api, assert) {
     // Sliding back undoes, forward again redoes.
     s.controller.moveCursor(0);
     s.song.position = 3000; s.controller.swipeBegin();
-    slide(2, 3200);
+    slide(2.5, 3200);
+    assert.deepEqual(timings(s.project(), 0), [[3150, 3210], [3210, 3270]], 'sliding straight through joins them (as Commit; a unit lasts at least 60 ms)');
     slide(0.5, 3300);
     assert.deepEqual(timings(s.project(), 0), [[3150, null], [null, null]], 'back to the first letter: only "a" is started');
-    slide(2, 3600);
-    assert.deepEqual(timings(s.project(), 0), [[3150, 3567], [3567, 3627]], 'forward again: synced again');
+    slide(2.5, 3600);
+    assert.deepEqual(timings(s.project(), 0), [[3150, 3563], [3563, 3623]], 'forward again: synced again');
     s.controller.swipeEnd();
     // Touching the bar without sliding changes nothing, not even the undo history.
     s.controller.moveCursor(0);

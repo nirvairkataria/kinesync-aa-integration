@@ -1,8 +1,9 @@
 /**
  * Slide-to-sync (like Musixmatch): a bar under the line drives a highlighter
  * across the line's characters. The whole bar always spans the whole line, so
- * a short or a long line takes the same slide. A word is synced the moment
- * the highlighter passes its last character: that ends it and starts the next.
+ * a short or a long line takes the same slide. A unit starts when the
+ * highlighter reaches its first character and ends when it passes its last
+ * (slideLine in engine.ts).
  */
 
 // Indic viramas join a consonant to the next one (क्ष), so they stay one character.
@@ -21,12 +22,26 @@ export function characters(text: string): string[] {
 
 export type ScrubPlan = { counts: number[]; starts: number[]; total: number };
 
-/** Character counts per word and where each word begins along the line. */
-export function scrubPlan(words: string[]): ScrubPlan {
+/**
+ * Between two words (not between syllables of one word) the bar has this much
+ * room, in letters, that lights nothing: resting the highlighter there leaves
+ * a gap between the words.
+ */
+export const WORD_GAP_LETTERS = 0.5;
+
+/**
+ * Character counts per unit and where each unit begins along the line.
+ * `joined[i]`: unit i continues into the next (syllables of one word), so no
+ * gap room follows it.
+ */
+export function scrubPlan(words: string[], joined: boolean[] = []): ScrubPlan {
   const counts = words.map((word) => Math.max(1, characters(word).length));
   const starts: number[] = [];
   let total = 0;
-  for (const count of counts) { starts.push(total); total += count; }
+  counts.forEach((count, i) => {
+    starts.push(total);
+    total += count + (i < counts.length - 1 && !joined[i] ? WORD_GAP_LETTERS : 0);
+  });
   return { counts, starts, total };
 }
 

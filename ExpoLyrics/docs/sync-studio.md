@@ -50,8 +50,11 @@ leaves everything as it is when you let go. End ends
    again to let go. Or *Slide* (like Musixmatch),
    where you hold the bar under the line and slide right. A highlighter
    lights the line letter by letter: a word (or syllable) starts when its
-   first letter lights and ends when its last letter lights, so pausing
-   between words leaves a gap, as End does in tap mode. The whole bar always
+   first letter lights and ends when its last letter lights. Between words
+   the bar has half a letter of room that lights nothing: rest there for
+   150 ms or more and the words get a gap (as End then Start in tap mode),
+   slide straight through and they join (as Commit). Syllables of one word
+   always join. The whole bar always
    spans the whole line, measured from where your finger lands, so long
    lines and wrapped lines take one slide. The shaded first stretch of the
    bar syncs nothing, so you can get moving before a short first word ("I").
