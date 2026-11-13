@@ -182,50 +182,78 @@
   const stamp = (ms) => (ms == null ? "" : `${clock(ms)}.${String(Math.floor((ms % 1000) / 10)).padStart(2, "0")}`);
 
   /**
-   * One line's units as spans. Tap mode marks the unit being sung (blue), the
-   * one Start or Commit starts next (underlined) and the picked one (gold);
-   * `at` (the preview) lights units by the song position instead.
+   * One line's units as spans. On the highlighted line in Words, tap mode
+   * marks the unit being sung (blue), the one Start or Commit starts next
+   * (underlined) and the picked one (gold). As the song plays, the line being
+   * sung lights its words up (paintLive), as on the phone.
    */
-  const unitsHtml = (line, { marks = false, focus = null, at = null } = {}) => {
-    if (line.instrumental) return "♪ Instrumental";
+  const unitsHtml = (line, { marks = false, focus = null } = {}) => {
+    if (line.instrumental) return "♪ Instrumental · · ·";
     const next = marks && focus == null ? K.nextUntimedWord(line) : -1;
-    return line.words.map((word, i) => {
+    const units = line.words.map((word, i) => {
       const singing = word.start != null && word.end == null;
       let kind = "";
-      if (at != null) kind = word.start != null && word.start <= at ? "lit" : "";
-      else if (marks && i === focus) kind = "picked";
+      if (marks && i === focus) kind = "picked";
       else if (marks && singing) kind = "singing";
       else if (i === next) kind = "next";
-      else if (word.start != null && word.end != null) kind = "done";
       const separator = K.unitSeparator(line, i);
       return `<span class="unit ${kind}" data-unit="${i}">${escape(word.text.trim())}</span>${separator === "·" ? '<span class="unit sep">·</span>' : escape(separator)}`;
     }).join("");
+    return line.background ? `(${units})` : units;
   };
 
-  const lineClasses = (line, i, cursor, playing) => ["line",
-    i === cursor ? "current" : "", i === playing ? "playing" : "",
+  /** A line's state at the end of its row, as on the phone: synced, only a start, nothing yet, or marked to fix. */
+  const lineState = (line) => {
+    if (line.flagged) return '<span class="line-state flagged" title="Marked to fix">⚑</span>';
+    if (K.isLineWordSynced(line)) return '<span class="line-state synced" title="Word-synced">✓</span>';
+    if (K.rowStart(line) != null) return '<span class="line-state started" title="Has a start">◷</span>';
+    return '<span class="line-state" title="Not synced yet">○</span>';
+  };
+
+  const lineClasses = (line, i, cursor) => ["line",
+    i === cursor ? "current" : "",
     line.background ? "adlib" : "", line.instrumental ? "instrumental" : "",
     line.flagged ? "flagged" : "", line.oppositeAligned ? "duet" : ""].filter(Boolean).join(" ");
 
-  let lastLinesKey = "";
   const renderLines = (current, state) => {
-    const preview = state.mode === "preview";
-    const at = preview ? player.position() : null;
-    const playing = preview ? K.lineAtTime(current, at) : -1;
-    const key = preview ? `p${playing}:${current.lines[playing]?.words.filter((word) => word.start != null && word.start <= at).length ?? 0}` : "";
-    // The preview redraws only when the playing line or its lit words change.
-    if (preview && key === lastLinesKey && renderLines.project === current) return;
-    lastLinesKey = key;
-    renderLines.project = current;
-    $("lines").innerHTML = current.lines.map((line, i) => `<div class="${lineClasses(line, i, preview ? -1 : state.cursor, playing)}" data-index="${i}">
+    $("lines").innerHTML = current.lines.map((line, i) => `<div class="${lineClasses(line, i, state.cursor)}" data-index="${i}">
       <span class="line-time">${line.instrumental ? stamp(line.start) : stamp(K.rowStart(line))}</span>
-      <span class="line-text">${unitsHtml(line, { marks: !preview && i === state.cursor && state.stage === "words", focus: state.focus, at: preview && i === playing ? at : null })}</span>
+      <span class="line-text">${unitsHtml(line, { marks: i === state.cursor && state.stage === "words", focus: state.focus })}</span>
+      ${lineState(line)}
     </div>`).join("");
-    const scrollTo = preview ? playing : pendingScroll;
-    if (scrollTo != null && scrollTo >= 0) {
-      $("lines").querySelector(`[data-index="${scrollTo}"]`)?.scrollIntoView({ block: "center", behavior: preview ? "smooth" : "auto" });
-    }
+    live = new Set();
+    if (pendingScroll != null && pendingScroll >= 0) $("lines").querySelector(`[data-index="${pendingScroll}"]`)?.scrollIntoView({ block: "center" });
     pendingScroll = null;
+  };
+
+  /**
+   * The lines being sung right now light their words up as the song reaches
+   * them (the word being sung is underlined); a line without word timing
+   * lights up whole. Run every frame, touching only those lines.
+   */
+  let live = new Set();
+  let windowsOf = { project: null, windows: [] };
+  const paintLive = (current, position) => {
+    if (windowsOf.project !== current) windowsOf = { project: current, windows: K.rowWindows(current) };
+    const now = new Set();
+    windowsOf.windows.forEach((window, i) => { if (window && position >= window.start && position < window.end) now.add(i); });
+    for (const i of new Set([...live, ...now])) {
+      const row = $("lines").querySelector(`.line[data-index="${i}"]`);
+      const line = current.lines[i];
+      if (!row || !line) continue;
+      const singing = now.has(i);
+      const wordTimed = line.words.some((word) => word.start != null);
+      row.classList.toggle("playing", singing && (!wordTimed || line.instrumental));
+      if (!wordTimed) continue;
+      for (const unit of row.querySelectorAll(".line-text .unit[data-unit]")) {
+        const word = line.words[Number(unit.dataset.unit)];
+        const sung = singing && word?.start != null && word.start <= position;
+        const sungNow = sung && (word.end == null || position < word.end);
+        unit.classList.toggle("sung", sung && !sungNow);
+        unit.classList.toggle("now", sungNow);
+      }
+    }
+    live = now;
   };
 
   /** What the pad says about the highlighted line (the phone's hints). */
@@ -255,7 +283,11 @@
     const preview = state.mode === "preview";
     $("pad").hidden = preview;
     $("preview-pad").hidden = !preview;
-    if (preview || !line) return;
+    $("lines").hidden = preview;
+    $("preview-stage").hidden = !preview;
+    $("settings").hidden = preview;
+    if (preview) { renderPreviewPad(current); return; }
+    if (!line) return;
     const words = state.stage === "words";
     const instrumental = words && line.instrumental;
     $("pad-line").className = ["pad-line", line.background ? "adlib" : "", line.instrumental ? "instrumental" : ""].filter(Boolean).join(" ");
@@ -328,7 +360,7 @@
     });
   }
 
-  // The song clock: time, seek bar, and the preview's lit words.
+  // The song clock: time, seek bar, the lines being sung, and the preview's player.
   let seeking = false;
   const frame = () => {
     const current = project();
@@ -339,7 +371,8 @@
       $("duration").textContent = clock(duration);
       if (!seeking) $("seek").value = String(duration > 0 ? Math.round((position / duration) * 1000) : 0);
       $("play-icon").innerHTML = player.isPlaying() ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z" />' : '<path d="M8 5v14l11-7z" />';
-      if (controller.getState().mode === "preview") renderLines(current, controller.getState());
+      if (controller.getState().mode === "preview") previewFrameTick(current, position);
+      else paintLive(current, position);
     }
     requestAnimationFrame(frame);
   };
@@ -440,13 +473,130 @@
     render();
   });
 
+  // ---- The preview: the app's own lyrics player, playing your sync ----
+
+  /**
+   * As on the phone, the preview is the real player (the Spicy or AMLL style,
+   * the same renderer pages as the lyrics view) showing your sync, with fixes
+   * for the line being sung underneath. Its style and text size are the lyrics
+   * view's unless changed here.
+   */
+  const shared = window.KineSyncLyricsShared;
+  const PREVIEW_FRAMES = { spicy: "lyrics-view/spicy-frame.html", amll: "lyrics-view/amll-frame.html" };
+  const PREVIEW_STYLE_KEY = "kinesync.syncStudio.previewStyle";
+  const FONT_KEY = "kinesync.lyricsView.fontScale";
+  const readPreviewStyle = () => {
+    try {
+      const own = localStorage.getItem(PREVIEW_STYLE_KEY);
+      if (own === "spicy" || own === "amll") return own;
+      return JSON.parse(localStorage.getItem("kinesync.lyricsView") || "{}").style === "amll" ? "amll" : "spicy";
+    } catch {
+      return "spicy";
+    }
+  };
+  const readFontScale = () => {
+    try {
+      const value = Number(localStorage.getItem(FONT_KEY));
+      return Number.isFinite(value) && value > 0 ? Math.max(0.8, Math.min(2.6, value)) : 1.25;
+    } catch {
+      return 1.25;
+    }
+  };
+  const previewFrame = $("preview-frame");
+  const preview = { style: readPreviewStyle(), ready: false, loaded: "", sent: null, followTimer: 0, row: -2, project: null };
+  const sendPreview = (payload) => {
+    if (preview.ready && previewFrame.contentWindow) previewFrame.contentWindow.postMessage({ kinesyncLyricsHost: payload }, "*");
+  };
+  const previewLyrics = () => (project() ? K.lyricsFromProject(project()) : []);
+  const sendPreviewLyrics = () => {
+    if (!shared) return;
+    const lyrics = previewLyrics();
+    preview.project = project();
+    sendPreview({
+      type: "setLyrics",
+      lines: preview.style === "amll" ? lyrics.map((line) => shared.toAmllWebLine(line)) : lyrics.map((line) => shared.toSpicyWebLine(line, false)),
+      timingMode: shared.detectLyricsTimingMode(lyrics, "sync-studio"),
+      emptyTitle: "Nothing synced yet",
+      emptySub: "Sync some lines, then preview them.",
+      songwriters: [],
+      lastLyricEndTime: lyrics.length ? Number(lyrics[lyrics.length - 1]?.lineEndTime || 0) : 0,
+    });
+  };
+  const sendPreviewOptions = (resume = false) => sendPreview({
+    type: "options", showTranslatedText: false, tapToSeekEnabled: true, landscapeMode: false,
+    fontScale: readFontScale(), fontScaleRange: [0.8, 2.6], selectedKeys: {}, autoFollowEnabled: true,
+    ...(resume ? { resumeAutoFollowSignal: Date.now() } : {}),
+  });
+  const sendPreviewSync = (force) => {
+    const positionMs = player.position();
+    const isPlaying = player.isPlaying();
+    preview.sent = { positionMs, isPlaying, at: Date.now() };
+    sendPreview({ type: "sync", active: true, positionMs, previewPositionMs: null, isPlaying, durationMs: player.durationMs() || project()?.durationMs || 0, force });
+  };
+  const loadPreviewFrame = () => {
+    if (preview.loaded === preview.style) { sendPreviewLyrics(); sendPreviewOptions(); sendPreviewSync(true); return; }
+    preview.ready = false;
+    preview.loaded = preview.style;
+    previewFrame.src = PREVIEW_FRAMES[preview.style];
+  };
+  /** Every frame in the preview: the player follows the song (a jump or a pause at once), and the fixes follow the line being sung. */
+  const previewFrameTick = (current, position) => {
+    if (preview.ready) {
+      const sent = preview.sent;
+      const expected = sent ? sent.positionMs + (sent.isPlaying ? Date.now() - sent.at : 0) : -1;
+      if (!sent || sent.isPlaying !== player.isPlaying() || Math.abs(position - expected) > 300) sendPreviewSync(true);
+      else if (Date.now() - sent.at > 1000) sendPreviewSync(false);
+      if (preview.project !== current) sendPreviewLyrics();
+    }
+    const row = K.lineAtTime(current, position);
+    if (row !== preview.row) { preview.row = row; renderPreviewPad(current); }
+  };
+  window.addEventListener("message", (event) => {
+    if (event.source !== previewFrame.contentWindow || typeof event.data?.kinesyncLyricsFrame !== "string") return;
+    let message;
+    try { message = JSON.parse(event.data.kinesyncLyricsFrame); } catch { return; }
+    if (message.type === "ready") {
+      preview.ready = true;
+      sendPreviewLyrics();
+      sendPreviewOptions();
+      sendPreviewSync(true);
+    } else if (message.type === "linePress") {
+      // Click a line in the player: play from it.
+      const line = previewLyrics()[Number(message.index)];
+      if (line) { player.seek(Number(line.lineStartTime) || 0); player.play(); }
+    } else if (message.type === "autoFollowChange" && message.enabled === false) {
+      // Scrolled by hand: the player follows the song again a moment later.
+      clearTimeout(preview.followTimer);
+      preview.followTimer = setTimeout(() => sendPreviewOptions(true), 4000);
+    }
+  });
+  window.addEventListener("storage", (event) => { if (event.key === FONT_KEY) sendPreviewOptions(); });
+
+  /** The fixes under the player: for the line being sung, and for the whole song. */
+  function renderPreviewPad(current) {
+    const row = K.lineAtTime(current, player.position());
+    const line = row >= 0 ? current.lines[row] : null;
+    $("preview-now").textContent = line ? `Now: ${line.instrumental ? "♪ Instrumental" : K.lineText(line)}` : "Play the song to fix the line being sung.";
+    for (const button of $("preview-pad").querySelectorAll("[data-nudge]")) {
+      button.disabled = !line || (button.dataset.nudge === "first" && line.words[0]?.start == null);
+    }
+    $("preview-flag").disabled = !line;
+    $("preview-flag").textContent = line?.flagged ? "⚑ Marked" : "Mark to fix";
+    $("preview-flag").setAttribute("aria-pressed", String(Boolean(line?.flagged)));
+    const unsynced = current.lines.filter((entry) => !entry.background && K.rowStart(entry) == null).length;
+    $("preview-unsynced").hidden = !unsynced;
+    $("preview-unsynced").textContent = `${unsynced} ${unsynced === 1 ? "line is" : "lines are"} not synced yet and will be left out.`;
+    for (const button of $("preview-style").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.style === preview.style));
+  }
+
   /** The local file plays at normal speed in the preview, and syncing gets its speed back. */
   let editRate = null;
   const openPreview = () => {
     editRate = local ? audio.playbackRate : null;
     if (local) audio.playbackRate = 1;
     controller.setMode("preview");
-    lastLinesKey = "";
+    preview.row = -2;
+    loadPreviewFrame();
   };
   const backToEdit = () => {
     controller.backToEdit();
@@ -455,17 +605,30 @@
   };
   $("preview").addEventListener("click", () => (controller.getState().mode === "preview" ? backToEdit() : openPreview()));
   $("back-to-edit").addEventListener("click", backToEdit);
-  /** Preview fixes: move the line being sung (or its first word), and hear it again. */
   $("preview-pad").addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-nudge]");
     const current = project();
-    if (!button || !current) return;
+    if (!current) return;
     const row = K.lineAtTime(current, player.position());
-    if (row < 0) return;
-    const ms = Number(button.dataset.ms);
-    history.apply((p) => (button.dataset.nudge === "line" ? K.shiftLine(p, row, ms) : K.nudgeFirstWord(p, row, ms)));
-    controller.goTo(row, true);
-    lastLinesKey = "";
+    const nudge = event.target.closest("button[data-nudge]");
+    const style = event.target.closest("button[data-style]");
+    const shift = event.target.closest("button[data-shift-all]");
+    if (style) {
+      preview.style = style.dataset.style;
+      try { localStorage.setItem(PREVIEW_STYLE_KEY, preview.style); } catch { /* only a convenience */ }
+      loadPreviewFrame();
+      renderPreviewPad(current);
+    } else if (shift) {
+      // Everything feels early or late: move the whole song.
+      history.apply((p) => K.shiftAll(p, Number(shift.dataset.shiftAll)));
+    } else if (event.target.closest("#preview-flag") && row >= 0) {
+      history.apply((p) => K.setFlagged(p, row, !current.lines[row].flagged));
+      renderPreviewPad(project());
+    } else if (nudge && row >= 0) {
+      // Move the line being sung (or its first word), and hear it again.
+      const ms = Number(nudge.dataset.ms);
+      history.apply((p) => (nudge.dataset.nudge === "line" ? K.shiftLine(p, row, ms) : K.nudgeFirstWord(p, row, ms)));
+      controller.goTo(row, true);
+    }
   });
 
   $("save").addEventListener("click", async () => {
@@ -530,7 +693,8 @@
   $("lines").addEventListener("click", (event) => {
     const row = event.target.closest(".line");
     if (!row || controller.getState().mode === "preview") return;
-    controller.goTo(Number(row.dataset.index));
+    // As on the phone: the song plays from the lead-in before the clicked line, whether or not it has passed.
+    controller.goTo(Number(row.dataset.index), true);
   });
   // The pad: click a unit to fix just it.
   $("pad-line").addEventListener("click", (event) => {

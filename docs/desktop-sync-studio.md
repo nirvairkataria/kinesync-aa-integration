@@ -29,13 +29,17 @@ and **H** where the singing pauses. **Words** times each word or syllable:
 | **F** Start | Starts the underlined word (and ends the one being sung) |
 | **G** Commit | The same, and on a line's last word it carries straight into the next line |
 | **H** End | Ends the word being sung, leaving a gap. On the last word it finishes the line |
-| **R** | Syncs the line again from its first word |
+| **R** | Syncs the line again from its first word, playing from the Lead-in before it |
 | **↑ ↓** | Previous and next line |
 | **K** | Play or pause |
 | **← →** | Back or forward 2 s (5 s with Shift) |
 | **P**, Esc | Preview, and back to editing |
 | **Ctrl+Z**, **Ctrl+Shift+Z** | Undo, redo |
 | **Ctrl+C / X / V** | Lines stage: copy, cut and paste a line |
+
+Click a line to play the song from just before it (the Lead-in). As the song
+plays, the line being sung lights its words up in green, the word being sung
+underlined, as on the phone.
 
 Holding a key down counts as one press. Click a word in the pad to fix just
 that word (it turns gold), and click it again to let go. The three keys on
@@ -50,6 +54,15 @@ The chips above the song:
 - **Tap offset**: taken off every tap, for your reaction time.
 - **Lead-in**: how far before a line playback starts when you go to it.
 - **Guess syllables** splits every word into syllables in the chosen language.
+
+## Preview
+
+**Preview** plays your sync in the real lyrics player, in the Spicy or AMLL
+style (the lyrics view's own, or the one picked in the preview). Click a line
+in it to play from there. Under it are the phone's fixes: move the line being
+sung, or its first word, by 50 ms (it plays again from just before it), mark
+it to fix later, or move the whole song if everything feels early or late.
+Lines with no timing yet are left out, and the preview says how many.
 
 ## Saving
 

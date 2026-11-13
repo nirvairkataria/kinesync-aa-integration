@@ -53285,7 +53285,7 @@
       tappingRow.current = cursor;
       dropFocus();
       apply((p) => clearLineWords(p, cursor));
-      player.seek(leadInPosition(current, cursor, RETRY_LEAD_IN_MS));
+      player.seek(leadInPosition(current, cursor, settings().leadInMs));
       player.play();
     };
     let passStart = null;

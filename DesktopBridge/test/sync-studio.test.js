@@ -118,6 +118,16 @@ test('the page runs the bundled app code and only its own scripts', () => {
   assert.match(view, /else if \(event\.repeat && \["f", "g", "h", " "\]\.includes\(key\)\) handled = true;/, 'a key held down is one tap, not many');
   assert.match(view, /if \(key !== heldKey\) return;\s+heldKey = null;\s+controller\.releaseKey\(\);/, 'only the held key\'s own release can end a word');
   assert.match(view, /wordMethod: "tap"/, 'slide mode is touch only: the desktop taps');
+  // As on the phone: clicking a line plays from its lead-in, the lines being sung light their words up,
+  // and the preview is the lyrics view's own player playing the sync.
+  assert.match(view, /controller\.goTo\(Number\(row\.dataset\.index\), true\);/, 'a clicked line always jumps there, played or not');
+  assert.match(view, /else paintLive\(current, position\);/);
+  assert.match(view, /const PREVIEW_FRAMES = \{ spicy: "lyrics-view\/spicy-frame\.html", amll: "lyrics-view\/amll-frame\.html" \};/);
+  assert.match(view, /timingMode: shared\.detectLyricsTimingMode\(lyrics, "sync-studio"\)/, 'timed as the phone times its preview');
+  assert.match(view, /if \(event\.source !== previewFrame\.contentWindow \|\| typeof event\.data\?\.kinesyncLyricsFrame !== "string"\) return;/, 'only the preview frame is listened to');
+  assert.ok(page.indexOf('src="lyrics-view/lyrics-shared.js"') > 0 && page.indexOf('src="lyrics-view/lyrics-shared.js"') < page.indexOf('src="sync-studio/sync-studio.js"'));
+  for (const id of ['preview-stage', 'preview-frame', 'preview-now', 'preview-flag', 'preview-style']) assert.ok(page.includes(`id="${id}"`), id);
+  assert.match(src('sync-studio/sync-studio.css'), /\.preview-stage iframe \{[^}]*color-scheme: normal;/, 'the player frame is not painted white behind its lyrics');
 });
 
 test('the bridge opens Sync Studio, sends it playback, and takes only its own saves and exports', () => {

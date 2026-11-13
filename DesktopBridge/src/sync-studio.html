@@ -109,6 +109,10 @@
       </div>
 
       <main class="lines" id="lines" aria-label="Lines"></main>
+      <!-- The preview: the app's own lyrics player (lyrics-view/*-frame.html) playing your sync. -->
+      <div class="preview-stage" id="preview-stage" hidden>
+        <iframe id="preview-frame" title="Preview of your sync"></iframe>
+      </div>
 
       <section class="pad" id="pad">
         <div class="pad-line" id="pad-line"></div>
@@ -139,13 +143,25 @@
       </section>
 
       <section class="pad preview-pad" id="preview-pad" hidden>
-        <p class="hint" id="preview-hint">Playing your sync. Fix the line being sung, or go back to editing.</p>
+        <p class="hint" id="preview-unsynced" hidden></p>
+        <p class="preview-now" id="preview-now"></p>
         <div class="pad-tools">
-          <button type="button" class="chip" data-nudge="line" data-ms="-50">Line −50</button>
-          <button type="button" class="chip" data-nudge="line" data-ms="50">Line +50</button>
+          <button type="button" class="chip" data-nudge="line" data-ms="-50" title="Move the line being sung 50 ms earlier, and hear it again">Line −50</button>
+          <button type="button" class="chip" data-nudge="line" data-ms="50" title="Move the line being sung 50 ms later, and hear it again">Line +50</button>
           <button type="button" class="chip" data-nudge="first" data-ms="-50">1st word −50</button>
           <button type="button" class="chip" data-nudge="first" data-ms="50">1st word +50</button>
-          <button type="button" class="chip accent" id="back-to-edit">Back to editing (Esc)</button>
+          <button type="button" class="chip" id="preview-flag" aria-pressed="false">Mark to fix</button>
+        </div>
+        <div class="pad-tools">
+          <span class="muted">Everything feels</span>
+          <button type="button" class="chip" data-shift-all="50" title="Move every line 50 ms later">Early · +50 ms</button>
+          <button type="button" class="chip" data-shift-all="-50" title="Move every line 50 ms earlier">Late · −50 ms</button>
+          <span class="spacer"></span>
+          <div class="segment" id="preview-style" role="group" aria-label="Lyrics style">
+            <button type="button" data-style="spicy" aria-pressed="false">Spicy</button>
+            <button type="button" data-style="amll" aria-pressed="false">AMLL</button>
+          </div>
+          <button type="button" class="chip accent" id="back-to-edit">Edit (Esc)</button>
         </div>
       </section>
 
@@ -162,6 +178,7 @@
       </div>
     </dialog>
 
+    <script src="lyrics-view/lyrics-shared.js"></script>
     <script src="sync-studio/sync-studio-shared.js"></script>
     <script src="sync-studio/sync-studio.js"></script>
   </body>
