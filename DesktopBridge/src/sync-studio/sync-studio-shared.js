@@ -51988,6 +51988,7 @@
   __export(engine_exports, {
     INSTRUMENTAL_GAP_MS: () => INSTRUMENTAL_GAP_MS,
     MIN_WORD_MS: () => MIN_WORD_MS,
+    SLIDE_JOIN_MS: () => SLIDE_JOIN_MS,
     applyTimingFromLines: () => applyTimingFromLines,
     applyTimingToMatchingLines: () => applyTimingToMatchingLines,
     bracketGroups: () => bracketGroups,
@@ -52062,14 +52063,15 @@
     }
     return merged.filter((cluster) => cluster.trim());
   }
-  function scrubPlan(words) {
+  var WORD_GAP_LETTERS = 0.5;
+  function scrubPlan(words, joined = []) {
     const counts = words.map((word) => Math.max(1, characters(word).length));
     const starts = [];
     let total = 0;
-    for (const count of counts) {
+    counts.forEach((count, i) => {
       starts.push(total);
-      total += count;
-    }
+      total += count + (i < counts.length - 1 && !joined[i] ? WORD_GAP_LETTERS : 0);
+    });
     return { counts, starts, total };
   }
 
@@ -52372,10 +52374,11 @@
     return replaceLine(project, index, { ...target, words: target.words.map((word) => ({ ...word, start: null, end: null })) });
   }
   var SLIDE_SPREAD_MS = 50;
+  var SLIDE_JOIN_MS = 150;
   function slideLine(project, index, from, to, fromTime, time) {
     const target = at(project, index);
     if (!target || !target.words.length || from === to) return project;
-    const plan = scrubPlan(target.words.map((word) => word.text));
+    const plan = scrubPlan(target.words.map((word) => word.text), target.words.map((word) => Boolean(word.joinNext)));
     const words = target.words.slice();
     const last = words.length - 1;
     let { start: lineStart, end: lineEnd, flagged } = target;
@@ -52389,7 +52392,9 @@
         const previous = i > 0 ? words[i - 1] : null;
         if (from <= first && to > first) {
           const floor = previous ? previous.end ?? (previous.start ?? 0) + MIN_WORD_MS : 0;
-          words[i] = { ...words[i], start: Math.max(timeAt(first), floor), end: null };
+          let start = Math.max(timeAt(first), floor);
+          if (previous?.end != null && (previous.joinNext || start - previous.end < SLIDE_JOIN_MS)) start = previous.end;
+          words[i] = { ...words[i], start, end: null };
           if (i === 0) lineStart = words[0].start;
         }
         if (from < end && to >= end && words[i].start != null) {
