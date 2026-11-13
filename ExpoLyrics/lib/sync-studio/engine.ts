@@ -8,7 +8,7 @@
  * An instrumental row has no words; it ends the line before it, leaving the
  * gap KineSync shows as "…" (3 s or longer).
  */
-import { characters } from '@/lib/sync-studio/swipe';
+import { characters, scrubPlan } from '@/lib/sync-studio/swipe';
 import type { LyricLine, LyricSyllable } from '@/types/bridge';
 
 /** `joinNext`: this unit continues the same word (a syllable, a CJK character): no space after it. */
@@ -414,49 +414,61 @@ export function clearLineWords(project: StudioProject, index: number) {
 }
 
 /**
- * Swipe mode: the finger entered word `wordIndex` (it starts now). Words the
- * finger skipped over since `fromIndex` share the time evenly, and every
- * earlier word ends where the next one starts.
+ * Slide mode (like Musixmatch): the highlighter moved along the line from
+ * `from` to `to` characters lit (see scrubPlan in swipe.ts), between
+ * `fromTime` and `time`. A unit starts when its first letter lights and ends
+ * when its last letter lights, so a pause between words leaves a gap, as End
+ * does in tap mode. Sliding back undoes it: a unit whose last letter goes dark
+ * is open again, and one whose first letter goes dark loses its timing.
+ *
+ * Several letters lit in one move (a quick slide) get their times spread over
+ * the move (its last 50 ms at most), in proportion to where each letter is. The last unit's end is the
+ * line's end, as when tap mode finishes a line.
  */
-export function swipeEnterWord(project: StudioProject, index: number, wordIndex: number, fromIndex: number, time: number) {
+/** A quick slide's letters share at most this much of its time. */
+const SLIDE_SPREAD_MS = 50;
+
+export function slideLine(project: StudioProject, index: number, from: number, to: number, fromTime: number, time: number) {
   const target = at(project, index);
-  if (!target || wordIndex <= fromIndex || wordIndex >= target.words.length) return project;
-  const t = clampTime(time);
+  if (!target || !target.words.length || from === to) return project;
+  const plan = scrubPlan(target.words.map((word) => word.text));
   const words = target.words.slice();
-  const anchor = fromIndex >= 0 ? words[fromIndex].start ?? t : t;
-  const span = Math.max(0, t - anchor);
-  const steps = wordIndex - fromIndex;
-  for (let i = fromIndex + 1; i <= wordIndex; i++) {
-    const start = fromIndex < 0 ? t : clampTime(anchor + (span * (i - fromIndex)) / steps);
-    words[i] = { ...words[i], start: Math.max(start, (i > 0 ? words[i - 1].start ?? 0 : 0) + (i > 0 ? MIN_WORD_MS : 0)), end: null };
+  const last = words.length - 1;
+  let { start: lineStart, end: lineEnd, flagged } = target;
+  if (to > from) {
+    // The move's time, at most its last 50 ms: after a pause (no moves come
+    // while the finger rests) the letters light as it moves on, not during it.
+    const t1 = clampTime(time);
+    const t0 = Math.min(t1, Math.max(clampTime(fromTime), t1 - SLIDE_SPREAD_MS));
+    // Where along this move a letter lit: its share of the move's time.
+    const timeAt = (lit: number) => clampTime(t0 + ((t1 - t0) * (lit - from)) / (to - from));
+    for (let i = 0; i <= last; i++) {
+      const first = plan.starts[i];
+      const end = first + plan.counts[i];
+      const previous = i > 0 ? words[i - 1] : null;
+      if (from <= first && to > first) {
+        // Never before the unit before it, so the units stay in order.
+        const floor = previous ? (previous.end ?? (previous.start ?? 0) + MIN_WORD_MS) : 0;
+        words[i] = { ...words[i], start: Math.max(timeAt(first), floor), end: null };
+        if (i === 0) lineStart = words[0].start;
+      }
+      if (from < end && to >= end && words[i].start != null) {
+        words[i] = { ...words[i], end: Math.max(words[i].start! + MIN_WORD_MS, timeAt(end)) };
+        if (i === last) { lineEnd = words[i].end; flagged = false; }
+      }
+    }
+  } else {
+    for (let i = last; i >= 0; i--) {
+      const first = plan.starts[i];
+      const end = first + plan.counts[i];
+      if (from >= end && to < end) {
+        words[i] = { ...words[i], end: null };
+        if (i === last) lineEnd = null;
+      }
+      if (from > first && to <= first) words[i] = { ...words[i], start: null, end: null };
+    }
   }
-  for (let i = Math.max(0, fromIndex); i < wordIndex; i++) words[i] = { ...words[i], end: words[i + 1].start };
-  return replaceLine(project, index, { ...target, words, start: fromIndex < 0 ? words[0].start : target.start ?? words[0].start });
-}
-
-/**
- * Swipe mode, finger lifted. Reaching the last word counts as the whole line,
- * even if the finger stopped before the word's right edge.
- */
-export function swipeFinish(project: StudioProject, index: number, lastIndex: number, time: number) {
-  const target = at(project, index);
-  if (!target || lastIndex !== target.words.length - 1) return { project, finished: false };
-  const words = target.words.slice();
-  const end = Math.max((words[lastIndex].start ?? 0) + MIN_WORD_MS, clampTime(time));
-  words[lastIndex] = { ...words[lastIndex], end };
-  return { project: replaceLine(project, index, { ...target, words, end, flagged: false }), finished: true };
-}
-
-/**
- * Slide mode, sliding back: words after `wordIndex` lose their timing (the
- * highlighter left all their letters) and `wordIndex` is open again, so
- * sliding forward re-times them. -1 clears the whole line.
- */
-export function swipeRetreat(project: StudioProject, index: number, wordIndex: number) {
-  const target = at(project, index);
-  if (!target) return project;
-  const words = target.words.map((word, i) => (i > wordIndex ? { ...word, start: null, end: null } : i === wordIndex ? { ...word, end: null } : word));
-  return replaceLine(project, index, { ...target, words, end: null, start: wordIndex < 0 ? null : target.start });
+  return replaceLine(project, index, { ...target, words, start: lineStart, end: lineEnd, flagged });
 }
 
 /**

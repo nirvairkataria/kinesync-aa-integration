@@ -49,13 +49,19 @@ leaves everything as it is when you let go. End ends
    sets its end (Commit also moves the next word's start to meet it). Tap it
    again to let go. Or *Slide* (like Musixmatch),
    where you hold the bar under the line and slide right. A highlighter
-   lights the line letter by letter, and each word is synced the moment its
-   last letter lights. The whole bar always spans the whole line, measured
-   from where your finger lands, so long lines and wrapped lines take one
-   slide. The shaded first stretch of the bar syncs nothing, so you
-   can get moving before a short first word ("I"). Sliding back un-syncs a
-   word once every one of its letters goes dark. Sliding forward re-times it.
-   Letting go before the last word replays the line from 0.5 s before it. Once the last word is synced it moves to the next line at
+   lights the line letter by letter: a word (or syllable) starts when its
+   first letter lights and ends when its last letter lights, so pausing
+   between words leaves a gap, as End does in tap mode. The whole bar always
+   spans the whole line, measured from where your finger lands, so long
+   lines and wrapped lines take one slide. The shaded first stretch of the
+   bar syncs nothing, so you can get moving before a short first word ("I").
+   Sliding back undoes words as their letters go dark, and sliding forward
+   redoes them. A new slide starts the line over once it lights its first
+   letter. Letting go early keeps what you synced and plays the line again
+   from the Lead-in before it, with the bar back at the start: slide it
+   again, or switch to Tap and carry on from where the slide stopped (both
+   modes keep the same timing). Once the last letter is lit, letting go moves
+   to the next line at
    once. The "Rewind 0.5 s / Keep playing" toggle chooses whether moving on
    jumps to 0.5 s before the next line or lets the song continue.
 4. **Preview** in KineSync's own renderer, nudge everything earlier/later,

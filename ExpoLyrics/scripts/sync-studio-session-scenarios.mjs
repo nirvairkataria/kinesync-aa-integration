@@ -174,26 +174,60 @@ export function runSessionScenarios(api, assert) {
     assert.ok(s.controller.getState().clip);
   }
 
-  // Slide passes: nothing saved while sliding, one undo step, a short pass is taken back.
+  // Slide passes (like Musixmatch): first letter lit starts a unit, last letter lit ends it.
+  // "a " and "b" are one letter each: 2 letters in all.
   {
-    const s = studio('a b');
-    s.controller.setStage('words');
+    const s = studio('a b\nnext line', { autoRewind: false });
+    const slide = (lit, at) => { s.song.position = at; s.controller.swipeTo(lit); };
     const before = s.saved.length;
+    // Letting go early keeps what was synced and plays the line again from its lead-in.
     s.song.position = 1000; s.controller.swipeBegin();
-    s.controller.swipeEnter(0, -1);
-    s.song.position = 1400; s.controller.swipeEnter(1, 0);
+    slide(0.5, 1000);
+    slide(1, 1300);
     assert.equal(s.saved.length, before, 'sliding never writes a draft');
-    s.controller.swipeEnd({ completed: false, moved: true });
-    assert.deepEqual(timings(s.project(), 0), [[null, null], [null, null]], 'letting go early takes the pass back');
-    s.song.position = 1000; s.controller.swipeBegin();
-    s.controller.swipeEnter(0, -1);
-    s.song.position = 1400; s.controller.swipeEnter(1, 0);
-    s.song.position = 1800; s.controller.swipeComplete(1);
-    s.controller.swipeEnd({ completed: true, moved: true });
-    assert.deepEqual(timings(s.project(), 0), [[1000, 1400], [1400, 1800]]);
-    assert.ok(s.saved.length > before, 'a finished pass is saved');
+    s.song.seeks.length = 0;
+    s.controller.swipeEnd();
+    assert.deepEqual(timings(s.project(), 0), [[1000, 1300], [null, null]], 'letting go early keeps what was synced');
+    assert.ok(s.saved.length > before, 'and saves it');
+    assert.equal(s.controller.getState().cursor, 0, 'the line stays, ready for another pass');
+    assert.deepEqual(s.song.seeks, [0], 'played again from the lead-in before the line (1 s before 1000)');
+    // Tap mode carries on from there: both modes keep the same timing.
+    s.press('F', 1500);
+    s.press('H', 1800);
+    assert.deepEqual(timings(s.project(), 0), [[1000, 1300], [1500, 1800]], 'Start and End finish what the slide began');
+    assert.equal(s.controller.getState().cursor, 1, 'and the line is done');
+    s.history.undo(); s.history.undo();
+    assert.deepEqual(timings(s.project(), 0), [[1000, 1300], [null, null]]);
+    s.controller.moveCursor(0);
+    // A new pass starts the line over once it lights its first letter; a full pass moves on.
+    s.song.position = 2000; s.controller.swipeBegin();
+    slide(0.5, 2000);
+    assert.deepEqual(timings(s.project(), 0), [[2000, null], [null, null]], 'the earlier pass is replaced');
+    slide(1, 2400);
+    slide(1.5, 2600);
+    slide(2, 2900);
+    assert.deepEqual(timings(s.project(), 0), [[2000, 2400], [2550, 2900]], 'the pause before "b" is a gap');
+    s.controller.swipeEnd();
+    assert.equal(s.controller.getState().cursor, 1, 'a finished line moves on');
     s.history.undo();
-    assert.deepEqual(timings(s.project(), 0), [[null, null], [null, null]], 'the whole pass undoes in one step');
+    assert.deepEqual(timings(s.project(), 0), [[1000, 1300], [null, null]], 'the whole pass undoes in one step');
+    // Sliding back undoes, forward again redoes.
+    s.controller.moveCursor(0);
+    s.song.position = 3000; s.controller.swipeBegin();
+    slide(2, 3200);
+    slide(0.5, 3300);
+    assert.deepEqual(timings(s.project(), 0), [[3150, null], [null, null]], 'back to the first letter: only "a" is started');
+    slide(2, 3600);
+    assert.deepEqual(timings(s.project(), 0), [[3150, 3567], [3567, 3627]], 'forward again: synced again');
+    s.controller.swipeEnd();
+    // Touching the bar without sliding changes nothing, not even the undo history.
+    s.controller.moveCursor(0);
+    const project = s.project();
+    const undoable = s.history.canUndo();
+    s.controller.swipeBegin();
+    s.controller.swipeEnd();
+    assert.equal(s.project(), project);
+    assert.equal(s.history.canUndo(), undoable);
   }
 
   // Leaving: keep it, or put back the version it was opened with.

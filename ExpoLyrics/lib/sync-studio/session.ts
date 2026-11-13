@@ -1,7 +1,7 @@
 import {
-  clearLineWords, deleteLine, endLastWord, endUnit, leadInPosition, lineAtTime, lineText, markLineEnd, markLineStart,
+  clearLineWords, deleteLine, isLineWordSynced, endLastWord, endUnit, leadInPosition, lineAtTime, lineText, markLineEnd, markLineStart,
   nextIndexToSync, nextUntimedWord, nextWordRow, openUnit, pasteLineAfter, previousLeadIndex, restartUnit, rowStart,
-  swipeEnterWord, swipeFinish, swipeRetreat, tapEnd, tapWord, type StudioLine, type StudioProject, type StudioStage,
+  slideLine, tapEnd, tapWord, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import type { StudioHistory } from '@/lib/sync-studio/history';
 import type { SyncStudioSettings } from '@/lib/sync-studio/settings';
@@ -20,8 +20,6 @@ import type { SyncStudioSettings } from '@/lib/sync-studio/settings';
  * taps. Saving, exporting and the layout are each front end's own.
  */
 
-/** A slide that stops early replays the line from this far before it (Restart line uses the Lead-in setting). */
-export const RETRY_LEAD_IN_MS = 500;
 /** "Hold: End": a Start or Commit held at least this long ends its word when let go; shorter is a tap. */
 export const HOLD_END_MS = 300;
 /** With "Rewind" on, moving to the next line plays it from this far before it. */
@@ -382,37 +380,57 @@ export function createStudioController({ history, player, settings, feedback = {
     player.play();
   };
 
-  // Slide mode: one pass per line. Letting go before the last word is lit
-  // restarts the line from just before it, so the next try starts in time.
-  let passStart: StudioProject | null = null;
+  /**
+   * Slide mode, like Musixmatch: one pass per line. As the highlighter lights
+   * a unit's first letter it starts, and its last letter ends it (slideLine);
+   * sliding back undoes that, sliding forward again redoes it. A pass starts
+   * the line over the moment it lights its first letter, and the whole pass
+   * is one undo step.
+   *
+   * Letting go once the last letter is lit finishes the line and moves on.
+   * Letting go before keeps what was synced (Start, Commit and End can fix
+   * the rest, as both modes keep the same timing), and plays the line again
+   * from the lead-in before it, ready for another pass.
+   */
+  let pass: { lit: number; time: number; changed: boolean } | null = null;
   const swipeBegin = () => {
-    const cursor = cursorRef.current;
-    passStart = projectRef.current;
+    pass = { lit: 0, time: capture(), changed: false };
     history.checkpoint();
-    replace((p) => clearLineWords(p, cursor), { pass: true });
   };
-  const swipeEnter = (wordIndex: number, fromIndex: number) => {
+  /** The highlighter now lights `lit` characters of the line (scrubPlan in swipe.ts). */
+  const swipeTo = (lit: number) => {
     const cursor = cursorRef.current;
-    feedback.select?.();
-    replace((p) => swipeEnterWord(p, cursor, wordIndex, fromIndex, capture()), { pass: true });
+    const current = projectRef.current;
+    if (!pass || !current?.lines[cursor] || lit === pass.lit) return;
+    const time = capture();
+    const from = pass.lit;
+    const started = (p: StudioProject) => p.lines[cursor]?.words.filter((word) => word.start != null).length ?? 0;
+    const fresh = !pass.changed && lit > from;
+    const before = fresh ? 0 : started(current);
+    const wasDone = !fresh && isLineWordSynced(current.lines[cursor]);
+    replace((p) => slideLine(fresh ? clearLineWords(p, cursor) : p, cursor, from, lit, pass!.time, time), { pass: true });
+    // A light feel for each unit started, a firmer one when the line is done.
+    const after = projectRef.current;
+    if (after && lit > from) {
+      if (!wasDone && isLineWordSynced(after.lines[cursor])) tick();
+      else if (started(after) > before) feedback.select?.();
+    }
+    pass = { lit, time, changed: pass.changed || lit > from };
   };
-  const swipeRetreatTo = (wordIndex: number) => {
+  /** The finger lifted. */
+  const swipeEnd = () => {
     const cursor = cursorRef.current;
-    replace((p) => swipeRetreat(p, cursor, wordIndex), { pass: true });
-  };
-  const swipeComplete = (lastIndex: number) => {
-    const cursor = cursorRef.current;
-    tick();
-    replace((p) => swipeFinish(p, cursor, lastIndex, capture()).project, { pass: true });
-  };
-  const swipeEnd = ({ completed, moved }: { completed: boolean; moved: boolean }) => {
-    const cursor = cursorRef.current;
-    // The whole line is synced: save it, and lifting the finger moves to the next line.
-    if (completed) { history.commit(); advanceWords(); return; }
-    const before = passStart;
-    history.revertToCheckpoint();
-    if (moved && before) {
-      player.seek(leadInPosition(before, cursor, RETRY_LEAD_IN_MS));
+    const done = pass;
+    pass = null;
+    if (!done?.changed) { history.revertToCheckpoint(); return; }
+    history.commit();
+    const current = projectRef.current;
+    if (current && isLineWordSynced(current.lines[cursor])) { advanceWords(); return; }
+    // Tap mode's next tap carries on from what the slide synced (as a tap after
+    // other taps would), instead of starting the line over.
+    tappingRow.current = cursor;
+    if (current) {
+      player.seek(leadInPosition(current, cursor, settings().leadInMs));
       player.play();
     }
   };
@@ -428,7 +446,7 @@ export function createStudioController({ history, player, settings, feedback = {
     setStage, setMode, setNotice, moveCursor, openProject, backToEdit, goTo, advanceWords,
     tapLineStart, tapPause, copyLine, cutLine, pasteLine,
     pickUnit, dropFocus, tapStartKey, tapCommitKey, tapEndKey, releaseKey, tapInstrumental, restartTapLine,
-    swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd,
+    swipeBegin, swipeTo, swipeEnd,
   };
 }
 

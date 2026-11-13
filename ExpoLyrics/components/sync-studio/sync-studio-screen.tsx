@@ -46,7 +46,7 @@ export default function SyncStudioScreen() {
     studio, project, projectRef, apply, settings, stage, setStage, cursor, moveCursor, focus, pickUnit, mode,
     notice, setNotice, clip, position, isPlaying, local, match, openProject, openPreview, backToEdit, goTo, advanceWords,
     tapLineStart, tapPause, copyLine, cutLine, pasteLine, tapStartKey, tapCommitKey, tapEndKey, releaseKey, tapInstrumental, restartTapLine,
-    swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd, lyrics, windows, stats, saveToVault, exportLyrics,
+    swipeBegin, swipeTo, swipeEnd, lyrics, windows, stats, saveToVault, exportLyrics,
   } = session;
   const { close: closeProject, replace } = studio;
   const [lineMenu, setLineMenu] = useState<number | null>(null);
@@ -367,7 +367,7 @@ export default function SyncStudioScreen() {
         </> : current ? <>
           <WordPad line={current} method={settings.wordMethod} onStart={tapStartKey} onCommit={tapCommitKey} onEnd={tapEndKey} onRelease={releaseKey}
             focus={focus} onPickUnit={pickUnit}
-            onSwipeBegin={swipeBegin} onSwipeEnter={swipeEnter} onSwipeComplete={swipeComplete} onSwipeRetreat={swipeRetreatTo} onSwipeEnd={swipeEnd} />
+            onSwipeBegin={swipeBegin} onSwipeMove={swipeTo} onSwipeEnd={swipeEnd} />
           <View style={styles.row}>
             {settings.wordMethod === 'tap' ? <Button style={[styles.secondary, styles.slim, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
               <Ionicons name="refresh" size={18} color={Design.text} /><Text style={styles.buttonText}>Restart line</Text>

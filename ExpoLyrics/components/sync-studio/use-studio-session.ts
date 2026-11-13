@@ -121,7 +121,7 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
   const exportTtml = useCallback(() => exportLyrics({ kind: 'ttml' }), [exportLyrics]);
 
   const { setStage, cursorRef, moveCursor, pickUnit, dropFocus, setMode, goTo, advanceWords, tapLineStart, tapPause, copyLine, cutLine, pasteLine,
-    tapStartKey, tapCommitKey, tapEndKey, releaseKey, tapInstrumental, restartTapLine, swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd } = controller;
+    tapStartKey, tapCommitKey, tapEndKey, releaseKey, tapInstrumental, restartTapLine, swipeBegin, swipeTo, swipeEnd } = controller;
   return {
     studio, controller, project, projectRef, apply, settings,
     stage, setStage, cursor, cursorRef, moveCursor, focus, pickUnit, dropFocus, mode, setMode,
@@ -129,7 +129,7 @@ export function useStudioSession({ onShowRow }: StudioSessionOptions = {}) {
     openProject, openPreview, backToEdit, goTo, advanceWords,
     tapLineStart, tapPause, copyLine, cutLine, pasteLine,
     tapStartKey, tapCommitKey, tapEndKey, releaseKey, tapInstrumental, restartTapLine,
-    swipeBegin, swipeEnter, swipeRetreatTo, swipeComplete, swipeEnd,
+    swipeBegin, swipeTo, swipeEnd,
     lyrics, windows, stats, saveToVault, exportLyrics, exportTtml,
   };
 }

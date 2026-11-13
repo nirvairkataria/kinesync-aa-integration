@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Design } from '@/constants/design';
 import { nextUntimedWord, openUnit, unitSeparator, type StudioLine } from '@/lib/sync-studio/engine';
-import { barPosition, characters, freeZoneFraction, highlightedCharacters, lineComplete, lineProgress, reachedWord, scrubPlan } from '@/lib/sync-studio/swipe';
+import { barPosition, characters, freeZoneFraction, highlightedCharacters, lineProgress, scrubPlan } from '@/lib/sync-studio/swipe';
 
 type Props = {
   line: StudioLine;
@@ -19,14 +19,14 @@ type Props = {
   onPickUnit?: (unit: number) => void;
   /** Slide: the finger went down on the bar (a new pass for this line). */
   onSwipeBegin: () => void;
-  /** Slide: the highlighter reached `wordIndex`; `fromIndex` is the word reached before (-1 at first). */
-  onSwipeEnter: (wordIndex: number, fromIndex: number) => void;
-  /** Slide: the highlighter passed the last character of the line. */
-  onSwipeComplete: (lastIndex: number) => void;
-  /** Slide: moved back; words after `wordIndex` lost every lit letter and must be re-timed (-1: all). */
-  onSwipeRetreat: (wordIndex: number) => void;
+  /**
+   * Slide: the highlighter now lights `lit` characters of the line (it moves
+   * both ways). The session times units from it: first letter lit starts a
+   * unit, last letter lit ends it, letters going dark undo that.
+   */
+  onSwipeMove: (lit: number) => void;
   /** Slide: finger lifted. */
-  onSwipeEnd: (result: { completed: boolean; moved: boolean }) => void;
+  onSwipeEnd: () => void;
 };
 
 const THUMB = 46;
@@ -44,13 +44,13 @@ const KEYS = [
  * highlighter lights the line letter by letter and each unit is synced as its
  * last letter lights up.
  */
-export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onRelease, focus = null, onPickUnit, onSwipeBegin, onSwipeEnter, onSwipeComplete, onSwipeRetreat, onSwipeEnd }: Props) {
+export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onRelease, focus = null, onPickUnit, onSwipeBegin, onSwipeMove, onSwipeEnd }: Props) {
   const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text)), [line.words]);
   const chars = useMemo(() => line.words.map((word) => characters(word.text)), [line.words]);
   const [lit, setLit] = useState<number | null>(null);
   const [puck, setPuck] = useState({ position: 0, free: 0 });
   const width = useRef(0);
-  const pass = useRef({ startX: 0, last: -1, completed: false, moved: false });
+  const pass = useRef({ startX: 0 });
   const next = nextUntimedWord(line);
   const open = openUnit(line);
   const done = line.words.length > 0 && next < 0 && line.words.at(-1)?.end != null;
@@ -58,7 +58,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
 
   const slide = useMemo(() => Gesture.Pan().runOnJS(true).minDistance(0).shouldCancelWhenOutside(false)
     .onBegin((event) => {
-      pass.current = { startX: event.x, last: -1, completed: false, moved: false };
+      pass.current = { startX: event.x };
       setLit(0);
       setPuck({ position: 0, free: freeZoneFraction(event.x, width.current) });
       onSwipeBegin();
@@ -68,22 +68,15 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
       // The puck goes both ways. The first stretch (the free zone) lights nothing.
       const position = barPosition(event.x, state.startX, width.current);
       const lighted = highlightedCharacters(plan, lineProgress(position, state.startX, width.current));
-      if (lighted > 0) state.moved = true;
       setLit(lighted);
       setPuck((current) => ({ ...current, position }));
-      const reached = reachedWord(plan, lighted);
-      if (reached > state.last) { onSwipeEnter(reached, state.last); state.last = reached; }
-      // Back off every letter of a word and it is open to re-timing.
-      else if (reached < state.last) { onSwipeRetreat(reached); state.last = reached; state.completed = false; }
-      const complete = lineComplete(plan, lighted);
-      if (!state.completed && complete) { state.completed = true; onSwipeComplete(state.last); }
-      else if (state.completed && !complete) { state.completed = false; onSwipeRetreat(state.last); }
+      onSwipeMove(lighted);
     })
     .onFinalize(() => {
-      const { completed, moved } = pass.current;
+      // The puck goes back to the start, ready for another pass.
       setLit(null);
-      onSwipeEnd({ completed, moved });
-    }), [onSwipeBegin, onSwipeComplete, onSwipeEnd, onSwipeEnter, onSwipeRetreat, plan]);
+      onSwipeEnd();
+    }), [onSwipeBegin, onSwipeEnd, onSwipeMove, plan]);
 
   // Characters lit per unit: live during a pass, otherwise from the saved timing.
   const litFor = (index: number) => lit != null
@@ -122,7 +115,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
   // Tap mode shows it under the line (which word is being sung, which one Start
   // or Commit starts next); screen readers get it in both modes.
   const hint = method === 'swipe'
-    ? 'Hold the bar and slide right as the words are sung. The shaded start syncs nothing; slide back to redo words; let go early to retry.'
+    ? 'Hold the bar and slide right as the words are sung: a word starts at its first letter and ends at its last. The shaded start syncs nothing; slide back to redo words. Let go early to keep what you synced and hear the line again.'
     : focus != null && line.words[focus]
       ? (line.words[focus].start != null && line.words[focus].end == null
         ? `Fixing “${line.words[focus].text.trim()}”: Commit or End when it ends. Tap it to let go.`
