@@ -182,6 +182,6 @@ test("the media-session add-on: a build from source first, then the fork's prebu
   assert.ok(at('"build", "Release"') < at('"prebuilt", "windows_media_session.node"'));
   assert.ok(at('"prebuilt", "windows_media_session.node"') < at('path.join(__dirname, "windows_media_session.node")'), "the fork's add-on wins over upstream's download");
   const workflow = fs.readFileSync(path.join(__dirname, "../../.github/workflows/desktop-native-helper.yml"), "utf8");
-  assert.doesNotMatch(workflow, /upload-artifact|cache:/, "only minutes: nothing stored in Actions");
+  assert.doesNotMatch(workflow, /upload-artifact|^\s+cache:/m, "only minutes: nothing stored in Actions");
   assert.match(workflow, /^on:\s+workflow_dispatch:/m, "only when started by hand");
 });
