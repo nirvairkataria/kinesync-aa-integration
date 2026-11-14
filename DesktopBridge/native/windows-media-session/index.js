@@ -6,6 +6,9 @@ function loadNativeBinding() {
   const candidates = [
     path.join(__dirname, "build", "Release", "windows_media_session.node"),
     path.join(__dirname, "build", "Debug", "windows_media_session.node"),
+    // This fork's own build, committed by .github/workflows/desktop-native-helper.yml:
+    // it has native seek and faster controls, which upstream's download lacks.
+    path.join(__dirname, "prebuilt", "windows_media_session.node"),
     // Downloaded by postinstall from GitHub release.
     path.join(__dirname, "windows_media_session.node"),
     path.join(__dirname, "windows_media_session.original.node"),

@@ -103,6 +103,8 @@ out/
 *.exp
 *.lib
 *.node
+# The fork's prebuilt Windows media-session add-on (desktop-native-helper.yml).
+!DesktopBridge/native/windows-media-session/prebuilt/windows_media_session.node
 *.exe
 *.dll
 *.recipe

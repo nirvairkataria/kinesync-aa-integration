@@ -1,0 +1,73 @@
+# Builds the Desktop Bridge's Windows media-session add-on from this fork's
+# code and commits it to the branch it was started on, as
+# DesktopBridge/native/windows-media-session/prebuilt/windows_media_session.node.
+#
+# Running the bridge from source (npm start) otherwise uses the add-on that
+# postinstall downloads from upstream's release, which lacks this fork's
+# native seek and faster controls. The add-on loader prefers a build from
+# source, then this prebuilt file, then the downloaded one.
+#
+# Started by hand (Actions > Desktop native helper > Run workflow) after the
+# add-on's code changes. It stores nothing in Actions (no artifact, no cache):
+# the file reaches each computer with git pull. Fork-only: leave it out of
+# pull requests to Kineticron/KineSync.
+
+name: Desktop native helper
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-native-helper-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and commit the media-session add-on
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # No dependency cache: caches count toward the Actions storage allowance.
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install DesktopBridge deps
+        working-directory: DesktopBridge
+        # Skip only KineSync's native downloader: the add-on is built below.
+        env:
+          SKIP_POSTINSTALL: "1"
+        run: npm ci --audit=false --fund=false
+
+      - name: Build the add-on for the app's Electron
+        working-directory: DesktopBridge
+        run: npm run build:native-media
+
+      - name: Commit it to this branch
+        run: |
+          set -euo pipefail
+          mkdir -p DesktopBridge/native/windows-media-session/prebuilt
+          cp DesktopBridge/native/windows-media-session/build/Release/windows_media_session.node \
+            DesktopBridge/native/windows-media-session/prebuilt/windows_media_session.node
+          git add -f DesktopBridge/native/windows-media-session/prebuilt/windows_media_session.node
+          if git diff --cached --quiet; then
+            echo "The committed add-on is already this build."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Desktop Bridge: prebuilt media-session add-on from ${GITHUB_SHA::7}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

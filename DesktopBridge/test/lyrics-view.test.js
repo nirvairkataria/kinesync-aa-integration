@@ -175,3 +175,13 @@ test("a new song never shows the last song's lyrics while its own are found", ()
   assert.match(view, /const sendLyrics = \(\) => \{\n\s+const packet = currentLyrics\(\);/);
   assert.match(view, /if \(trackChanged\) \{\n\s+renderTrack\(\);\n\s+sendLyrics\(\);/);
 });
+
+test("the media-session add-on: a build from source first, then the fork's prebuilt one, then upstream's download", () => {
+  const loader = read("native/windows-media-session/index.js");
+  const at = (file) => loader.indexOf(file);
+  assert.ok(at('"build", "Release"') < at('"prebuilt", "windows_media_session.node"'));
+  assert.ok(at('"prebuilt", "windows_media_session.node"') < at('path.join(__dirname, "windows_media_session.node")'), "the fork's add-on wins over upstream's download");
+  const workflow = fs.readFileSync(path.join(__dirname, "../../.github/workflows/desktop-native-helper.yml"), "utf8");
+  assert.doesNotMatch(workflow, /upload-artifact|cache:/, "only minutes: nothing stored in Actions");
+  assert.match(workflow, /^on:\s+workflow_dispatch:/m, "only when started by hand");
+});
