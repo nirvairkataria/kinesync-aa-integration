@@ -1,0 +1,49 @@
+# Deletes this repository's Actions artifacts (test APKs, development builds,
+# Windows test installers), which count toward the Actions storage allowance.
+# New ones are kept 7 days anyway; this clears what is there now.
+#
+# Started by hand (Actions > Delete artifacts > Run workflow). It runs for a
+# few seconds and stores nothing. Fork-only: leave it out of pull requests to
+# Kineticron/KineSync.
+
+name: Delete artifacts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delete-artifacts
+  cancel-in-progress: false
+
+jobs:
+  delete:
+    name: Delete every artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Delete them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          list() { gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts[] | [.id, .size_in_bytes, .name] | @tsv'; }
+          artifacts="$(list)"
+          if [ -z "${artifacts}" ]; then
+            echo "No artifacts to delete."
+            exit 0
+          fi
+          count=0
+          bytes=0
+          while IFS=$'\t' read -r id size name; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}" >/dev/null
+            echo "Deleted ${name} (${size} bytes)"
+            count=$((count + 1))
+            bytes=$((bytes + size))
+          done <<< "${artifacts}"
+          echo "Deleted ${count} artifacts, $((bytes / 1048576)) MB in all."
+          echo "### Deleted ${count} artifacts, $((bytes / 1048576)) MB" >> "${GITHUB_STEP_SUMMARY}"
