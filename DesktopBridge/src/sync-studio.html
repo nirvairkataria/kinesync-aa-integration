@@ -145,6 +145,15 @@
         <p class="legend" id="legend"></p>
       </section>
 
+      <!-- Picking several lines in the list (duet, or copying timing from them), as on the phone. -->
+      <section class="pad batch-pad" id="batch-pad" hidden>
+        <h2 class="batch-title" id="batch-title"></h2>
+        <p class="hint" id="batch-hint"></p>
+        <label class="check batch-include" id="batch-include-row" hidden><input type="checkbox" id="batch-include" /> <span id="batch-include-label">Include lines that are already synced</span></label>
+        <p class="hint" id="batch-result"></p>
+        <div class="pad-tools" id="batch-actions"></div>
+      </section>
+
       <section class="pad preview-pad" id="preview-pad" hidden>
         <p class="hint" id="preview-unsynced" hidden></p>
         <p class="preview-now" id="preview-now"></p>

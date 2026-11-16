@@ -72,6 +72,15 @@ highlighted line) for the phone's line menu:
   letter or use ← → to place the cursor, then **Split here** (Enter). Guess
   the line or the whole song in the chosen language, or remove a word's
   splits.
+- **Turn some words into an ad-lib**: click the first and the last word
+  (bracketed words are picked already). They move to an ad-lib below,
+  timing kept. Or turn every bracketed part of the song into ad-libs at once.
+- **Apply timing to all similar lines** and, in Split syllables, **Split
+  similar lines**: copy a line's word rhythm or its syllable splits to every
+  line with exactly the same words, after showing how many change.
+- **Mark several lines as duet** and **Select multiple lines** (copy timing
+  from several lines): click lines in the list to pick them, Shift+click to
+  pick every line from the last one picked. Esc cancels.
 - Clear the fix mark, redo the line's words, or delete it.
 
 Each change is one undo step.

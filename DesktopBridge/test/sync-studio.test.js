@@ -137,12 +137,19 @@ test('the page runs the bundled app code and only its own scripts', () => {
   for (const id of ['line-dialog', 'line-dialog-body', 'edit-line', 'split-syllables']) assert.ok(page.includes(`id="${id}"`), id);
   const editor = src('sync-studio/line-editor.js');
   for (const call of ['K.setLineText', 'K.setWordTextEverywhere', 'K.setWordTiming', 'K.setLineTiming', 'K.toggleSplit', 'K.joinWordGroup',
-    'K.guessLineSyllables', 'K.insertLineAfter', 'K.insertInstrumentalAfter', 'K.setBackground', 'K.setDuet', 'K.deleteLine']) {
+    'K.guessLineSyllables', 'K.insertLineAfter', 'K.insertInstrumentalAfter', 'K.setBackground', 'K.setDuet', 'K.deleteLine',
+    'K.extractAdLib', 'K.extractAllBracketed', 'K.applyTimingToMatchingLines', 'K.copySplitsToMatchingLines']) {
     assert.ok(editor.includes(call), call);
   }
   assert.match(editor, /const apply = \(edit\) => history\.apply\(edit\);/, 'each edit is one undo step');
   assert.match(view, /if \(!project\(\) \|\| leaveDialog\.open \|\| lineEditor\.isOpen\(\) \|\| typing\(event\.target\)\) return;/, 'typing in the editor never taps');
   assert.match(view, /\$\("lines"\)\.addEventListener\("contextmenu"/, 'right-click a line to edit it');
+  // Picking several lines, as on the phone: duet, or copying timing from them.
+  assert.match(view, /K\.setDuet\(p, picked, action === "duet"\)/);
+  assert.match(view, /K\.applyTimingFromLines\(p, picked, \{ includeSynced: include \}\)/);
+  assert.match(view, /if \(picked\) pickLine\(Number\(picked\.dataset\.index\), event\.shiftKey\);/, 'Shift+click picks a run');
+  assert.match(view, /if \(batch && !event\.ctrlKey && !event\.metaKey\) \{\s+if \(event\.key === "Escape"\)/, 'the tap keys wait while picking');
+  assert.ok(page.includes('id="batch-pad"'));
 });
 
 test('the bridge opens Sync Studio, sends it playback, and takes only its own saves and exports', () => {

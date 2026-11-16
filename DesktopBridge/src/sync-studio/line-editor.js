@@ -8,7 +8,9 @@
  * project history; this file is only the desktop's dialog around them.
  *
  * sync-studio.js creates it with the session it edits:
- *   window.KineSyncStudioLineEditor.create({ K, history, controller, player, say, settings, updateSettings, escape })
+ *   window.KineSyncStudioLineEditor.create({ K, history, controller, player, say, settings, updateSettings, escape, onPickLines })
+ *
+ * onPickLines(mode, index): pick several lines in the list ("duet" or "timing"), as the phone does.
  */
 (() => {
   const NUDGES = [-250, -100, 100, 250];
@@ -21,7 +23,7 @@
     return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
   };
 
-  function create({ K, history, controller, player, say, settings, updateSettings, escape }) {
+  function create({ K, history, controller, player, say, settings, updateSettings, escape, onPickLines = () => {} }) {
     const dialog = document.getElementById("line-dialog");
     const body = document.getElementById("line-dialog-body");
     /** What is open: the view, the line, and the view's own place (picked word, syllable cursor). */
@@ -68,9 +70,12 @@
         <div class="menu">
           ${item("edit-text", instrumental ? "Turn into a lyric line" : "Edit text")}
           ${K.canBeDuet(line) ? item("duet", line.oppositeAligned ? "Back to the main singer" : "Duet: sung by the other singer") : ""}
+          ${K.canBeDuet(line) ? item("pick-duet", "Mark several lines as duet…") : ""}
           ${instrumental ? "" : item("adlib", line.background ? "Make it a main line" : "Make it an ad-lib (small, background)")}
           ${stage === "lines" || instrumental || !line.words.length ? item("timing", "Adjust timing") : item("words", "Adjust words (timing, spelling)")}
           ${!instrumental && line.words.length ? item("syllables", "Split syllables") : ""}
+          ${!instrumental && K.isLineWordSynced(line) ? item("similar-timing", "Apply timing to all similar lines") : ""}
+          ${!instrumental && !line.background && line.words.length > 1 ? item("pick-adlib", "Turn some words into an ad-lib") : ""}
           ${item("add-line", "Add a line below")}
           ${item("add-adlib", "Add an ad-lib below")}
           ${item("add-instrumental", "Add an instrumental break below")}
@@ -152,14 +157,72 @@
           <label class="field">Guess in <select id="syllable-guess-language">${languages}</select></label>
           ${button("guess-line", "Guess this line")}${button("guess-song", "Whole song")}
         </div>
-        <div class="row">${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>`;
+        <div class="row">${button("similar-splits", "Split similar lines", { cls: "button" })}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>`;
+    };
+
+    /** "Turn some words into an ad-lib": click the first and the last word; they move to an ad-lib below, timing kept. */
+    const renderAdLibPick = (line) => {
+      const range = view.range;
+      const all = range != null && range.to - range.from + 1 >= line.words.length;
+      // Lines elsewhere in the song with bracketed parts (a dry run).
+      const songWide = K.extractAllBracketed(project()).lines;
+      const pills = line.words.map((word, i) => `<button type="button" class="pick${range && i >= range.from && i <= range.to ? " picked" : ""}" data-action="pick-adlib-word" data-unit="${i}">${escape(word.text.trim())}</button>`).join("");
+      return `<h2>Which words are the ad-lib?</h2>
+        <p class="muted small">Click the first and the last word. They move to an ad-lib under this line and keep their timing; the rest of the line keeps its timing too.</p>
+        <div class="pills">${pills}</div>
+        ${all ? '<p class="muted small">Leave at least one word on the main line, or use “Make it an ad-lib” for the whole line.</p>' : ""}
+        ${songWide ? `<div class="row-left">${button("all-bracketed", `All (brackets) in the song → ad-libs (${songWide} ${songWide === 1 ? "line" : "lines"})`)}</div>` : ""}
+        <div class="row">${button("back", "Cancel", { cls: "button" })}${button("make-adlib", "Make ad-lib", { cls: "button primary", disabled: !range || all })}</div>`;
+    };
+
+    /**
+     * Copy this line's word timing ("Apply timing to all similar lines") or its
+     * syllable splits ("Split similar lines") to every line with exactly the
+     * same words, after showing what changes.
+     */
+    const renderSimilar = (line, index) => {
+      const kind = view.kind;
+      const matches = K.matchingLines(project(), index).length;
+      const noun = (count) => (line.background ? (count === 1 ? "ad-lib" : "ad-libs") : (count === 1 ? "line" : "lines"));
+      let changing;
+      let own;
+      let notes = "";
+      if (kind === "timing") {
+        const base = K.applyTimingToMatchingLines(project(), index);
+        own = base.keptSynced;
+        changing = view.include ? K.applyTimingToMatchingLines(project(), index, { includeSynced: true }).applied : base.applied;
+        if (base.skipped) notes = ` ${base.skipped} with no start yet will be skipped (give them a start in the Lines stage first).`;
+      } else {
+        const base = K.copySplitsToMatchingLines(project(), index);
+        own = base.keptDifferent;
+        changing = view.include ? K.copySplitsToMatchingLines(project(), index, { includeDifferent: true }).applied : base.applied;
+        if (base.same) notes = ` ${base.same} already split this way.`;
+      }
+      const copy = kind === "timing" ? {
+        title: "Apply word-by-word timing to all lines with the same words",
+        summary: `${matches} other ${noun(matches)} with exactly “${K.lineText(line)}”. Each keeps its own start and gets this line's word rhythm and syllable splits.`,
+        check: "Include lines that are already synced",
+        allOwn: "every match is already synced. Tick the box to overwrite them",
+      } : {
+        title: "Split all lines with the same words like this one",
+        summary: `${matches} other ${noun(matches)} with exactly “${K.lineText(line)}”. They get this line's syllable splits; synced ones keep their timing, shared between the parts.`,
+        check: "Include lines already split differently",
+        allOwn: "the other matches are split differently. Tick the box to replace their splits",
+      };
+      return `<h2>${escape(copy.title)}</h2>
+        <p class="muted small">${escape(copy.summary)}</p>
+        ${kind === "timing" ? `<div class="row-left">${button("pick-timing", "Select multiple lines…")}</div>` : ""}
+        <label class="check"><input type="checkbox" id="similar-include" ${view.include ? "checked" : ""} /> ${escape(copy.check)}${own ? ` (${own})` : ""}</label>
+        <p class="muted small">${changing ? `${changing} ${noun(changing)} will change.` : `Nothing to change${own && !view.include ? `: ${copy.allOwn}` : ""}.`}${escape(notes)}</p>
+        <div class="row">${button("back", "Cancel", { cls: "button" })}${button("apply-similar", "Apply", { cls: "button primary", disabled: !changing })}</div>`;
     };
 
     function render() {
       if (!view || !dialog.open) return;
       const line = row();
       if (!view.insert && !line) { close(); return; }
-      const views = { menu: renderMenu, text: renderText, timing: renderTiming, words: renderWords, syllables: renderSyllables };
+      const views = { menu: renderMenu, text: renderText, timing: renderTiming, words: renderWords, syllables: renderSyllables,
+        "adlib-pick": renderAdLibPick, similar: renderSimilar };
       const focused = document.activeElement?.id;
       body.innerHTML = views[view.name](line, view.index);
       // Keep typing where it was (a re-render after an edit elsewhere), and
@@ -188,6 +251,16 @@
       view = { ...view, name, ...extra };
       render();
       if (name === "text") { const input = document.getElementById("line-text"); input?.focus(); input?.select(); }
+    };
+
+    /** Open "similar lines", or say there are none. */
+    const openSimilar = (kind) => {
+      const line = row();
+      if (!K.matchingLines(project(), view.index).length) {
+        say(`No other ${line.background ? "ad-lib" : "main line"} has exactly the same words.`);
+        return;
+      }
+      show("similar", { kind, include: false });
     };
 
     // ---- Edits ----
@@ -306,6 +379,46 @@
         view.caret = 1;
         render();
       },
+      "pick-duet": () => { const index = view.index; close(); onPickLines("duet", index); },
+      "pick-timing": () => { const index = view.index; close(); onPickLines("timing", index); },
+      "pick-adlib": () => show("adlib-pick", { range: K.bracketedWords(row()) }),
+      "pick-adlib-word": (target) => {
+        const i = Number(target.dataset.unit);
+        const range = view.range;
+        // The first click picks a word; a click before or after it stretches the run; a click inside starts over.
+        view.range = !range ? { from: i, to: i } : i < range.from ? { ...range, from: i } : i > range.to ? { ...range, to: i } : { from: i, to: i };
+        render();
+      },
+      "make-adlib": () => {
+        const { index, range } = view;
+        if (!range) return;
+        apply((p) => K.extractAdLib(p, index, range.from, range.to));
+        close();
+        say("Moved to an ad-lib below the line. Timing kept.");
+      },
+      "all-bracketed": () => {
+        const result = K.extractAllBracketed(project());
+        apply((p) => K.extractAllBracketed(p).project);
+        close();
+        say(`${result.adLibs} bracketed ${result.adLibs === 1 ? "part" : "parts"} in ${result.lines} ${result.lines === 1 ? "line" : "lines"} moved to ad-libs. Timing kept. Undo puts them back.`);
+      },
+      "similar-timing": () => openSimilar("timing"),
+      "similar-splits": () => openSimilar("splits"),
+      "apply-similar": () => {
+        const { index, kind, include } = view;
+        let applied = 0;
+        let skipped = 0;
+        apply((p) => {
+          const out = kind === "timing" ? K.applyTimingToMatchingLines(p, index, { includeSynced: include }) : K.copySplitsToMatchingLines(p, index, { includeDifferent: include });
+          applied = out.applied;
+          skipped = out.skipped || 0;
+          return out.project;
+        });
+        close();
+        say(kind === "timing"
+          ? `Timing applied to ${applied} ${applied === 1 ? "line" : "lines"}.${skipped ? ` ${skipped} skipped (no start yet).` : ""}`
+          : `Split ${applied} ${applied === 1 ? "line" : "lines"} the same way.`);
+      },
       "guess-line": () => apply((p) => K.guessLineSyllables(p, view.index, settings().syllableLanguage).project),
       "guess-song": () => {
         let words = 0;
@@ -322,6 +435,7 @@
     body.addEventListener("change", (event) => {
       const target = event.target;
       if (target.id === "word-linked") linked = target.checked;
+      else if (target.id === "similar-include") { view.include = target.checked; render(); }
       else if (target.id === "syllable-guess-language") updateSettings({ syllableLanguage: target.value });
       else if (target.id === "word-text") saveSpelling(target.value);
       else if (target.classList.contains("time-input")) {

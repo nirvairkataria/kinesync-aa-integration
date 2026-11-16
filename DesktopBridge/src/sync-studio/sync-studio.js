@@ -216,12 +216,18 @@
     line.flagged ? "flagged" : "", line.oppositeAligned ? "duet" : ""].filter(Boolean).join(" ");
 
   const renderLines = (current, state) => {
-    $("lines").innerHTML = current.lines.map((line, i) => `<div class="${lineClasses(line, i, state.cursor)}" data-index="${i}">
+    const picking = batch ? pickable(current) : null;
+    $("lines").innerHTML = current.lines.map((line, i) => {
+      const pick = picking ? (picking.has(i) ? (batch.picked.includes(i) ? " picked" : " pickable") : " unpickable") : "";
+      const mark = picking && picking.has(i)
+        ? `<span class="line-state pick-mark">${batch.picked.includes(i) ? "☑" : "☐"}</span>` : lineState(line);
+      return `<div class="${lineClasses(line, i, picking ? -1 : state.cursor)}${pick}" data-index="${i}">
       <span class="line-time">${line.instrumental ? stamp(line.start) : stamp(K.rowStart(line))}</span>
-      <span class="line-text">${unitsHtml(line, { marks: i === state.cursor && state.stage === "words", focus: state.focus })}</span>
-      ${lineState(line)}
-      <button type="button" class="line-more" data-menu="${i}" title="Edit this line (or right-click it)" aria-label="Edit line">⋯</button>
-    </div>`).join("");
+      <span class="line-text">${unitsHtml(line, { marks: !picking && i === state.cursor && state.stage === "words", focus: state.focus })}</span>
+      ${mark}
+      ${picking ? "<span></span>" : `<button type="button" class="line-more" data-menu="${i}" title="Edit this line (or right-click it)" aria-label="Edit line">⋯</button>`}
+    </div>`;
+    }).join("");
     live = new Set();
     if (pendingScroll != null && pendingScroll >= 0) $("lines").querySelector(`[data-index="${pendingScroll}"]`)?.scrollIntoView({ block: "center" });
     pendingScroll = null;
@@ -257,6 +263,62 @@
     live = now;
   };
 
+  // ---- Picking several lines in the list, as on the phone ----
+
+  /**
+   * "Mark several lines as duet…" and "Select multiple lines…" (copy timing):
+   * click lines to pick them, Shift+click to pick every line from the last one
+   * picked (a whole verse in two clicks). Esc cancels.
+   */
+  let batch = null;
+  /** Duet: any main lyric line. Timing: word-synced lines with a match elsewhere. */
+  function pickable(current) {
+    return new Set(current.lines.flatMap((line, i) => (batch.mode === "duet" ? K.canBeDuet(line)
+      : !line.instrumental && K.isLineWordSynced(line) && K.matchingLines(current, i).length) ? [i] : []));
+  }
+  const startPicking = (mode, index) => {
+    batch = { mode, picked: [index], include: false, anchor: index };
+    render();
+  };
+  const stopPicking = () => { batch = null; render(); };
+  const pickLine = (index, run) => {
+    const current = project();
+    if (!batch || !current) return;
+    const can = pickable(current);
+    if (!can.has(index)) return;
+    if (run) {
+      const [from, to] = [Math.min(batch.anchor, index), Math.max(batch.anchor, index)];
+      batch.picked = Array.from(new Set([...batch.picked, ...[...can].filter((i) => i >= from && i <= to)])).sort((a, b) => a - b);
+    } else {
+      batch.picked = batch.picked.includes(index) ? batch.picked.filter((i) => i !== index) : [...batch.picked, index].sort((a, b) => a - b);
+    }
+    batch.anchor = index;
+    render();
+  };
+  function renderBatch(current) {
+    const count = batch.picked.length;
+    const lines = (n) => `${n} ${n === 1 ? "line" : "lines"}`;
+    $("batch-include-row").hidden = batch.mode !== "timing";
+    if (batch.mode === "duet") {
+      $("batch-title").textContent = `${lines(count)} picked`;
+      $("batch-hint").textContent = "Click lines to pick them; Shift+click picks every line from the last one picked. Ad-libs follow their line. Esc cancels.";
+      $("batch-result").textContent = "";
+      $("batch-actions").innerHTML = `<button type="button" class="chip" data-batch="cancel">Cancel</button>
+        <button type="button" class="chip" data-batch="main" ${count ? "" : "disabled"}>Main singer</button>
+        <button type="button" class="chip accent" data-batch="duet" ${count ? "" : "disabled"}>Duet</button>`;
+      return;
+    }
+    const off = K.applyTimingFromLines(current, batch.picked);
+    const result = batch.include ? K.applyTimingFromLines(current, batch.picked, { includeSynced: true }) : off;
+    $("batch-title").textContent = `Copy timing from ${lines(count)}`;
+    $("batch-hint").textContent = "Click synced lines to pick them (Shift+click picks a run). Each copies its rhythm to the lines with exactly its words: main lines to main lines, ad-libs to ad-libs. Esc cancels.";
+    $("batch-include").checked = batch.include;
+    $("batch-include-label").textContent = `Include lines that are already synced${off.keptSynced ? ` (${off.keptSynced})` : ""}`;
+    $("batch-result").textContent = `${result.applied ? `${lines(result.applied)} will change.` : "Nothing to change yet."}${off.skipped ? ` ${off.skipped} with no start yet will be skipped.` : ""}`;
+    $("batch-actions").innerHTML = `<button type="button" class="chip" data-batch="cancel">Cancel</button>
+      <button type="button" class="chip accent" data-batch="apply-timing" ${result.applied ? "" : "disabled"}>Apply</button>`;
+  }
+
   /** What the pad says about the highlighted line (the phone's hints). */
   const tapHint = (line, focus) => {
     const word = (i) => `“${line.words[i].text.trim()}”`;
@@ -282,6 +344,8 @@
   const renderPad = (current, state) => {
     const line = current.lines[state.cursor];
     const preview = state.mode === "preview";
+    $("batch-pad").hidden = !batch || preview;
+    if (batch && !preview) { $("pad").hidden = true; $("preview-pad").hidden = true; renderBatch(current); return; }
     $("pad").hidden = preview;
     $("preview-pad").hidden = !preview;
     $("lines").hidden = preview;
@@ -695,11 +759,31 @@
     K, history, controller, player, say, escape,
     settings: () => settings,
     updateSettings: (patch) => updateSettings(patch),
+    onPickLines: startPicking,
   });
+  $("batch-pad").addEventListener("click", (event) => {
+    const action = event.target.closest("[data-batch]")?.dataset.batch;
+    if (!action || !batch) return;
+    const picked = batch.picked;
+    if (action === "cancel") stopPicking();
+    else if (action === "duet" || action === "main") {
+      history.apply((p) => K.setDuet(p, picked, action === "duet"));
+      say(action === "duet" ? "Marked as duet: the other singer." : "Back to the main singer.");
+      stopPicking();
+    } else if (action === "apply-timing") {
+      let applied = 0;
+      const include = batch.include;
+      history.apply((p) => { const out = K.applyTimingFromLines(p, picked, { includeSynced: include }); applied = out.applied; return out.project; });
+      say(`Timing applied to ${applied} ${applied === 1 ? "line" : "lines"}.`);
+      stopPicking();
+    }
+  });
+  $("batch-include").addEventListener("change", (event) => { if (batch) { batch.include = event.target.checked; render(); } });
   $("lines").addEventListener("contextmenu", (event) => {
     const row = event.target.closest(".line");
     if (!row || controller.getState().mode === "preview") return;
     event.preventDefault();
+    if (batch) { pickLine(Number(row.dataset.index), true); return; }
     lineEditor.open(Number(row.dataset.index));
   });
   $("edit-line").addEventListener("click", () => lineEditor.open(controller.getState().cursor));
@@ -710,6 +794,11 @@
   $("lines").addEventListener("click", (event) => {
     const more = event.target.closest(".line-more");
     if (more) { lineEditor.open(Number(more.dataset.menu)); return; }
+    if (batch) {
+      const picked = event.target.closest(".line");
+      if (picked) pickLine(Number(picked.dataset.index), event.shiftKey);
+      return;
+    }
     const row = event.target.closest(".line");
     if (!row || controller.getState().mode === "preview") return;
     // As on the phone: the song plays from the lead-in before the clicked line, whether or not it has passed.
@@ -789,6 +878,11 @@
 
   document.addEventListener("keydown", (event) => {
     if (!project() || leaveDialog.open || lineEditor.isOpen() || typing(event.target)) return;
+    // Picking lines: only Esc (cancel) here; the tap keys wait.
+    if (batch && !event.ctrlKey && !event.metaKey) {
+      if (event.key === "Escape") { event.preventDefault(); stopPicking(); }
+      return;
+    }
     const key = event.key.toLowerCase();
     const command = event.ctrlKey || event.metaKey;
     const state = controller.getState();

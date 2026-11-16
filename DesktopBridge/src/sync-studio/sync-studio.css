@@ -322,3 +322,11 @@ textarea { resize: vertical; min-height: 120px; line-height: 1.45; }
 .letter { border: 0; background: transparent; font-size: 1.8rem; font-weight: 800; padding: 0 1px; cursor: pointer; }
 .letters .gap { display: inline-block; width: 10px; text-align: center; color: var(--accent); font-weight: 800; font-size: 1.4rem; position: relative; }
 .letters .gap.caret::after { content: ""; position: absolute; left: 50%; top: -14px; bottom: -14px; width: 2px; margin-left: -1px; background: var(--singing); border-radius: 1px; }
+
+/* Picking several lines (duet, copying timing). */
+.line.pickable, .line.picked { cursor: pointer; }
+.line.picked { background: var(--accent-soft); border-color: var(--accent); }
+.line.unpickable { opacity: 0.4; cursor: default; }
+.line-state.pick-mark { color: var(--accent); font-size: 1.1rem; }
+.batch-title { font-size: 1rem; text-align: center; }
+.batch-include { justify-content: center; }
