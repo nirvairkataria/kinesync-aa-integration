@@ -220,6 +220,7 @@
       <span class="line-time">${line.instrumental ? stamp(line.start) : stamp(K.rowStart(line))}</span>
       <span class="line-text">${unitsHtml(line, { marks: i === state.cursor && state.stage === "words", focus: state.focus })}</span>
       ${lineState(line)}
+      <button type="button" class="line-more" data-menu="${i}" title="Edit this line (or right-click it)" aria-label="Edit line">⋯</button>
     </div>`).join("");
     live = new Set();
     if (pendingScroll != null && pendingScroll >= 0) $("lines").querySelector(`[data-index="${pendingScroll}"]`)?.scrollIntoView({ block: "center" });
@@ -303,8 +304,8 @@
         : "Press F when this line starts. H marks a pause after the line being sung.")
       : instrumental ? "Press F when the instrumental break starts." : tapHint(line, state.focus);
     $("legend").textContent = words
-      ? `F Start · G Commit · H End${settings.holdEnds ? " (or hold F / G)" : ""} · R restart line · ↑ ↓ lines · K play · ← → 2 s · P preview · Ctrl+Z undo`
-      : "F line starts · H pause · ↑ ↓ lines · K play · ← → 2 s · Ctrl+C / X / V lines · Ctrl+Z undo";
+      ? `F Start · G Commit · H End${settings.holdEnds ? " (or hold F / G)" : ""} · R restart line · E edit line · S syllables · ↑ ↓ lines · K play · ← → 2 s · P preview · Ctrl+Z undo`
+      : "F line starts · H pause · E edit line · ↑ ↓ lines · K play · ← → 2 s · Ctrl+C / X / V lines · Ctrl+Z undo";
   };
 
   const renderMatch = () => {
@@ -689,8 +690,26 @@
   $("use-spotify").addEventListener("click", closeAudioFile);
   $("rate").addEventListener("change", (event) => { if (local) audio.playbackRate = Number(event.target.value) || 1; });
 
+  // The line editor, as on the phone: right-click a line or its ⋯, Edit line, or E.
+  const lineEditor = window.KineSyncStudioLineEditor.create({
+    K, history, controller, player, say, escape,
+    settings: () => settings,
+    updateSettings: (patch) => updateSettings(patch),
+  });
+  $("lines").addEventListener("contextmenu", (event) => {
+    const row = event.target.closest(".line");
+    if (!row || controller.getState().mode === "preview") return;
+    event.preventDefault();
+    lineEditor.open(Number(row.dataset.index));
+  });
+  $("edit-line").addEventListener("click", () => lineEditor.open(controller.getState().cursor));
+  $("edit-line-lines").addEventListener("click", () => lineEditor.open(controller.getState().cursor));
+  $("split-syllables").addEventListener("click", () => lineEditor.open(controller.getState().cursor, "syllables"));
+
   // The lines: click one to go to it.
   $("lines").addEventListener("click", (event) => {
+    const more = event.target.closest(".line-more");
+    if (more) { lineEditor.open(Number(more.dataset.menu)); return; }
     const row = event.target.closest(".line");
     if (!row || controller.getState().mode === "preview") return;
     // As on the phone: the song plays from the lead-in before the clicked line, whether or not it has passed.
@@ -769,7 +788,7 @@
   $("set-offset").addEventListener("keydown", (event) => { if (event.key === "Enter") event.target.blur(); });
 
   document.addEventListener("keydown", (event) => {
-    if (!project() || leaveDialog.open || typing(event.target)) return;
+    if (!project() || leaveDialog.open || lineEditor.isOpen() || typing(event.target)) return;
     const key = event.key.toLowerCase();
     const command = event.ctrlKey || event.metaKey;
     const state = controller.getState();
@@ -786,6 +805,8 @@
     else if (key === " " && state.stage === "words" && project().lines[state.cursor]?.instrumental) controller.tapInstrumental();
     else if (key === " " && state.stage === "lines") controller.tapLineStart();
     else if (key === "r" && state.stage === "words" && state.mode === "edit") controller.restartTapLine();
+    else if (key === "e" && state.mode === "edit") lineEditor.open(state.cursor);
+    else if (key === "s" && state.stage === "words" && state.mode === "edit") lineEditor.open(state.cursor, "syllables");
     else if (key === "k") player.toggle();
     else if (key === "arrowleft" || key === "arrowright") player.seek(player.position() + (key === "arrowleft" ? -1 : 1) * (event.shiftKey ? 5000 : 2000));
     else if ((key === "arrowup" || key === "arrowdown") && state.mode === "edit") stepLine(key === "arrowup" ? -1 : 1);

@@ -131,6 +131,8 @@
         </div>
         <div class="pad-tools" id="word-tools">
           <button type="button" class="chip" id="restart-line" title="Sync this line again from its first word (R)">Restart line</button>
+          <button type="button" class="chip" id="edit-line" title="Edit this line: its text, words, timing (E, or right-click a line)">Edit line</button>
+          <button type="button" class="chip" id="split-syllables" title="Split this line's words into syllables (S)">Syllables</button>
           <button type="button" class="chip" id="previous-line" title="Previous line (↑)">↑ Line</button>
           <button type="button" class="chip" id="next-line" title="Next line (↓)">↓ Line</button>
         </div>
@@ -138,6 +140,7 @@
           <button type="button" class="chip" id="copy-line" title="Copy the highlighted line (Ctrl+C)">Copy line</button>
           <button type="button" class="chip" id="cut-line" title="Cut the highlighted line (Ctrl+X)">Cut line</button>
           <button type="button" class="chip" id="paste-line" title="Paste below the highlighted line (Ctrl+V)">Paste line</button>
+          <button type="button" class="chip" id="edit-line-lines" title="Edit this line: its text, timing (E, or right-click a line)">Edit line</button>
         </div>
         <p class="legend" id="legend"></p>
       </section>
@@ -168,6 +171,11 @@
       <div class="notice" id="notice" role="status" hidden></div>
     </div>
 
+    <!-- The line editor (sync-studio/line-editor.js): the line menu, text, timing, words and syllables. -->
+    <dialog id="line-dialog" class="dialog line-dialog" aria-label="Edit line">
+      <div id="line-dialog-body" tabindex="-1"></div>
+    </dialog>
+
     <dialog id="leave-dialog" class="dialog">
       <h2>Keep your changes?</h2>
       <p class="muted">Keep leaves the song in Continue as it is now. Discard puts it back as it was when you opened it (or saved it to the vault).</p>
@@ -180,6 +188,7 @@
 
     <script src="lyrics-view/lyrics-shared.js"></script>
     <script src="sync-studio/sync-studio-shared.js"></script>
+    <script src="sync-studio/line-editor.js"></script>
     <script src="sync-studio/sync-studio.js"></script>
   </body>
 </html>

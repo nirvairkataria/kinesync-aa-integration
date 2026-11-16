@@ -37,6 +37,10 @@ test('the bundle has what the window uses: syllables, LRC, settings', () => {
   assert.match(lrc, /\[00:01\.00\]hi/);
   assert.equal(K.normalizeSyncStudioSettings(null).holdEnds, false);
   assert.ok(K.SYLLABLE_LANGUAGES.length > 3);
+  assert.deepEqual(K.characters('क्षमा'), ['क्ष', 'मा'], 'the syllable editor splits between the same letters as the phone');
+  let split = K.projectFromPlainText('dancing', { title: 'T', artist: 'A' });
+  split = K.toggleSplit(split, 0, { from: 0, to: 0 }, 3);
+  assert.deepEqual(split.lines[0].words.map((word) => word.text), ['dan', 'cing']);
 });
 
 class FakeWindow extends EventEmitter {
@@ -128,6 +132,17 @@ test('the page runs the bundled app code and only its own scripts', () => {
   assert.ok(page.indexOf('src="lyrics-view/lyrics-shared.js"') > 0 && page.indexOf('src="lyrics-view/lyrics-shared.js"') < page.indexOf('src="sync-studio/sync-studio.js"'));
   for (const id of ['preview-stage', 'preview-frame', 'preview-now', 'preview-flag', 'preview-style']) assert.ok(page.includes(`id="${id}"`), id);
   assert.match(src('sync-studio/sync-studio.css'), /\.preview-stage iframe \{[^}]*color-scheme: normal;/, 'the player frame is not painted white behind its lyrics');
+  // The line editor, as on the phone: the line menu, text, timing, words and syllables, all through the app's engine.
+  assert.ok(page.indexOf('src="sync-studio/line-editor.js"') > 0 && page.indexOf('src="sync-studio/line-editor.js"') < page.indexOf('src="sync-studio/sync-studio.js"'));
+  for (const id of ['line-dialog', 'line-dialog-body', 'edit-line', 'split-syllables']) assert.ok(page.includes(`id="${id}"`), id);
+  const editor = src('sync-studio/line-editor.js');
+  for (const call of ['K.setLineText', 'K.setWordTextEverywhere', 'K.setWordTiming', 'K.setLineTiming', 'K.toggleSplit', 'K.joinWordGroup',
+    'K.guessLineSyllables', 'K.insertLineAfter', 'K.insertInstrumentalAfter', 'K.setBackground', 'K.setDuet', 'K.deleteLine']) {
+    assert.ok(editor.includes(call), call);
+  }
+  assert.match(editor, /const apply = \(edit\) => history\.apply\(edit\);/, 'each edit is one undo step');
+  assert.match(view, /if \(!project\(\) \|\| leaveDialog\.open \|\| lineEditor\.isOpen\(\) \|\| typing\(event\.target\)\) return;/, 'typing in the editor never taps');
+  assert.match(view, /\$\("lines"\)\.addEventListener\("contextmenu"/, 'right-click a line to edit it');
 });
 
 test('the bridge opens Sync Studio, sends it playback, and takes only its own saves and exports', () => {

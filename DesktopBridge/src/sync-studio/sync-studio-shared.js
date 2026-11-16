@@ -54060,6 +54060,7 @@
     guessLineSyllables,
     guessSongSyllables,
     SYLLABLE_LANGUAGES,
+    characters,
     lyricsToLrc,
     buildDefaultLrcFilename
   };

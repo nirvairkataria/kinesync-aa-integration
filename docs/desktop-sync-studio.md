@@ -30,6 +30,7 @@ and **H** where the singing pauses. **Words** times each word or syllable:
 | **G** Commit | The same, and on a line's last word it carries straight into the next line |
 | **H** End | Ends the word being sung, leaving a gap. On the last word it finishes the line |
 | **R** | Syncs the line again from its first word, playing from the Lead-in before it |
+| **E**, **S** | Edit the highlighted line, split its syllables |
 | **↑ ↓** | Previous and next line |
 | **K** | Play or pause |
 | **← →** | Back or forward 2 s (5 s with Shift) |
@@ -54,6 +55,26 @@ The chips above the song:
 - **Tap offset**: taken off every tap, for your reaction time.
 - **Lead-in**: how far before a line playback starts when you go to it.
 - **Guess syllables** splits every word into syllables in the chosen language.
+
+## Editing lines
+
+Right-click a line (or click its ⋯, **Edit line**, or press **E** for the
+highlighted line) for the phone's line menu:
+
+- Move the line 50 ms earlier or later.
+- **Edit text**, make it a duet line or an ad-lib (or back), and add a line,
+  an ad-lib or an instrumental break below it.
+- **Adjust timing** (Lines) or **Adjust words** (Words): each word's
+  spelling, start and end. Nudge a time or type one (like 1:23.45) and press
+  Enter. Linked, a new start or end moves the whole word. A spelling fix can
+  go to every matching line, and **Hear it** plays just that stretch.
+- **Split syllables** (or **Syllables**, or **S**): pick a word, click a
+  letter or use ← → to place the cursor, then **Split here** (Enter). Guess
+  the line or the whole song in the chosen language, or remove a word's
+  splits.
+- Clear the fix mark, redo the line's words, or delete it.
+
+Each change is one undo step.
 
 ## Preview
 
