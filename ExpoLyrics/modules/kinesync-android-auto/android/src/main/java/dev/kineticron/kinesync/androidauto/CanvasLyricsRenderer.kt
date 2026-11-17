@@ -91,10 +91,13 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   private var lastFrameMs = 0L
   /** Time that runs while the song plays: turns the background. */
   private var clockMs = 0.0
-  /** The sung line's syllables' motion, and the song time it was last advanced to. */
-  private var wordsFor: Block? = null
-  private var words: List<SpicyMotion.Word> = emptyList()
-  private var backgroundWords: List<SpicyMotion.Word> = emptyList()
+  /** The syllables' motion on each line being sung (two at once when voices overlap). */
+  private class LineMotion(line: CarLine) {
+    val words = line.units.map { SpicyMotion.Word(it.startMs, it.endMs, it.to - it.from) }
+    val background = line.backgroundUnits.map { SpicyMotion.Word(it.startMs, it.endMs, it.to - it.from) }
+  }
+  private val motions = HashMap<Block, LineMotion>()
+  /** The song time the motion was last advanced to. */
   private var lastPosition = -1L
   /** The break dots: their motion, the break they belong to, and how open their slot is (0 to 1). */
   private val dots = List(3) { SpicyMotion.Dot() }
@@ -196,8 +199,10 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     val lines = lyrics.lines
     val active = CarLyricsTiming.activeLine(lines, position)
     val inBreak = CarLyricsTiming.inBreak(lines, active, position)
-    val focus = CarLyricsTiming.focusLine(lines, active, inBreak)
-    val singing = if (active >= 0 && !inBreak) active else -1
+    // Every line still being sung is lit; the screen stays on the earliest, so
+    // a line ending under the next one stays in view with the next below it.
+    val singing = if (inBreak) emptyList() else CarLyricsTiming.singingLines(lines, position).ifEmpty { if (active >= 0) listOf(active) else emptyList() }
+    val focus = singing.firstOrNull() ?: CarLyricsTiming.focusLine(lines, active, inBreak)
     val breakProgress = CarLyricsTiming.breakProgress(lines, active, inBreak, position)
     val next = lines.getOrNull(active + 1)
     // A seek or a new line: the motion jumps to where it should be instead of springing there.
@@ -205,17 +210,15 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     lastPosition = position
 
     // The sung line's syllables: grow, lift and glow as they are sung (the phone's Spicy motion).
-    val singingBlock = blocks.getOrNull(singing)
-    var fresh = false
-    if (singingBlock !== wordsFor) {
-      wordsFor = singingBlock
-      words = singingBlock?.line?.units?.map { SpicyMotion.Word(it.startMs, it.endMs, it.to - it.from) } ?: emptyList()
-      backgroundWords = singingBlock?.line?.backgroundUnits?.map { SpicyMotion.Word(it.startMs, it.endMs, it.to - it.from) } ?: emptyList()
-      fresh = true
-    }
-    for (word in words + backgroundWords) {
-      word.advance(position, dt.toDouble(), jumped || fresh)
-      if (!word.settled) moving = true
+    motions.keys.retainAll { block -> singing.any { blocks.getOrNull(it) === block } }
+    for (index in singing) {
+      val block = blocks.getOrNull(index) ?: continue
+      var fresh = false
+      val motion = motions.getOrPut(block) { fresh = true; LineMotion(block.line) }
+      for (word in motion.words + motion.background) {
+        word.advance(position, dt.toDouble(), jumped || fresh)
+        if (!word.settled) moving = true
+      }
     }
 
     // A break: three dots that fill one after another, as on the phone.
@@ -286,7 +289,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       val lineStep = if (dt == 0f) 1f else 1f - exp(-dt / (MOVE_SECONDS * lag))
       if (block.y.isNaN() || abs(target - block.y) > (listBottom - listTop) * 3f) block.y = target
       else block.y += (target - block.y) * lineStep
-      val isSinging = i == singing
+      val isSinging = i in singing
       val targetScale = if (isSinging) 1f else INACTIVE_SCALE
       val targetAlpha = if (isSinging) 1f else ((if (i < focus) 0.36f else 0.46f) - 0.06f * (distance - 1)).coerceAtLeast(0.16f)
       val targetBlur = if (isSinging || i == focus) 0f else min(distance * 1.3f, 5f) * density
@@ -315,7 +318,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       canvas.translate(left, top)
       // Scaled from the line's left edge, as the phone does.
       canvas.scale(block.scale, block.scale, 0f, block.height / 2f)
-      if (isSinging) drawSinging(canvas, block, position, edge)
+      val motion = motions[block]
+      if (isSinging && motion != null) drawSinging(canvas, block, motion, position, edge)
       // A tapped line lights up and sharpens until the second tap (or it times out).
       else if (i == marked) drawResting(canvas, block, 0.9f * edge, 0f)
       else drawResting(canvas, block, block.alpha * edge, block.blur)
@@ -332,16 +336,16 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
    * lifting and glowing as it goes; a held syllable does it letter by letter.
    * Its background vocals do the same on their smaller line under it.
    */
-  private fun drawSinging(canvas: Canvas, block: Block, position: Long, edge: Float) {
+  private fun drawSinging(canvas: Canvas, block: Block, motion: LineMotion, position: Long, edge: Float) {
     val line = block.line
     val main = block.pieces ?: piecesOf(block.main, line.text, line.units).also { block.pieces = it }
-    drawVoice(canvas, block.main, line.text, line.units, main, words, position, line.startMs, edge, 1f, SPICY_DARK)
+    drawVoice(canvas, block.main, line.text, line.units, main, motion.words, position, line.startMs, edge, 1f, SPICY_DARK)
     block.background?.let { layout ->
       val pieces = block.backgroundPieces ?: piecesOf(layout, line.background, line.backgroundUnits).also { block.backgroundPieces = it }
       val start = line.backgroundUnits.firstOrNull()?.startMs ?: line.startMs
       canvas.save()
       canvas.translate(0f, block.backgroundTop)
-      drawVoice(canvas, layout, line.background, line.backgroundUnits, pieces, backgroundWords, position, start, edge, BACKGROUND_BRIGHT, BACKGROUND_DARK)
+      drawVoice(canvas, layout, line.background, line.backgroundUnits, pieces, motion.background, position, start, edge, BACKGROUND_BRIGHT, BACKGROUND_DARK)
       canvas.restore()
     }
     block.translation?.let {
@@ -531,7 +535,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     linePaint.textSize = size
     translationPaint.textSize = size * 0.5f
     backgroundPaint.textSize = size * BACKGROUND_SIZE
-    wordsFor = null
+    motions.clear()
     blocks = lyrics.lines.map { line ->
       Block(
         line,

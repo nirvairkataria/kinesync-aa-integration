@@ -131,6 +131,21 @@ class CarLyricsTest {
     assertEquals(0.0, SpicyMotion.dotGroupScale(5950, 0, 6000), 1e-9)
   }
 
+  @Test fun overlappingLinesAreSungTogether() {
+    val lines = CarLyricsData.parse("""
+      {"trackId":"t","timing":"synced","lines":[
+        {"s":0,"e":3000,"t":"First line","tr":"","u":[[0,5,0,1000],[6,10,1000,3000]]},
+        {"s":2500,"e":5000,"t":"Second","tr":"","u":[[0,6,2500,5000]]},
+        {"s":5000,"e":6000,"t":"Third","tr":"","u":[],"bu":[[0,2,5000,6500]],"b":"Oh"}
+      ]}
+    """.trimIndent()).lines
+    assertEquals(listOf(0), CarLyricsTiming.singingLines(lines, 1000))
+    assertEquals("the next line starts before this one ends: both", listOf(0, 1), CarLyricsTiming.singingLines(lines, 2700))
+    assertEquals(listOf(1), CarLyricsTiming.singingLines(lines, 3200))
+    assertEquals("background vocals running on keep a line sung", listOf(2), CarLyricsTiming.singingLines(lines, 6200))
+    assertEquals(6500L, CarLyricsTiming.endOf(lines[2]))
+  }
+
   private companion object {
     const val SCALE_AT_035 = 1.02890625
     const val GLOW_AT_03 = 1.4166666666666665

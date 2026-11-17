@@ -109,6 +109,24 @@ object CarLyricsTiming {
     return positionMs > line.endMs && (next == null || next.startMs - line.endMs >= BREAK_MS)
   }
 
+  /** When a line's singing ends: its end, or its last syllable's (background vocals too) if later. */
+  fun endOf(line: CarLine): Long =
+    maxOf(line.endMs, line.units.maxOfOrNull { it.endMs } ?: 0L, line.backgroundUnits.maxOfOrNull { it.endMs } ?: 0L)
+
+  /**
+   * The lines being sung at `positionMs`, earliest first: every line started
+   * and not yet ended. Usually one; two when a line starts before the one
+   * before it ends (overlapping voices), and the phone lights both.
+   */
+  fun singingLines(lines: List<CarLine>, positionMs: Long): List<Int> {
+    val singing = ArrayList<Int>(2)
+    for (i in lines.indices) {
+      if (lines[i].startMs > positionMs) break
+      if (positionMs < endOf(lines[i])) singing.add(i)
+    }
+    return singing
+  }
+
   /**
    * The line the screen scrolls to: the one being sung or, in a break and
    * before the first line, the one coming up. -1 with no lines.
