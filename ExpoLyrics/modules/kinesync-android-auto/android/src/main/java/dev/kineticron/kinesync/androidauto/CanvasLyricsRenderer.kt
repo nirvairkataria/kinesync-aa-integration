@@ -65,6 +65,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     var node: Any? = null
     /** Its text cut into syllables and the text between them, placed on the layout's lines (built when first sung). */
     var pieces: List<Piece>? = null
+    /** Where it was drawn in the last frame (screen pixels), for taps; NaN when it was not drawn. */
+    var drawnTop = Float.NaN
+    var drawnBottom = Float.NaN
   }
 
   /**
@@ -90,6 +93,15 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   private val dots = List(3) { SpicyMotion.Dot() }
   private var dotsBreak: Pair<Long, Long>? = null
   private var dotsSlot = 0f
+  /** Touch scrolling: how far the finger has moved the lyrics, the fling's speed, and the last touch. */
+  private var userOffset = 0f
+  private var flingVelocity = 0f
+  private var lastTouchMs = 0L
+  /** A tapped line, lit up briefly (the first tap of a double tap). */
+  private var markedLine = -1
+  private var markedAtMs = 0L
+  private var drawnLeft = 0f
+  private var drawnRight = 0f
   private val headerRect = RectF()
 
   override fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, artwork: String, nowMs: Long): Boolean {
@@ -233,6 +245,26 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       offset += blocks[i].height + gap
     }
 
+    // Touch scrolling: the finger moves the lyrics, a fling carries on and slows,
+    // and a few seconds after the last touch they glide back to the song.
+    if (flingVelocity != 0f) {
+      userOffset += flingVelocity * dt
+      flingVelocity *= exp(-dt * 4f)
+      if (abs(flingVelocity) < 30f) flingVelocity = 0f
+      lastTouchMs = nowMs
+    }
+    if (userOffset != 0f && flingVelocity == 0f && nowMs - lastTouchMs > FOLLOW_AFTER_MS) {
+      userOffset += -userOffset * (if (dt == 0f) 1f else 1f - exp(-dt / 0.2f))
+      if (abs(userOffset) < 0.5f) userOffset = 0f
+    }
+    // No further than the first line at the top or the last line at the top.
+    userOffset = userOffset.coerceIn(anchor - targets[blocks.size - 1], max(0f, anchor - targets[0]))
+    if (userOffset != 0f || flingVelocity != 0f) moving = true
+    drawnLeft = area.left.toFloat()
+    drawnRight = area.right.toFloat()
+    val marked = if (nowMs - markedAtMs < MARK_MS) markedLine else -1
+    if (marked >= 0) moving = true
+
     canvas.save()
     canvas.clipRect(area.left.toFloat(), max(listTop - big * 0.2f, area.top.toFloat()), area.right.toFloat(), listBottom)
     // Short: a line leaving at the top is gone by the time it is half out of view.
@@ -261,17 +293,23 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       }
       if (abs(target - block.y) > 0.5f || abs(targetScale - block.scale) > 0.002f || abs(targetAlpha - block.alpha) > 0.01f) moving = true
 
-      val top = block.y
-      val bottom = block.y + block.height
+      val top = block.y + userOffset
+      val bottom = top + block.height
+      block.drawnTop = Float.NaN
+      block.drawnBottom = Float.NaN
       if (bottom < listTop - big || top > listBottom) continue
       // Lines fade out at the top and bottom edges of the list.
       val edge = min(((top - listTop) / fadeTop + 1f).coerceIn(0f, 1f), ((listBottom - bottom) / fadeBottom + 1f).coerceIn(0f, 1f))
       if (edge <= 0f) continue
+      block.drawnTop = max(top, listTop)
+      block.drawnBottom = bottom
       canvas.save()
       canvas.translate(left, top)
       // Scaled from the line's left edge, as the phone does.
       canvas.scale(block.scale, block.scale, 0f, block.height / 2f)
       if (isSinging) drawSinging(canvas, block, position, edge)
+      // A tapped line lights up and sharpens until the second tap (or it times out).
+      else if (i == marked) drawResting(canvas, block, 0.9f * edge, 0f)
       else drawResting(canvas, block, block.alpha * edge, block.blur)
       canvas.restore()
     }
@@ -481,7 +519,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       block.alpha = previous[i].alpha
       block.blur = previous[i].blur
     } else {
+      // A new song: follow it from the start.
       lastFrameMs = 0L
+      follow()
     }
   }
 
@@ -509,6 +549,42 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     canvas.translate(x, y)
     layout.draw(canvas)
     canvas.restore()
+  }
+
+  override fun scrollBy(dy: Float, nowMs: Long) {
+    userOffset += dy
+    flingVelocity = 0f
+    lastTouchMs = nowMs
+  }
+
+  override fun fling(velocityY: Float, nowMs: Long) {
+    flingVelocity = velocityY
+    lastTouchMs = nowMs
+  }
+
+  override fun lineAt(x: Float, y: Float): Int {
+    if (x < drawnLeft || x > drawnRight) return -1
+    // The gap between lines counts as the nearer line.
+    var best = -1
+    var bestDistance = Float.MAX_VALUE
+    for ((i, block) in blocks.withIndex()) {
+      if (block.drawnTop.isNaN()) continue
+      val distance = if (y < block.drawnTop) block.drawnTop - y else if (y > block.drawnBottom) y - block.drawnBottom else 0f
+      if (distance < bestDistance) { best = i; bestDistance = distance }
+    }
+    return if (bestDistance <= linePaint.textSize * 0.4f) best else -1
+  }
+
+  override fun markLine(index: Int, nowMs: Long) {
+    markedLine = index
+    markedAtMs = nowMs
+    lastTouchMs = nowMs
+  }
+
+  override fun follow() {
+    userOffset = 0f
+    flingVelocity = 0f
+    markedLine = -1
   }
 
   override fun release() {
@@ -556,5 +632,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     /** How quickly lines glide to their places, and fade or grow (seconds to cover about two-thirds of the way). */
     const val MOVE_SECONDS = 0.16f
     const val FADE_SECONDS = 0.2f
+    /** After the last touch, the lyrics glide back to the song. */
+    const val FOLLOW_AFTER_MS = 3000L
+    /** A tapped line stays lit this long, waiting for the second tap. */
+    const val MARK_MS = 600L
   }
 }

@@ -19,6 +19,18 @@ interface CarLyricsRenderer {
    */
   fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, artwork: String, nowMs: Long): Boolean
   fun release()
+
+  // Touch on the car screen (optional for a renderer).
+  /** The finger moved the lyrics by `dy` pixels (down is positive). */
+  fun scrollBy(dy: Float, nowMs: Long) {}
+  /** The finger let go moving at `velocityY` pixels a second. */
+  fun fling(velocityY: Float, nowMs: Long) {}
+  /** The lyric line drawn at (x, y) in the last frame, -1 for none. */
+  fun lineAt(x: Float, y: Float): Int = -1
+  /** Highlight a tapped line briefly (the first of a double tap). */
+  fun markLine(index: Int, nowMs: Long) {}
+  /** Stop scrolling and follow the song again (after a jump). */
+  fun follow() {}
 }
 
 /**
@@ -31,6 +43,10 @@ interface CarLyricsRenderer {
  * car screen is a separate display anyway.
  */
 class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallback {
+  /** A line double-tapped: jump the song there. */
+  var onLineDoubleTapped: ((Int) -> Unit)? = null
+  private var lastTapLine = -1
+  private var lastTapAt = 0L
   private val main = Handler(Looper.getMainLooper())
   private var surface: Surface? = null
   private var width = 0
@@ -63,6 +79,40 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   override fun onVisibleAreaChanged(area: Rect) = onMain {
     Log.i(TAG, "Visible area $area on ${width}x$height")
     visibleArea = Rect(area); latestArea = visibleArea; requestFrame()
+  }
+
+  // Touch, as Android Auto passes it to a navigation app's screen (a map's pan and taps).
+  override fun onScroll(distanceX: Float, distanceY: Float) = onMain {
+    // distanceY is how far the content scrolled up: the lyrics follow the finger.
+    renderer.scrollBy(-distanceY, SystemClock.elapsedRealtime())
+    requestFrame()
+  }
+
+  override fun onFling(velocityX: Float, velocityY: Float) = onMain {
+    renderer.fling(velocityY, SystemClock.elapsedRealtime())
+    requestFrame()
+  }
+
+  /**
+   * A tap marks a line; a second tap on it soon after jumps the song there.
+   * Android Auto reports only finished taps (no press length), so a double
+   * tap stands in for a long press against bumps in the road.
+   */
+  override fun onClick(x: Float, y: Float) = onMain {
+    val line = renderer.lineAt(x, y)
+    Log.i(TAG, "Tap at $x,$y on line $line")
+    if (line < 0) return@onMain
+    val now = SystemClock.elapsedRealtime()
+    if (line == lastTapLine && now - lastTapAt <= DOUBLE_TAP_MS) {
+      lastTapLine = -1
+      renderer.follow()
+      onLineDoubleTapped?.invoke(line)
+    } else {
+      lastTapLine = line
+      lastTapAt = now
+      renderer.markLine(line, now)
+    }
+    requestFrame()
   }
 
   override fun onStableAreaChanged(area: Rect) = onMain {
@@ -113,6 +163,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
 
   private companion object {
     const val FRAME_MS = 16L
+    const val DOUBLE_TAP_MS = 600L
     const val TAG = "KineSyncAndroidAuto"
   }
 

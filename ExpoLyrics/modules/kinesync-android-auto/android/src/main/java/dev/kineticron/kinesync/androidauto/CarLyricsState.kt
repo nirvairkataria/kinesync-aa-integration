@@ -68,6 +68,12 @@ object CarLyricsState {
     changed()
   }
 
+  /** After the car seeks: show the new position straight away, before the next snapshot confirms it. */
+  fun previewSeek(positionMs: Long) {
+    playback = playback.copy(positionMs = positionMs, receivedAtMs = SystemClock.elapsedRealtime())
+    changed()
+  }
+
   fun updateArtwork(uri: String) {
     if (uri == artwork) return
     artwork = uri

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.util.Log
 import android.view.KeyEvent
+import androidx.car.app.CarToast
 import android.os.Handler
 import android.os.Looper
 import androidx.car.app.AppManager
@@ -51,7 +52,7 @@ class LyricsSession : Session() {
 class LyricsScreen(carContext: CarContext) : Screen(carContext) {
   // The placeholder renderer. KineSync's Rust renderer replaces it once its
   // Android version is ready: it draws onto any Surface, as this one does.
-  private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext))
+  private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext)).also { it.onLineDoubleTapped = ::jumpToLine }
   private val main = Handler(Looper.getMainLooper())
   /** The play state the play/pause button shows; a change refreshes the buttons. */
   private var shownPlaying: Boolean? = null
@@ -100,7 +101,31 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
       .addAction(button(R.drawable.ic_car_next) { transport("next") })
       .addAction(button(R.drawable.ic_car_text_size) { CarLyricsState.cycleTextSize(carContext) })
       .build()
-    return NavigationTemplate.Builder().setActionStrip(strip).build()
+    return NavigationTemplate.Builder()
+      .setActionStrip(strip)
+      // Listening for pan mode tells Android Auto the screen takes drags (the lyrics scroll).
+      .setPanModeListener { panning -> Log.i(TAG, "Pan mode $panning") }
+      .build()
+  }
+
+  /** A double-tapped line: the song jumps to its start. */
+  private fun jumpToLine(index: Int) {
+    val line = CarLyricsState.lyrics.lines.getOrNull(index) ?: return
+    val target = line.startMs
+    if (CarLyricsState.playback.desktopControls) {
+      CarLyricsState.sendTransport("seek", target)
+      CarLyricsState.previewSeek(target)
+      return
+    }
+    val controller = CarMediaControl.controller(carContext)
+    if (controller == null) {
+      // Media keys cannot seek, and KineSync's web controls are unreliable in the background.
+      CarToast.makeText(carContext, "To jump to a line, allow KineSync notification access on the phone", CarToast.LENGTH_LONG).show()
+      return
+    }
+    controller.transportControls.seekTo(target)
+    CarLyricsState.previewSeek(target)
+    Log.i(TAG, "Jumped to line $index at $target ms")
   }
 
   /**
@@ -112,6 +137,18 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
   private fun transport(command: String) {
     if (CarLyricsState.playback.desktopControls) {
       CarLyricsState.sendTransport(command)
+      return
+    }
+    // Android's media controls when KineSync has notification access (exact
+    // play or pause), media keys otherwise.
+    CarMediaControl.controller(carContext)?.transportControls?.let { controls ->
+      when (command) {
+        "previous" -> controls.skipToPrevious()
+        "next" -> controls.skipToNext()
+        "pause" -> controls.pause()
+        else -> controls.play()
+      }
+      Log.i(TAG, "Car button: $command through media controls")
       return
     }
     val key = when (command) {

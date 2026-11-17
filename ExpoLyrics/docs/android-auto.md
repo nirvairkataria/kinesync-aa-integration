@@ -15,9 +15,20 @@ the buttons, and the lyrics use the rest. In split screen they are left out,
 because the media card beside it shows them. The buttons are previous,
 play/pause, next and text size (four sizes, kept between drives).
 
-With Spotify on the phone the playback buttons are media keys, as a headset's
-buttons are, so they reach Spotify directly even with KineSync in the
-background. With a connected Desktop Bridge they go through KineSync to the PC.
+Swiping scrolls the lyrics, and a few seconds after the last touch they glide
+back to the song. Double-tapping a line jumps the song to it: the first tap
+lights the line up, the second (within 0.6 seconds) jumps. Android Auto
+reports only finished taps, not how long a press lasts, so a double tap stands
+in for a long press. In split screen a tap opens the full screen instead.
+
+With Spotify on the phone, jumping uses Android's media controls, which need
+KineSync's notification access (the same as following the Spotify app).
+Without it a message asks for it, since media keys cannot seek. The playback
+buttons use the media controls too when they can, and media keys otherwise.
+
+Media keys work as a headset's buttons do, so they reach Spotify directly even
+with KineSync in the background. With a connected Desktop Bridge the buttons
+and jumps go through KineSync to the PC.
 
 It does not play audio or navigate. Spotify (or the Desktop Bridge) keeps
 playing, and KineSync's own detection, lyric sources and timing drive the car
