@@ -56,6 +56,24 @@ Only when native code changes (anything the workflow's `paths` list covers:
 `package.json`, `app.json`, `plugins/`, a module's `android/` folder).
 JavaScript changes reach the installed APK as Expo updates.
 
+## Expo updates from the PC
+
+`scripts\publish-update.cmd` publishes this checkout's JavaScript as an Expo
+update, as the "Expo update (development)" workflow does, without Actions
+minutes. KineSync Dev then lists it under Extensions. It loads into an APK
+with the same native code, so build the APK (without `-Complete`) from the same
+checkout: both print their runtime version at the end, and they must match.
+A new APK is needed only when native code changes.
+
+Once:
+
+1. Sign in to Expo on the PC: `npx -y eas-cli@24.8.0 login`.
+2. If the fork's GitHub repository has the variables `EXPO_PROJECT_ID`,
+   `EXPO_OWNER` and `EXPO_SLUG` (Settings, Secrets and variables, Actions,
+   Variables), put them in `%USERPROFILE%\.kinesync\expo.env`, one per line
+   as `NAME=value`. Both scripts read it, so the APK and the updates use the
+   same Expo project. Without them, both use the project in `app.json`.
+
 ## Trying it in Android Auto on the PC
 
 `scripts\android-auto-dhu.cmd` opens Google's Desktop Head Unit with the phone
@@ -70,4 +88,3 @@ dots) choose "Start head unit server", and run the script. It restarts adb,
 forwards port 5277 to the phone and opens the head unit. Options pass through
 to the head unit, for example `scripts\android-auto-dhu.cmd -c config\default_720p.ini`
 for another screen setup from its `config` folder.
-

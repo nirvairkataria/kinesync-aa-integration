@@ -152,6 +152,17 @@ try {
   # A complete build installs as KineSync Dev too, but runs only its own bundled JavaScript.
   $env:KINESYNC_DEV_BUILD = '1'
   $env:KINESYNC_EAS_UPDATES = if ($Complete) { '0' } else { '1' }
+  # The Expo project the APK looks for updates in, the same file publish-update reads
+  # (the fork's GitHub variables EXPO_PROJECT_ID, EXPO_OWNER, EXPO_SLUG); app.json's without it.
+  $expoEnv = Join-Path $env:USERPROFILE '.kinesync\expo.env'
+  if (Test-Path $expoEnv) {
+    foreach ($line in Get-Content $expoEnv) {
+      if ($line -match '^\s*(EXPO_PROJECT_ID|EXPO_OWNER|EXPO_SLUG)\s*=\s*(.*?)\s*$' -and $Matches[2]) {
+        Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+      }
+    }
+    Say "Expo project from $expoEnv"
+  }
   $variant = if ($Complete) { 'Release' } else { 'Debug' }
   if ($Complete) {
     if (-not (Test-Path $Keystore)) { Fail "A complete APK must be signed with the test key, and there is none at $Keystore." }
