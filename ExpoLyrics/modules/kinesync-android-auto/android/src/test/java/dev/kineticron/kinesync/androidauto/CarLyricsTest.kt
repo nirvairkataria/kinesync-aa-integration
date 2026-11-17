@@ -41,7 +41,8 @@ class CarLyricsTest {
     val line = CarLyricsData.parse(lyricsJson).lines[0]
     assertEquals(0.0, CarLyricsTiming.sungCharacters(line, 900), 1e-9)
     assertEquals(2.0, CarLyricsTiming.sungCharacters(line, 1150), 1e-9) // half of "Hold"
-    assertEquals(4.0, CarLyricsTiming.sungCharacters(line, 1300), 1e-9)
+    assertEquals("just before \"Hold\" ends", 3.99, CarLyricsTiming.sungCharacters(line, 1299), 0.01)
+    assertEquals("\"me\" starts as \"Hold\" ends: the space between them lights with it", 5.0, CarLyricsTiming.sungCharacters(line, 1300), 1e-9)
     assertEquals(6.0, CarLyricsTiming.sungCharacters(line, 1400), 1e-9) // half of "me"
     assertEquals(13.0, CarLyricsTiming.sungCharacters(line, 5000), 1e-9)
     val lineTimed = CarLyricsData.parse(lyricsJson).lines[1]
