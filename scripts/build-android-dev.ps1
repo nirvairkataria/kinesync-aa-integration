@@ -6,6 +6,7 @@
 #   scripts\build-android-dev.cmd -Install     ...then install on the phone over USB
 #   scripts\build-android-dev.cmd -NoPull      build what is checked out now
 #   scripts\build-android-dev.cmd -Complete    the JavaScript inside the APK too (no Expo update needed)
+#   scripts\build-android-dev.cmd -Regular     the regular KineSync app, not KineSync Dev (as the GitHub test APK)
 #   scripts\build-android-dev.cmd -Keystore D:\keys\test.keystore
 #
 # The APK is signed with the same test key as the GitHub builds, so it installs
@@ -20,6 +21,10 @@ param(
   # KineSync Dev), so it needs no Expo update or dev server, and uses no GitHub minutes.
   # It runs only that JavaScript: JavaScript changes then need a new build.
   [switch]$Complete,
+  # The regular KineSync app instead of KineSync Dev, built the way the "Android test
+  # APK" workflow does: a release build with the JavaScript inside, signed with the
+  # test key, so it installs over a regular KineSync signed with that key. Implies -Complete.
+  [switch]$Regular,
   [string]$Keystore = (Join-Path $env:USERPROFILE '.kinesync\test.keystore')
 )
 
@@ -163,7 +168,8 @@ try {
 
   # The same build settings as the GitHub workflow: installs as "KineSync Dev" and takes Expo updates.
   # A complete build installs as KineSync Dev too, but runs only its own bundled JavaScript.
-  $env:KINESYNC_DEV_BUILD = '1'
+  if ($Regular) { $Complete = $true }
+  $env:KINESYNC_DEV_BUILD = if ($Regular) { '0' } else { '1' }
   $env:KINESYNC_EAS_UPDATES = if ($Complete) { '0' } else { '1' }
   # The Expo project the APK looks for updates in, the same file publish-update reads
   # (the fork's GitHub variables EXPO_PROJECT_ID, EXPO_OWNER, EXPO_SLUG); app.json's without it.
@@ -179,7 +185,8 @@ try {
   $variant = if ($Complete) { 'Release' } else { 'Debug' }
   if ($Complete) {
     if (-not (Test-Path $Keystore)) { Fail "A complete APK must be signed with the test key, and there is none at $Keystore." }
-    Say 'Complete APK: the JavaScript is bundled inside (a few minutes more).'
+    if ($Regular) { Say 'Regular KineSync (not Dev): a release build with the JavaScript inside (a few minutes more).' }
+    else { Say 'Complete APK: the JavaScript is bundled inside (a few minutes more).' }
   }
 
   Step 'Generating the Android project (expo prebuild)'
@@ -201,7 +208,7 @@ try {
 
   $built = Get-ChildItem "android\app\build\outputs\apk\$($variant.ToLower())\*.apk" | Select-Object -First 1
   if (-not $built) { Fail 'Gradle finished but no APK was found.' }
-  $output = Join-Path $app 'KineSync-Android-dev.apk'
+  $output = Join-Path $app $(if ($Regular) { 'KineSync-Android.apk' } else { 'KineSync-Android-dev.apk' })
 
   Step 'Signing'
   if (Test-Path $Keystore) {
@@ -210,7 +217,7 @@ try {
     $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
     Run $apksigner @('sign', '--ks', $Keystore, '--ks-pass', 'pass:android', '--ks-key-alias', 'kinesync-test', '--out', $output, $built.FullName)
     Run $apksigner @('verify', $output)
-    Say 'Signed with the test key: installs over the GitHub dev builds.'
+    Say $(if ($Regular) { 'Signed with the test key: installs over a regular KineSync signed with it (the GitHub test APK).' } else { 'Signed with the test key: installs over the GitHub dev builds.' })
   } else {
     Copy-Item $built.FullName $output -Force
     Say "No test key at $Keystore." Yellow

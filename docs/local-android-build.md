@@ -45,6 +45,13 @@ Options, from a terminal in the repository:
   installs over KineSync Dev and needs the test key. That APK runs only its own
   JavaScript, so a JavaScript change needs a new build. A normal build
   afterwards goes back to Expo updates.
+- `scripts\build-android-dev.cmd -Regular` builds the regular KineSync app
+  instead of KineSync Dev, as the "Android test APK" workflow does: a release
+  build with the JavaScript inside, signed with the test key, as
+  `ExpoLyrics\KineSync-Android.apk`. It installs over a regular KineSync signed
+  with the test key (check with `adb shell dumpsys package dev.kineticron.KineSync`
+  that its signature matches KineSync Dev's). Android refuses it over a copy
+  signed with another key.
 - `scripts\build-android-dev.cmd -Keystore D:\path\test.keystore` uses a key
   somewhere else.
 

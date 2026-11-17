@@ -148,3 +148,5 @@ website/*.tsbuildinfo
 
 # Local Android builds (scripts/build-android-dev.ps1)
 ExpoLyrics/KineSync-Android-dev.apk
+
+ExpoLyrics/KineSync-Android.apk
