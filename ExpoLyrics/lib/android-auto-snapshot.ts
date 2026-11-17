@@ -1,0 +1,133 @@
+import { lyricTextWithRanges } from '@/lib/active-lyric-line';
+import { detectLyricsTimingMode } from '@/lib/lyrics-timing';
+import type { ConnectionStatus, LyricLine, Track } from '@/types/bridge';
+
+/**
+ * Compact, JSON-safe snapshots of KineSync's playback store for the Android
+ * Auto car screen (modules/kinesync-android-auto). KineSync stays the source
+ * of truth: these only flatten what the phone already shows: the track, the
+ * timing anchor and the lyric lines, with each syllable's place in its line's
+ * text and its timing, so the car can sweep a highlight through the words.
+ */
+export type AndroidAutoInput = {
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  anchorPositionMs: number;
+  anchorMonotonicMs: number;
+  lyrics: LyricLine[];
+  lyricsSource: string;
+  lyricsStatusMessage: string;
+  playbackMode: 'mobile' | 'desktop';
+  connectionStatus: ConnectionStatus;
+  showTranslatedText: boolean;
+};
+
+export type AndroidAutoPlayback = {
+  track: { id: string; title: string; artist: string; durationMs: number } | null;
+  isPlaying: boolean;
+  /** Projected position at the moment the snapshot is built. */
+  positionMs: number;
+  /** What to show when there is nothing to sing (no track, no lyrics yet). */
+  status: string;
+};
+
+export type AndroidAutoLyricLine = {
+  /** Line start/end in milliseconds. */
+  s: number;
+  e: number;
+  /** The line's text, as the phone shows it (background vocals in parentheses after it). */
+  t: string;
+  /** Translation, when KineSync has one and translations are shown. */
+  tr: string;
+  /** Syllables: [first character, end character (exclusive), start ms, end ms] in `t`. Empty: line timing only. */
+  u: [number, number, number, number][];
+  /** A background (ad-lib) line of its own. */
+  bg?: 1;
+};
+
+export type AndroidAutoLyrics = {
+  trackId: string;
+  timing: 'synced' | 'static' | 'none';
+  lines: AndroidAutoLyricLine[];
+};
+
+const cleanText = (text: unknown) => String(text ?? '').replace(/\s+/g, ' ').trim();
+const toMs = (value: unknown) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.round(number)) : 0;
+};
+
+function visibleTrack(input: AndroidAutoInput) {
+  // Same rule as the Live Activity: a disconnected bridge must not show its stale track.
+  return input.playbackMode === 'desktop' && input.connectionStatus !== 'connected' ? null : input.currentTrack;
+}
+
+export function projectPlaybackPosition(input: AndroidAutoInput, nowMonotonicMs: number) {
+  const elapsed = input.isPlaying ? Math.max(0, nowMonotonicMs - input.anchorMonotonicMs) : 0;
+  const position = Math.max(0, input.anchorPositionMs + elapsed);
+  const durationMs = input.currentTrack?.durationMs ?? 0;
+  return durationMs > 0 ? Math.min(position, durationMs) : position;
+}
+
+export function makeAndroidAutoPlayback(input: AndroidAutoInput, nowMonotonicMs: number): AndroidAutoPlayback {
+  const track = visibleTrack(input);
+  const idle = input.playbackMode === 'desktop'
+    ? input.connectionStatus === 'connected' ? 'Waiting for the Desktop Bridge' : 'Desktop Bridge offline'
+    : 'Play a song in Spotify';
+  return {
+    track: track ? { id: String(track.id || ''), title: cleanText(track.title) || 'Unknown title', artist: cleanText(track.artist), durationMs: toMs(track.durationMs) } : null,
+    isPlaying: Boolean(track && input.isPlaying),
+    positionMs: track ? toMs(projectPlaybackPosition(input, nowMonotonicMs)) : 0,
+    status: track ? (input.lyrics.length ? '' : cleanText(input.lyricsStatusMessage) || 'Looking for lyrics…') : idle,
+  };
+}
+
+/** A line's text and its syllables' places in it, as the phone builds them (lyricTextWithRanges). */
+function carLine(line: LyricLine, showTranslation: boolean): AndroidAutoLyricLine {
+  const main = lyricTextWithRanges(line.syllables || []);
+  const units: AndroidAutoLyricLine['u'] = [];
+  (line.syllables || []).forEach((syllable, i) => {
+    const [from, to] = main.ranges[i] ?? [0, 0];
+    if (to > from) units.push([from, to, toMs(syllable.startTime), Math.max(toMs(syllable.startTime), toMs(syllable.endTime))]);
+  });
+  const background = line.backgroundSyllables?.length ? cleanText(lyricTextWithRanges(line.backgroundSyllables).text).replace(/^\((.*)\)$/, '$1') : '';
+  const text = !background ? main.text : main.text ? `${main.text} (${background})` : `(${background})`;
+  return {
+    s: toMs(line.lineStartTime),
+    e: Math.max(toMs(line.lineStartTime), toMs(line.lineEndTime)),
+    t: text,
+    tr: showTranslation ? cleanText(line.translatedText) : '',
+    u: units,
+  };
+}
+
+export function makeAndroidAutoLyrics(input: AndroidAutoInput): AndroidAutoLyrics {
+  const track = visibleTrack(input);
+  if (!track || !input.lyrics.length) return { trackId: track?.id ?? '', timing: 'none', lines: [] };
+  const mode = detectLyricsTimingMode(input.lyrics, input.lyricsSource);
+  return {
+    trackId: track.id,
+    timing: mode === 'static' ? 'static' : 'synced',
+    lines: input.lyrics.map((line) => carLine(line, input.showTranslatedText)),
+  };
+}
+
+export function androidAutoPlaybackChanged(next: AndroidAutoInput, previous: AndroidAutoInput) {
+  return next.currentTrack !== previous.currentTrack ||
+    next.isPlaying !== previous.isPlaying ||
+    next.anchorPositionMs !== previous.anchorPositionMs ||
+    next.anchorMonotonicMs !== previous.anchorMonotonicMs ||
+    next.lyrics !== previous.lyrics ||
+    next.lyricsStatusMessage !== previous.lyricsStatusMessage ||
+    next.playbackMode !== previous.playbackMode ||
+    next.connectionStatus !== previous.connectionStatus;
+}
+
+export function androidAutoLyricsChanged(next: AndroidAutoInput, previous: AndroidAutoInput) {
+  return next.lyrics !== previous.lyrics ||
+    next.lyricsSource !== previous.lyricsSource ||
+    next.showTranslatedText !== previous.showTranslatedText ||
+    next.currentTrack?.id !== previous.currentTrack?.id ||
+    next.playbackMode !== previous.playbackMode ||
+    next.connectionStatus !== previous.connectionStatus;
+}

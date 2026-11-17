@@ -1,3 +1,4 @@
+import { setAndroidAutoTransportHandler } from "@/lib/android-auto";
 import { RustLyricsView } from "@/components/lyrics/rust/rust-lyrics-view";
 import { useSpotifyConnectionStore } from '@/store/spotify-connection-store';
 import { SpotifyConnectionStrip } from '@/components/lyrics/spotify-connection-strip';
@@ -875,6 +876,15 @@ export default function HomeScreen() {
     }
     spotifyBrowserRef.current?.skipPrevious();
   }, [handleSeek]);
+
+  // Android Auto's car screen buttons use the same routes as this screen's own
+  // controls (Desktop Bridge, Spotify app or Spotify browser).
+  useEffect(() => setAndroidAutoTransportHandler({
+    togglePlayPause: handlePlaybackPlayPause,
+    skipNext: handlePlaybackNext,
+    skipPrevious: handlePlaybackPrevious,
+    seekTo: handleSeek,
+  }), [handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious, handleSeek]);
   // The floating lyrics card's controls use these same handlers.
   useEffect(
     () => registerPlayerControls({ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious, seekToLine: handleLyricLinePress }),

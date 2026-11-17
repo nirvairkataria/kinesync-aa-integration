@@ -83,6 +83,8 @@ const mocks = {
   '@/store/playback-store': { usePlaybackStore: callableStore(playback) },
   '@/store/spotify-session-store': { useSpotifySessionStore: callableStore(session) },
   '@/store/player-tour-store': { usePlayerTourStore: { getState: () => tour } },
+  // This fork's Android Auto car screen: no car connected here.
+  '@/lib/android-auto': { isAndroidAutoConnected: () => false, useAndroidAutoStore: selector => selector({ carConnected: false }) },
 };
 const context = { exports: {}, require: name => { assert(name in mocks, name); return mocks[name]; },
   __DEV__: development, console: { debug() {} },

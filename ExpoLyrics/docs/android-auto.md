@@ -1,0 +1,79 @@
+# Android Auto lyrics
+
+KineSync can show the lyrics it is following on the phone on an Android Auto
+car screen, word by word: the line being sung, large, with the highlight
+sweeping through each syllable over its time, the line before and the next
+line around it, the translation under it, and dots in instrumental breaks.
+Play/pause, previous and next sit in the corner.
+
+It does not play audio or navigate. Spotify (or the Desktop Bridge) keeps
+playing, and KineSync's own detection, lyric sources and timing drive the car
+screen.
+
+## Why it is a "navigation" app
+
+Android Auto only lets navigation apps draw their own screen. Media apps get
+Android Auto's fixed layouts, which show plain text and cannot animate. So
+KineSync registers its car screen as a navigation-category car app. Google
+Play would not accept that for a lyrics app, so this is for sideloaded use
+(the test APKs and development builds), with Android Auto's "Unknown sources"
+on.
+
+Opening it takes the screen area a map normally uses. How it gets along with
+Google Maps navigating at the same time is still to be found out in a car.
+
+## Setting it up
+
+1. Install a KineSync build that has it (a development build or test APK from
+   this branch).
+2. Open KineSync on the phone and finish setup (Spotify or the Desktop Bridge).
+3. In the Android Auto settings on the phone: tap **Version** ten times, open
+   ⋮ → **Developer settings**, and turn on **Unknown sources**.
+4. Connect to the car (or the Desktop Head Unit, below), play a song, and open
+   **KineSync Lyrics** from the Android Auto launcher.
+
+To try it without a car, Google's Desktop Head Unit (DHU) runs Android Auto on
+a computer with the phone connected over USB: in Android Auto's developer
+settings choose **Start head unit server**, then run `desktop-head-unit` from
+the Android SDK's `extras/google/auto` folder.
+
+## How it works
+
+```
+Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSON snapshots)
+                                                        │
+                                  modules/kinesync-android-auto (Kotlin)
+                     CarLyricsState ─► KineSyncCarAppService ─► CarLyricsSurface
+                                                                      │
+                                                     CarLyricsRenderer (draws the car screen)
+```
+
+- `lib/android-auto-snapshot.ts` flattens the store: the track, the position
+  projected from KineSync's timing anchor, and each line's text as the phone
+  shows it, with every syllable's place in that text and its start and end.
+- `KineSyncCarAppService` is the car app: a navigation template with the
+  three buttons, which go back to the player screen's own handlers.
+- `CarLyricsSurface` takes the screen Android Auto gives it and runs the frames:
+  every display frame while the song plays and the screen shows, one frame
+  when something changes otherwise. The clock runs natively between snapshots.
+- `CarLyricsRenderer` draws. `CanvasLyricsRenderer` is a placeholder in plain
+  Android drawing. KineSync's Rust renderer draws onto any Android `Surface`,
+  so once its Android version is ready it replaces the placeholder as another
+  `CarLyricsRenderer`, and nothing else changes.
+
+### In the background
+
+Android Auto is usually used with the phone locked. While a car is connected:
+
+- KineSync's native Spotify detector keeps running in the background (it
+  stops there otherwise), and its samples are used.
+- React Native would pause KineSync's JS timers in the background, so the
+  module holds a headless JS task open until the car disconnects.
+
+## Tests
+
+- `npm run test:android-auto`: the snapshots, the manifest (navigation
+  category, surface access) and the wiring.
+- The Kotlin timing logic (`CarLyrics.kt`: the line being sung, breaks, how
+  far into a line the singing is) has unit tests, run by the development
+  build (`android-development-build.yml`).

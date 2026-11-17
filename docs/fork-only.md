@@ -46,3 +46,16 @@ pull requests, phone first. Each lives in its own commits on this branch.
 
 To build either from this branch, cherry-pick its commit(s) onto a branch
 from upstream's main, in that order.
+
+## Android Auto car screen
+
+Fork-only, for sideloaded use: it registers as a navigation-category car app
+so it may draw the lyrics, which Google Play would not accept for a lyrics
+app. Leave it out of pull requests to Kineticron/KineSync:
+`ExpoLyrics/modules/kinesync-android-auto/`, `ExpoLyrics/lib/android-auto.ts`,
+`ExpoLyrics/lib/android-auto-snapshot.ts`, `ExpoLyrics/scripts/check-android-auto.mjs`,
+`ExpoLyrics/docs/android-auto.md`, their hooks in `ExpoLyrics/app/(tabs)/index.tsx`,
+`ExpoLyrics/providers/bridge-provider.tsx` and
+`ExpoLyrics/components/lyrics/spotify-native-detector.tsx`, the
+`test:android-auto` script and the unit-test task in
+`.github/workflows/android-development-build.yml`.

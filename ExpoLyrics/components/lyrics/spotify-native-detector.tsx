@@ -1,4 +1,5 @@
 import { useSpotifyConnectionStore } from '@/store/spotify-connection-store';
+import { isAndroidAutoConnected, useAndroidAutoStore } from '@/lib/android-auto';
 import { subscribeSpotifyReachability } from '@/lib/spotify-detector/reachability';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, Button, Platform, Share, StyleSheet, Text, View } from 'react-native';
@@ -63,7 +64,9 @@ export const SpotifyNativeDetector = forwardRef<SpotifyBrowserFallbackHandle>(fu
     ready: () => callbacks.current.ready(),
   });
   const detector = detectorRef.current;
-  const canIngest = useCallback(() => AppState.currentState !== 'background' && mounted.current && !usePlayerTourStore.getState().active && !usePlayerTourStore.getState().pending && !useSpotifySessionStore.getState().loggedOut &&
+  /** Android Auto connected: detection keeps running in the background (lib/android-auto.ts). */
+  const carConnected = useAndroidAutoStore((state) => state.carConnected);
+  const canIngest = useCallback(() => (AppState.currentState !== 'background' || isAndroidAutoConnected()) && mounted.current && !usePlayerTourStore.getState().active && !usePlayerTourStore.getState().pending && !useSpotifySessionStore.getState().loggedOut &&
     usePlaybackStore.getState().playbackMode === 'mobile' && usePlaybackStore.getState().connectionStatus !== 'connected', []);
   const publish = (s: Sample, stage: 'sample-publish' | 'metadata-publish' = 'sample-publish') => {
     if (!canIngest()) return;
@@ -222,7 +225,9 @@ export const SpotifyNativeDetector = forwardRef<SpotifyBrowserFallbackHandle>(fu
   useEffect(() => {
     if (loggedOut) { detector.clear(); enrichmentRun.current++; metadataAttempts.current.clear(); metadataPending.current = ''; lastSample.current = null; enriched.current.clear(); }
     const update = () => {
-      const enabled = mobile && !loggedOut && AppState.currentState !== 'background';
+      // While Android Auto is connected the phone is usually in the background,
+      // and the car screen still needs the song: detection keeps running then.
+      const enabled = mobile && !loggedOut && (AppState.currentState !== 'background' || isAndroidAutoConnected());
       logDevelopmentLifecycle('observation-policy', { next: AppState.currentState, enabled, mobile, loggedOut });
       detector.setEnabled(enabled);
     };
@@ -234,11 +239,11 @@ export const SpotifyNativeDetector = forwardRef<SpotifyBrowserFallbackHandle>(fu
       logDevelopmentLifecycle('app-state', { previous, next });
       previous = next;
       detector.setActivity(next === 'active' ? 'active' : next === 'background' ? 'background' : 'inactive');
-      if (next === 'background') detector.setEnabled(false);
+      if (next === 'background') { if (!isAndroidAutoConnected()) detector.setEnabled(false); }
       else if (next === 'active') update();
     });
     return () => { sub.remove(); unsubscribeNetwork(); detector.setEnabled(false); };
-  }, [detector, mobile, loggedOut]);
+  }, [detector, mobile, loggedOut, carConnected]);
 
   const showWebView = loggingOut || (!loggedOut && bootstrapAllowed && (browserOpen || (mobile && sessionNeeded)));
   useEffect(() => {

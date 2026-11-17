@@ -1,0 +1,68 @@
+// Android Auto car screen: the snapshots KineSync's JS sends it, and the
+// pieces that make Android Auto list it and let it draw (Kotlin is checked
+// by its own unit tests when the Android build runs).
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const bundled = await build({ entryPoints: [path.join(root, 'lib/android-auto-snapshot.ts')], bundle: true, format: 'esm', platform: 'node',
+  write: false, logLevel: 'silent', alias: { '@': root } });
+const A = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
+
+const track = { id: 't1', title: 'Night Drive', artist: 'Test Artist', durationMs: 180000 };
+const syllables = (start, parts) => parts.map(([text, s, e, isPartOfWord]) => ({ text, startTime: start + s, endTime: start + e, ...(isPartOfWord != null ? { isPartOfWord } : {}) }));
+const lyrics = [
+  { lineStartTime: 1000, lineEndTime: 2000, syllables: syllables(1000, [['Hold ', 0, 300], ['me ', 300, 500], ['close', 500, 1000]]), translatedText: 'Tiens-moi' },
+  { lineStartTime: 2000, lineEndTime: 3000, syllables: syllables(2000, [['beau', 0, 200, true], ['ti', 200, 400, true], ['ful', 400, 900, false]]),
+    backgroundSyllables: syllables(2500, [['(yeah)', 0, 300]]) },
+];
+const input = { currentTrack: track, isPlaying: true, anchorPositionMs: 1000, anchorMonotonicMs: 5000, lyrics, lyricsSource: 'spicy-lyrics-syllable',
+  lyricsStatusMessage: '', playbackMode: 'mobile', connectionStatus: 'disconnected', showTranslatedText: true };
+
+// Lyrics: the phone's text, each syllable's place in it and its time.
+const car = A.makeAndroidAutoLyrics(input);
+assert.equal(car.timing, 'synced');
+assert.equal(car.lines[0].t, 'Hold me close');
+assert.deepEqual(car.lines[0].u, [[0, 4, 1000, 1300], [5, 7, 1300, 1500], [8, 13, 1500, 2000]], 'ranges cover letters, not spaces');
+assert.equal(car.lines[0].tr, 'Tiens-moi');
+assert.equal(car.lines[1].t, 'beautiful (yeah)', 'syllables of one word join; background vocals after, in parentheses');
+assert.deepEqual(car.lines[1].u.map(([from, to]) => car.lines[1].t.slice(from, to)), ['beau', 'ti', 'ful']);
+assert.equal(A.makeAndroidAutoLyrics({ ...input, showTranslatedText: false }).lines[0].tr, '', 'translations only when shown on the phone');
+
+// Playback: the position projected to now, and what to show with nothing to sing.
+const playback = A.makeAndroidAutoPlayback(input, 5600);
+assert.deepEqual([playback.track.title, playback.isPlaying, playback.positionMs, playback.status], ['Night Drive', true, 1600, '']);
+assert.equal(A.makeAndroidAutoPlayback({ ...input, isPlaying: false }, 9000).positionMs, 1000, 'paused: the clock stands still');
+assert.equal(A.makeAndroidAutoPlayback({ ...input, lyrics: [], lyricsStatusMessage: '' }, 5000).status, 'Looking for lyrics…');
+const offline = { ...input, playbackMode: 'desktop', connectionStatus: 'disconnected' };
+assert.equal(A.makeAndroidAutoPlayback(offline, 5000).track, null, 'a disconnected Desktop Bridge shows no stale track');
+assert.equal(A.makeAndroidAutoPlayback(offline, 5000).status, 'Desktop Bridge offline');
+assert.equal(A.makeAndroidAutoLyrics(offline).lines.length, 0);
+assert.equal(A.androidAutoPlaybackChanged({ ...input, anchorPositionMs: 2000 }, input), true);
+assert.equal(A.androidAutoLyricsChanged({ ...input, anchorPositionMs: 2000 }, input), false, 'the position alone does not resend the lyrics');
+
+// Android Auto lists it, and lets it draw: a navigation-category car app with surface access.
+const manifest = read('modules/kinesync-android-auto/android/src/main/AndroidManifest.xml');
+assert.match(manifest, /<action android:name="androidx\.car\.app\.CarAppService" \/>\s+<category android:name="androidx\.car\.app\.category\.NAVIGATION" \/>/);
+for (const permission of ['androidx.car.app.NAVIGATION_TEMPLATES', 'androidx.car.app.ACCESS_SURFACE']) assert.ok(manifest.includes(permission), permission);
+assert.match(read('modules/kinesync-android-auto/android/src/main/res/xml/kinesync_automotive_app_desc.xml'), /<uses name="template" \/>/);
+const kotlin = (file) => read(`modules/kinesync-android-auto/android/src/main/java/dev/kineticron/kinesync/androidauto/${file}`);
+assert.match(kotlin('KineSyncCarAppService.kt'), /HostValidator\.ALLOW_ALL_HOSTS_VALIDATOR/, 'the Desktop Head Unit and any car');
+assert.match(kotlin('KineSyncCarAppService.kt'), /getCarService\(AppManager::class\.java\)\.setSurfaceCallback\(surface\)/);
+assert.match(kotlin('KineSyncCarAppService.kt'), /CarLyricsSurface\(CanvasLyricsRenderer\(carContext\)\)/, 'the placeholder renderer, behind CarLyricsRenderer');
+assert.match(kotlin('CarLyricsSurface.kt'), /if \(again\) requestFrame\(\)/, 'frames only while needed');
+assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation "androidx\.car\.app:app:1\.4\.0"/);
+
+// Wiring: the store goes to the car, the car's buttons to the player's own handlers, and detection runs in the background while a car is connected.
+assert.match(read('providers/bridge-provider.tsx'), /useEffect\(startAndroidAutoSync, \[\]\);/);
+assert.match(read('app/(tabs)/index.tsx'), /setAndroidAutoTransportHandler\(\{\s+togglePlayPause: handlePlaybackPlayPause,/);
+const detector = read('components/lyrics/spotify-native-detector.tsx');
+assert.match(detector, /\(AppState\.currentState !== 'background' \|\| isAndroidAutoConnected\(\)\)/);
+assert.match(detector, /if \(next === 'background'\) \{ if \(!isAndroidAutoConnected\(\)\) detector\.setEnabled\(false\); \}/);
+
+console.log('Android Auto checks passed: lyrics with syllable ranges, projected playback, offline bridge, navigation-category car app with surface access, wiring and background detection.');
