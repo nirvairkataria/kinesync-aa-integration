@@ -37,21 +37,31 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var height = 0
   private var visibleArea: Rect? = null
   private var stableArea: Rect? = null
+  private var latestArea: Rect? = null
   private var visible = false
   private var scheduled = false
   private var lastFrameAt = 0L
   private val frame = Runnable { doFrame() }
 
   override fun onSurfaceAvailable(container: SurfaceContainer) = onMain {
+    // A new size (split screen to full screen and back): the old areas no longer
+    // fit it, so draw on the whole surface until Android Auto sends new ones.
+    if (container.width != width || container.height != height) {
+      visibleArea = null
+      stableArea = null
+      latestArea = null
+    }
     surface = container.surface
     width = container.width
     height = container.height
     requestFrame()
   }
 
-  override fun onVisibleAreaChanged(area: Rect) = onMain { visibleArea = Rect(area); requestFrame() }
+  // Android Auto can send the visible area well after the stable one when the
+  // screen switches between split and full screen, so the latest of the two is used.
+  override fun onVisibleAreaChanged(area: Rect) = onMain { visibleArea = Rect(area); latestArea = visibleArea; requestFrame() }
 
-  override fun onStableAreaChanged(area: Rect) = onMain { stableArea = Rect(area); requestFrame() }
+  override fun onStableAreaChanged(area: Rect) = onMain { stableArea = Rect(area); latestArea = stableArea; requestFrame() }
 
   override fun onSurfaceDestroyed(container: SurfaceContainer) = onMain {
     surface = null
@@ -75,7 +85,9 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     val target = surface ?: return
     if (!visible || width <= 0 || height <= 0) return
     lastFrameAt = SystemClock.uptimeMillis()
-    val area = visibleArea ?: stableArea ?: Rect(0, 0, width, height)
+    val whole = Rect(0, 0, width, height)
+    // An area that does not fit the surface is from its previous size.
+    val area = listOfNotNull(latestArea, visibleArea, stableArea).firstOrNull { !it.isEmpty && whole.contains(it) } ?: whole
     val again = try {
       renderer.draw(target, width, height, area, CarLyricsState.lyrics, CarLyricsState.playback, CarLyricsState.artwork, SystemClock.elapsedRealtime())
     } catch (error: Exception) {

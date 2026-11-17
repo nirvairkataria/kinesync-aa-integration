@@ -84,4 +84,52 @@ class CarLyricsTest {
     assertTrue("its neighbours light up", (blurred[11] and 255) > 0)
     assertEquals("opaque", 0xFF, blurred[0] ushr 24)
   }
+
+  @Test fun theMotionCurvesMatchThePhones() {
+    // Values from the app's own curves (cubic-spline, as reference-motion.ts builds them).
+    assertEquals(0.95, SpicyMotion.SCALE.at(0.0), 1e-9)
+    assertEquals(1.0505, SpicyMotion.SCALE.at(0.7), 1e-9)
+    assertEquals(SCALE_AT_035, SpicyMotion.SCALE.at(0.35), 1e-9)
+    assertEquals(GLOW_AT_03, SpicyMotion.GLOW.at(0.3), 1e-9)
+  }
+
+  @Test fun aSyllableGrowsLiftsAndSettlesAsItIsSung() {
+    val word = SpicyMotion.Word(1000, 1400, 4)
+    assertFalse("short syllables move as one", word.emphasized)
+    word.advance(900, 0.0, snap = true)
+    assertEquals("before: small and dim", 0.95, word.motion.scale.p, 1e-9)
+    assertEquals(-0.2, word.motion.fill, 1e-9)
+    var t = 900L
+    while (t < 5000) { t += 16; word.advance(t, 0.016, snap = false) }
+    assertEquals("after: full size", 1.0, word.motion.scale.p, 1e-3)
+    assertEquals("and lit", 1.0, word.motion.fill, 1e-9)
+    assertTrue(word.settled)
+  }
+
+  @Test fun aHeldSyllableIsSungLetterByLetter() {
+    val word = SpicyMotion.Word(0, 2000, 4)
+    assertTrue(word.emphasized)
+    word.advance(500, 0.0, snap = true)
+    // 1750 ms over 4 letters: at 500 ms the second letter is being sung.
+    assertEquals(1.0, word.letters[0].fill, 1e-9)
+    assertTrue(word.letters[1].fill > -0.2 && word.letters[1].fill < 1.0)
+    assertEquals(-0.2, word.letters[3].fill, 1e-9)
+    assertTrue("the sung letter grows most", word.letters[1].scale.p > word.letters[3].scale.p)
+  }
+
+  @Test fun theBreakDotsComeAndGoLikeThePhones() {
+    val timing = SpicyMotion.dotTiming(0, 6000)
+    assertEquals(3, timing.size)
+    assertEquals(0L, timing[0].first)
+    assertEquals(timing[0].second, timing[1].first)
+    assertEquals(0.0, SpicyMotion.dotGroupScale(-1, 0, 6000), 1e-9)
+    assertEquals(1.0, SpicyMotion.dotGroupScale(3000, 0, 6000), 1e-9)
+    assertTrue("swells before it goes", SpicyMotion.dotGroupScale(5500 + 220, 0, 6000) > 1.0)
+    assertEquals(0.0, SpicyMotion.dotGroupScale(5950, 0, 6000), 1e-9)
+  }
+
+  private companion object {
+    const val SCALE_AT_035 = 1.02890625
+    const val GLOW_AT_03 = 1.4166666666666665
+  }
 }

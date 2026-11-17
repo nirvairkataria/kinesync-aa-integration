@@ -50,18 +50,12 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
   // Android version is ready: it draws onto any Surface, as this one does.
   private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext))
   private val main = Handler(Looper.getMainLooper())
-  /** The play state the buttons show; a change refreshes them. */
-  private var shownPlaying: Boolean? = null
-  private val onChange: () -> Unit = {
-    main.post {
-      surface.requestFrame()
-      if (CarLyricsState.playback.playing != shownPlaying) invalidate()
-    }
-  }
+  private val onChange: () -> Unit = { main.post { surface.requestFrame() } }
 
   init {
     lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onCreate(owner: LifecycleOwner) {
+        CarLyricsState.loadTextSize(carContext)
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(surface)
         CarLyricsState.addListener(onChange)
       }
@@ -74,13 +68,11 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
     })
   }
 
+  // Android Auto's own media bar has play/pause and skip, so the screen keeps
+  // only the one button a navigation screen must have: the text size.
   override fun onGetTemplate(): Template {
-    val playing = CarLyricsState.playback.playing
-    shownPlaying = playing
     val strip = ActionStrip.Builder()
-      .addAction(button(R.drawable.ic_car_previous) { CarLyricsState.sendTransport("previous") })
-      .addAction(button(if (playing) R.drawable.ic_car_pause else R.drawable.ic_car_play) { CarLyricsState.sendTransport("toggle") })
-      .addAction(button(R.drawable.ic_car_next) { CarLyricsState.sendTransport("next") })
+      .addAction(button(R.drawable.ic_car_text_size) { CarLyricsState.cycleTextSize(carContext) })
       .build()
     return NavigationTemplate.Builder().setActionStrip(strip).build()
   }

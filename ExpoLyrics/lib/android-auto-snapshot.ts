@@ -83,16 +83,38 @@ export function makeAndroidAutoPlayback(input: AndroidAutoInput, nowMonotonicMs:
   };
 }
 
-/** A line's text and its syllables' places in it, as the phone builds them (lyricTextWithRanges). */
+/**
+ * A line's text and its syllables' places in it, as the phone builds them
+ * (lyricTextWithRanges). Background vocals follow in parentheses, with their
+ * own syllables, so the car animates them too.
+ */
 function carLine(line: LyricLine, showTranslation: boolean): AndroidAutoLyricLine {
   const main = lyricTextWithRanges(line.syllables || []);
   const units: AndroidAutoLyricLine['u'] = [];
-  (line.syllables || []).forEach((syllable, i) => {
-    const [from, to] = main.ranges[i] ?? [0, 0];
-    if (to > from) units.push([from, to, toMs(syllable.startTime), Math.max(toMs(syllable.startTime), toMs(syllable.endTime))]);
-  });
-  const background = line.backgroundSyllables?.length ? cleanText(lyricTextWithRanges(line.backgroundSyllables).text).replace(/^\((.*)\)$/, '$1') : '';
-  const text = !background ? main.text : main.text ? `${main.text} (${background})` : `(${background})`;
+  const addUnits = (syllables: LyricLine['syllables'], ranges: [number, number][], offset: number, limit: number) => {
+    (syllables || []).forEach((syllable, i) => {
+      const [from, to] = ranges[i] ?? [0, 0];
+      const start = Math.min(limit, from) + offset;
+      const end = Math.min(limit, to) + offset;
+      if (end > start) units.push([start, end, toMs(syllable.startTime), Math.max(toMs(syllable.startTime), toMs(syllable.endTime))]);
+    });
+  };
+  addUnits(line.syllables, main.ranges, 0, main.text.length);
+
+  let text = main.text;
+  if (line.backgroundSyllables?.length) {
+    const background = lyricTextWithRanges(line.backgroundSyllables);
+    // Its own parentheses, if it has them, are replaced by the line's.
+    const wrapped = /^\(.*\)$/.test(background.text);
+    const inner = wrapped ? background.text.slice(1, -1) : background.text;
+    const ranges = background.ranges.map(([from, to]): [number, number] => wrapped ? [Math.max(0, from - 1), Math.max(0, to - 1)] : [from, to]);
+    if (inner.trim()) {
+      const prefix = text ? `${text} (` : '(';
+      addUnits(line.backgroundSyllables, ranges, prefix.length, inner.length);
+      text = `${prefix}${inner})`;
+    }
+  }
+  units.sort((a, b) => a[0] - b[0] || a[2] - b[2]);
   return {
     s: toMs(line.lineStartTime),
     e: Math.max(toMs(line.lineStartTime), toMs(line.lineEndTime)),

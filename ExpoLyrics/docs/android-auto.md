@@ -1,14 +1,19 @@
 # Android Auto lyrics
 
 KineSync can show the lyrics it is following on the phone on an Android Auto
-car screen, word by word, styled like the phone: the song's cover blurred and
-slowly moving behind everything, the cover, title and artist at the top, and
-the song's lines in a column that glides up as the song goes. The line being
-sung is full size, with a soft-edged highlight sweeping through each syllable
-over its time. The other lines are smaller, dimmer and (on Android 12 and
-later) blurred the further away they are. Translations sit under their lines,
-and dots fill up through instrumental breaks. Play/pause, previous and next
-sit in the corner.
+car screen, word by word, animated like the phone's Spicy style: the song's
+cover blurred and slowly moving behind everything, and the song's lines in a
+column that glides up as the song goes. On the sung line each syllable fills
+from dim to bright with a soft edge, growing, lifting and glowing as it is
+sung, and a held syllable does it letter by letter. The other lines are
+smaller, dimmer and (on Android 12 and later) blurred the further away they
+are. Dots fill one after another through instrumental breaks, then swell and
+shrink away before the next line.
+
+On the whole screen the cover, title and artist sit at the top. In split
+screen they are left out, because the media card beside it shows them. The one
+button in the corner changes the text size (four sizes, kept between drives).
+Android Auto's own media bar has play/pause and skip.
 
 It does not play audio or navigate. Spotify (or the Desktop Bridge) keeps
 playing, and KineSync's own detection, lyric sources and timing drive the car
@@ -57,14 +62,16 @@ Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSO
   shows it, with every syllable's place in that text and its start and end.
   The cover art goes over on its own, only when it changes, because an inline
   image can be large.
-- `KineSyncCarAppService` is the car app: a navigation template with the
-  three buttons, which go back to the player screen's own handlers.
+- `KineSyncCarAppService` is the car app: a navigation template with the text
+  size button (a navigation screen must have at least one).
 - `CarLyricsSurface` takes the screen Android Auto gives it and runs the frames:
   every display frame while the song plays and the screen shows, one frame
   when something changes otherwise. The clock runs natively between snapshots.
 - `CarLyricsRenderer` draws. `CanvasLyricsRenderer` is a placeholder in plain
   Android drawing that comes close to the phone's look, with `CarArtwork` for
-  the blurred cover and the phone's SF Pro Display font from `assets/fonts`. KineSync's Rust renderer draws onto any Android `Surface`,
+  the blurred cover, the phone's SF Pro Display font from `assets/fonts`, and
+  `SpicyMotion`, a port of the phone's Spicy word and dot motion (the same
+  curves, springs and constants as `components/lyrics/native/`). KineSync's Rust renderer draws onto any Android `Surface`,
   so once its Android version is ready it replaces the placeholder as another
   `CarLyricsRenderer`, and nothing else changes.
 

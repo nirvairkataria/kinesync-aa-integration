@@ -20,9 +20,7 @@ import android.view.Surface
 import androidx.annotation.RequiresApi
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * The placeholder car renderer, drawn to look like KineSync's lyrics on the
@@ -64,6 +62,18 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     var blur = 0f
     /** The line recorded once for drawing blurred (Android 12 and later). */
     var node: Any? = null
+    /** Its text cut into syllables and the text between them, placed on the layout's lines (built when first sung). */
+    var pieces: List<Piece>? = null
+  }
+
+  /**
+   * A run of a line's text on one layout line: a syllable (`unit` >= 0), or
+   * text between syllables (`unit` -1), which lights up with the syllable
+   * before it (`after`, -1 for none: with the line).
+   */
+  private class Piece(val unit: Int, val after: Int, val start: Int, val end: Int, val x0: Float, val x1: Float, val baseline: Float) {
+    /** Each letter's left edge, then the right edge of the last (for syllables sung letter by letter). */
+    var letterX: FloatArray? = null
   }
 
   private var blocks: List<Block> = emptyList()
@@ -71,7 +81,14 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   private var lastFrameMs = 0L
   /** Time that runs while the song plays: turns the background. */
   private var clockMs = 0.0
-  private var dotsAlpha = 0f
+  /** The sung line's syllables' motion, and the song time it was last advanced to. */
+  private var wordsFor: Block? = null
+  private var words: List<SpicyMotion.Word> = emptyList()
+  private var lastPosition = -1L
+  /** The break dots: their motion, the break they belong to, and how open their slot is (0 to 1). */
+  private val dots = List(3) { SpicyMotion.Dot() }
+  private var dotsBreak: Pair<Long, Long>? = null
+  private var dotsSlot = 0f
   private val headerRect = RectF()
 
   override fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, artwork: String, nowMs: Long): Boolean {
@@ -94,18 +111,22 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     artwork.drawBackground(canvas, width, height, clockMs, nowMs)
     var moving = artwork.fading(nowMs)
 
+    // Split screen (a card beside the media card) or the whole screen.
+    val compact = area.width() < area.height() * 1.45f
     val margin = (area.width() * 0.045f).coerceAtLeast(12 * density)
     val left = area.left + margin
     val textWidth = (area.width() - 2 * margin).toInt().coerceAtLeast(1)
-    // Sized to the car screen: large enough to read at a glance.
-    val big = min(area.height() * 0.105f, area.width() * 0.06f).coerceAtLeast(18 * density)
-    val tiny = big * 0.45f
+    // Sized to read at a glance in the car, times the size picked with the car's text size button.
+    val base = min(area.height() * 0.15f, area.width() * (if (compact) 0.085f else 0.075f))
+    val big = (base * CarLyricsState.textScale).coerceAtLeast(18 * density)
+    val tiny = base * 0.4f
 
-    // The song at the top: its cover, title and artist, as on the phone.
+    // The song at the top on the whole screen: its cover, title and artist, as
+    // on the phone. Split screen leaves it out: the media card beside it has it.
     val headerTop = area.top + margin * 0.6f
     var listTop = headerTop
-    if (playback.hasTrack) {
-      val cover = big * 1.45f
+    if (playback.hasTrack && !compact) {
+      val cover = tiny * 3.2f
       headerRect.set(left, headerTop, left + cover, headerTop + cover)
       val hasCover = artwork.drawCover(canvas, headerRect, cover * 0.14f, nowMs)
       val textLeft = if (hasCover) left + cover + big * 0.35f else left
@@ -124,7 +145,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
         artistPaint.alpha = 170
         drawLayout(canvas, artist, textLeft, y)
       }
-      listTop = headerTop + blockHeight + big * 0.45f
+      listTop = headerTop + blockHeight + big * 0.3f
     }
     val listBottom = area.bottom.toFloat()
 
@@ -151,21 +172,47 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     val singing = if (active >= 0 && !inBreak) active else -1
     val breakProgress = CarLyricsTiming.breakProgress(lines, active, inBreak, position)
     val next = lines.getOrNull(active + 1)
-    val showDots = breakProgress != null && next != null && next.startMs - position > DOTS_EXIT_MS
+    // A seek or a new line: the motion jumps to where it should be instead of springing there.
+    val jumped = lastPosition < 0 || position < lastPosition - 50 || abs(position - lastPosition) > 1000
+    lastPosition = position
 
-    // The line in focus sits a third of the way down; the lines before it fill the space above.
-    val anchor = listTop + (listBottom - listTop) * 0.3f
-    val gap = big * 0.5f
-    val dotsSpace = big * 1.1f
+    // The sung line's syllables: grow, lift and glow as they are sung (the phone's Spicy motion).
+    val singingBlock = blocks.getOrNull(singing)
+    var fresh = false
+    if (singingBlock !== wordsFor) {
+      wordsFor = singingBlock
+      words = singingBlock?.line?.units?.map { SpicyMotion.Word(it.startMs, it.endMs, it.to - it.from) } ?: emptyList()
+      fresh = true
+    }
+    for (word in words) {
+      word.advance(position, dt.toDouble(), jumped || fresh)
+      if (!word.settled) moving = true
+    }
+
+    // A break: three dots that fill one after another, as on the phone.
+    val breakSpan = if (breakProgress != null && next != null) (if (active < 0) 0L else lines[active].endMs) to next.startMs else null
+    if (breakSpan != null && breakSpan != dotsBreak) dotsBreak = breakSpan
+    val shownBreak = dotsBreak
+    val dotsOpen = breakSpan != null && position < breakSpan.second - 500
     val fadeStep = 1f - exp(-dt / FADE_SECONDS)
-    dotsAlpha += ((if (showDots) 1f else 0f) - dotsAlpha) * (if (dt == 0f) 1f else fadeStep)
-    if (abs(dotsAlpha - (if (showDots) 1f else 0f)) > 0.01f) moving = true
+    dotsSlot += ((if (dotsOpen) 1f else 0f) - dotsSlot) * (if (dt == 0f) 1f else 1f - exp(-dt / 0.13f))
+    if (abs(dotsSlot - (if (dotsOpen) 1f else 0f)) > 0.005f) moving = true
+    if (shownBreak != null) {
+      SpicyMotion.dotTiming(shownBreak.first, shownBreak.second).forEachIndexed { i, (start, end) ->
+        dots[i].advance(position, start, end, dt.toDouble(), jumped)
+      }
+    }
+
+    // The line in focus sits a quarter of the way down; the line before it fills the space above.
+    val anchor = listTop + (listBottom - listTop) * 0.25f
+    val gap = big * 0.45f
+    val dotsSpace = big * 1.0f
 
     // Where each line should be: stacked from the one in focus, room for the dots above it in a break.
     var offset = 0f
     val focusBlock = blocks[focus]
     val targets = FloatArray(blocks.size)
-    targets[focus] = anchor + dotsSpace * dotsAlpha
+    targets[focus] = anchor + dotsSpace * dotsSlot
     for (i in focus - 1 downTo 0) {
       offset -= blocks[i].height + gap
       targets[i] = anchor + offset
@@ -213,48 +260,66 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       canvas.translate(left, top)
       // Scaled from the line's left edge, as the phone does.
       canvas.scale(block.scale, block.scale, 0f, block.height / 2f)
-      if (isSinging) drawSinging(canvas, block, position, big, edge)
+      if (isSinging) drawSinging(canvas, block, position, edge)
       else drawResting(canvas, block, block.alpha * edge, block.blur)
       canvas.restore()
     }
-    if (dotsAlpha > 0.01f) drawDots(canvas, left, targets[focus] - dotsSpace * 0.55f, big, breakProgress ?: 1.0, dotsAlpha)
+    if (shownBreak != null && dotsSlot > 0.01f) drawDots(canvas, left, anchor + dotsSpace * dotsSlot * 0.42f, big, position, shownBreak)
     canvas.restore()
     return moving
   }
 
-  /** The line being sung: dim, with its sung part lit, fading into the unsung part over a short feather. */
-  private fun drawSinging(canvas: Canvas, block: Block, position: Long, big: Float, edge: Float) {
+  /**
+   * The line being sung, as the phone's Spicy style draws it: each syllable
+   * fills from dim to bright with a short soft edge over its time, growing,
+   * lifting and glowing as it goes; a held syllable does it letter by letter.
+   */
+  private fun drawSinging(canvas: Canvas, block: Block, position: Long, edge: Float) {
     val layout = block.main
-    linePaint.shader = null
-    linePaint.alpha = (UNSUNG_ALPHA * 255 * edge).toInt()
-    layout.draw(canvas)
-    val sung = CarLyricsTiming.sungCharacters(block.line, position)
-    val feather = big * 0.55f
-    linePaint.alpha = (255 * edge).toInt()
-    for (l in 0 until layout.lineCount) {
-      val start = layout.getLineStart(l)
-      val end = layout.getLineVisibleEnd(l)
-      if (sung <= start) break
-      val lineLeft = layout.getLineLeft(l)
-      val lineRight = layout.getLineRight(l)
-      if (sung >= end) {
+    val text = block.line.text
+    val size = linePaint.textSize
+    val glowScale = size / 40f
+    val bright = Color.argb((255 * edge).toInt(), 255, 255, 255)
+    val dark = Color.argb((255 * SPICY_DARK * edge).toInt(), 255, 255, 255)
+    linePaint.alpha = 255
+    for (piece in piecesOf(block)) {
+      val word = words.getOrNull(piece.unit)
+      if (word == null) {
+        // Text between syllables (or a line without them): lit once the syllable before it is sung.
+        val lit = if (piece.after >= 0) position >= block.line.units[piece.after].endMs else position >= block.line.startMs
         linePaint.shader = null
-      } else {
-        val char = floor(sung).toInt().coerceIn(start, end - 1)
-        val from = layout.getPrimaryHorizontal(char)
-        val to = if (char + 1 < end) layout.getPrimaryHorizontal(char + 1) else lineRight
-        val x = from + (to - from) * (sung - char).toFloat()
-        linePaint.shader = LinearGradient(x - feather * 0.6f, 0f, x + feather * 0.4f, 0f, Color.WHITE, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        linePaint.color = if (lit) bright else dark
+        canvas.drawText(text, piece.start, piece.end, piece.x0, piece.baseline, linePaint)
+        continue
       }
       canvas.save()
-      // Exact between wrapped lines, so one line's sweep does not light the next; open above the first and below the last.
-      val clipTop = if (l == 0) -big else layout.getLineTop(l).toFloat()
-      val clipBottom = if (l == layout.lineCount - 1) layout.height + big else layout.getLineBottom(l).toFloat()
-      canvas.clipRect(lineLeft - big, clipTop, lineRight + big, clipBottom)
-      layout.draw(canvas)
+      val m = word.motion
+      val cy = piece.baseline - size * 0.35f
+      canvas.translate(0f, (m.y.p * size).toFloat())
+      canvas.scale(m.scale.p.toFloat(), m.scale.p.toFloat(), (piece.x0 + piece.x1) / 2f, cy)
+      if (word.emphasized) {
+        val xs = letterX(block, piece)
+        val unitFrom = block.line.units[piece.unit].from
+        for (c in piece.start until piece.end) {
+          val letter = word.letters.getOrNull(c - unitFrom) ?: continue
+          val x0 = xs[c - piece.start]
+          val x1 = xs[c - piece.start + 1]
+          canvas.save()
+          canvas.translate(0f, (letter.y.p * size).toFloat())
+          canvas.scale(letter.scale.p.toFloat(), letter.scale.p.toFloat(), (x0 + x1) / 2f, cy)
+          val glow = SpicyMotion.clamp01(letter.glow.p * 1.85) * 0.5
+          drawFilled(canvas, text, c, c + 1, x0, x1, piece.baseline, letter.fill, bright, dark, glow, (4 + 12 * letter.glow.p) / 2 * glowScale)
+          canvas.restore()
+        }
+      } else {
+        val glow = SpicyMotion.clamp01(m.glow.p * 0.35) * 0.5
+        drawFilled(canvas, text, piece.start, piece.end, piece.x0, piece.x1, piece.baseline, m.fill, bright, dark, glow, (4 + 2 * m.glow.p) / 2 * glowScale)
+      }
       canvas.restore()
     }
     linePaint.shader = null
+    linePaint.clearShadowLayer()
+    linePaint.color = Color.WHITE
     block.translation?.let {
       translationPaint.alpha = (200 * edge).toInt()
       canvas.save()
@@ -262,6 +327,75 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       it.draw(canvas)
       canvas.restore()
     }
+  }
+
+  /** Text from `start` to `end`, bright up to `fill` of its width and dim after, with a soft edge a fifth of its width; glowing by `glow`. */
+  private fun drawFilled(canvas: Canvas, text: String, start: Int, end: Int, x0: Float, x1: Float, baseline: Float, fill: Double, bright: Int, dark: Int, glow: Double, radius: Double) {
+    val width = (x1 - x0).coerceAtLeast(1f)
+    val x = x0 + width * fill.toFloat()
+    if (fill >= 1.0 || fill <= -0.2) {
+      linePaint.shader = null
+      linePaint.color = if (fill >= 1.0) bright else dark
+    } else {
+      linePaint.color = Color.WHITE
+      linePaint.shader = LinearGradient(x, 0f, x + width * 0.2f, 0f, bright, dark, Shader.TileMode.CLAMP)
+    }
+    if (glow > 0.002 && radius > 0.05) linePaint.setShadowLayer(radius.toFloat(), 0f, 0f, Color.argb((255 * glow).toInt(), 255, 255, 255))
+    else linePaint.clearShadowLayer()
+    canvas.drawText(text, start, end, x0, baseline, linePaint)
+  }
+
+  /** Cut the line into syllables and the text between them, each run on one layout line. */
+  private fun piecesOf(block: Block): List<Piece> {
+    block.pieces?.let { return it }
+    val layout = block.main
+    val text = block.line.text
+    val units = block.line.units
+    data class Run(val from: Int, val to: Int, val unit: Int, val after: Int)
+    val runs = ArrayList<Run>()
+    var cursor = 0
+    var last = -1
+    for ((u, unit) in units.withIndex()) {
+      val from = unit.from.coerceIn(cursor, text.length)
+      val to = unit.to.coerceIn(from, text.length)
+      if (from > cursor) runs.add(Run(cursor, from, -1, last))
+      if (to > from) {
+        runs.add(Run(from, to, u, u))
+        last = u
+      }
+      cursor = maxOf(cursor, to)
+    }
+    if (cursor < text.length) runs.add(Run(cursor, text.length, -1, last))
+
+    val pieces = ArrayList<Piece>()
+    // Text past an ellipsis (a line longer than the layout's lines) is not drawn.
+    val lastLine = layout.lineCount - 1
+    val visibleEnd = if (layout.getEllipsisCount(lastLine) > 0) layout.getLineStart(lastLine) + layout.getEllipsisStart(lastLine) else text.length
+    for (run in runs) {
+      var from = run.from
+      val to = minOf(run.to, visibleEnd)
+      while (from < to) {
+        val line = layout.getLineForOffset(from)
+        val end = minOf(to, layout.getLineEnd(line))
+        if (end <= from) break
+        val x0 = layout.getPrimaryHorizontal(from)
+        val x1 = x0 + linePaint.measureText(text, from, end)
+        pieces.add(Piece(run.unit, run.after, from, end, x0, x1, layout.getLineBaseline(line).toFloat()))
+        from = end
+      }
+    }
+    block.pieces = pieces
+    return pieces
+  }
+
+  private fun letterX(block: Block, piece: Piece): FloatArray {
+    piece.letterX?.let { return it }
+    val text = block.line.text
+    val xs = FloatArray(piece.end - piece.start + 1)
+    xs[0] = piece.x0
+    for (c in piece.start until piece.end) xs[c - piece.start + 1] = piece.x0 + linePaint.measureText(text, piece.start, c + 1)
+    piece.letterX = xs
+    return xs
   }
 
   /** Any other line: dimmed, and blurred by its distance where Android can (12 and later). */
@@ -282,15 +416,33 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     }
   }
 
-  /** Three dots that light up one after another through the break, breathing. */
-  private fun drawDots(canvas: Canvas, left: Float, centerY: Float, big: Float, progress: Double, alpha: Float) {
-    val radius = big * 0.13f
-    val breathe = 1f + 0.12f * sin(clockMs / 450.0).toFloat()
-    for (i in 0..2) {
-      val lit = (progress * 3 - i).toFloat().coerceIn(0f, 1f)
-      dotPaint.alpha = (255 * alpha * (0.3f + 0.7f * lit)).toInt()
-      canvas.drawCircle(left + radius + i * radius * 3.2f, centerY, radius * breathe * alpha.coerceAtLeast(0.6f), dotPaint)
+  /**
+   * The break dots, as the phone's Spicy style draws them: the group grows in,
+   * each dot brightens, grows, hops and glows over its third of the break, and
+   * the group swells and shrinks away half a second before the next line.
+   */
+  private fun drawDots(canvas: Canvas, left: Float, centerY: Float, size: Float, position: Long, span: Pair<Long, Long>) {
+    val (start, end) = span
+    val group = SpicyMotion.dotGroupScale(position, start, end).toFloat()
+    val hideAt = end - 500
+    val opacity = if (position < hideAt) ((position - start) / 140f).coerceIn(0f, 1f) else (1f - (position - hideAt) / 140f).coerceIn(0f, 1f)
+    if (group <= 0.001f || opacity <= 0f) return
+    val radius = size * 0.2f
+    val step = radius * 2f + size * 0.12f
+    val groupCenter = left + radius + step
+    canvas.save()
+    canvas.scale(group, group, groupCenter, centerY)
+    for ((i, dot) in dots.withIndex()) {
+      val cx = left + radius + i * step
+      val cy = centerY + (dot.y.p * size).toFloat()
+      val glow = dot.glow.p.coerceIn(0.0, 1.0)
+      dotPaint.alpha = (255 * 0.85 * dot.opacity.p.coerceIn(0.0, 1.0) * opacity).toInt()
+      if (glow > 0.002) dotPaint.setShadowLayer(((4 + 6 * glow) / 2 * size / 40f).toFloat(), 0f, 0f, Color.argb((255 * minOf(1.0, glow * 0.9) * opacity).toInt(), 255, 255, 255))
+      else dotPaint.clearShadowLayer()
+      canvas.drawCircle(cx, cy, radius * dot.scale.p.toFloat(), dotPaint)
     }
+    dotPaint.clearShadowLayer()
+    canvas.restore()
   }
 
   /** Lay out the song's lines again when the lyrics, the width or the size changes. */
@@ -302,6 +454,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     builtFor = key
     linePaint.textSize = size
     translationPaint.textSize = size * 0.5f
+    wordsFor = null
     blocks = lyrics.lines.map { line ->
       Block(
         line,
@@ -387,11 +540,10 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
 
   private companion object {
     const val INACTIVE_SCALE = 0.94f
-    const val UNSUNG_ALPHA = 0.35f
+    /** Unsung text on the sung line, as the phone's Spicy style has it. */
+    const val SPICY_DARK = 0.45f
     /** How quickly lines glide to their places, and fade or grow (seconds to cover about two-thirds of the way). */
     const val MOVE_SECONDS = 0.16f
     const val FADE_SECONDS = 0.2f
-    /** The dots go just before the next line starts, so it is in place to be sung. */
-    const val DOTS_EXIT_MS = 350L
   }
 }

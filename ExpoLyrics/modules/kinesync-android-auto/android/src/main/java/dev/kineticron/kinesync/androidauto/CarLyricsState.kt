@@ -1,5 +1,6 @@
 package dev.kineticron.kinesync.androidauto
 
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.CopyOnWriteArraySet
@@ -26,6 +27,24 @@ object CarLyricsState {
     private set
   @Volatile var carConnected = false
     private set
+
+  /** The car's text size, picked with its text size button: an index into TEXT_SCALES, kept between drives. */
+  @Volatile var textSize = 0
+    private set
+  val textScale get() = TEXT_SCALES[textSize.coerceIn(0, TEXT_SCALES.size - 1)]
+
+  fun loadTextSize(context: Context) {
+    textSize = prefs(context).getInt(KEY_TEXT_SIZE, 0).coerceIn(0, TEXT_SCALES.size - 1)
+  }
+
+  /** The next size, round to the first after the largest. */
+  fun cycleTextSize(context: Context) {
+    textSize = (textSize + 1) % TEXT_SCALES.size
+    prefs(context).edit().putInt(KEY_TEXT_SIZE, textSize).apply()
+    changed()
+  }
+
+  private fun prefs(context: Context) = context.getSharedPreferences("kinesync_android_auto", Context.MODE_PRIVATE)
 
   /** The car screen: redraw (and refresh its buttons) when something changes. */
   private val listeners = CopyOnWriteArraySet<() -> Unit>()
@@ -67,4 +86,6 @@ object CarLyricsState {
   }
 
   private const val TAG = "KineSyncAndroidAuto"
+  private const val KEY_TEXT_SIZE = "textSize"
+  private val TEXT_SCALES = floatArrayOf(1f, 1.2f, 1.4f, 0.85f)
 }
