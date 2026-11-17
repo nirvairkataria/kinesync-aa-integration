@@ -212,8 +212,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       }
     }
 
-    // The line in focus sits a quarter of the way down; the line before it fills the space above.
-    val anchor = listTop + (listBottom - listTop) * 0.25f
+    // The line in focus sits at the top of the list, so the lyrics fill the
+    // screen from there down; earlier lines glide up and fade out above it.
+    val anchor = listTop
     val gap = big * 0.45f
     val dotsSpace = big * 1.0f
 
@@ -234,7 +235,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
 
     canvas.save()
     canvas.clipRect(area.left.toFloat(), max(listTop - big * 0.2f, area.top.toFloat()), area.right.toFloat(), listBottom)
-    val fadeTop = big * 1.2f
+    // Short: a line leaving at the top is gone by the time it is half out of view.
+    val fadeTop = big * 0.6f
     val fadeBottom = big * 2f
     for ((i, block) in blocks.withIndex()) {
       val target = targets[i]
