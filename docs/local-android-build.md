@@ -49,3 +49,18 @@ Otherwise copy the APK to the phone and open it.
 Only when native code changes (anything the workflow's `paths` list covers:
 `package.json`, `app.json`, `plugins/`, a module's `android/` folder).
 JavaScript changes reach the installed APK as Expo updates.
+
+## Trying it in Android Auto on the PC
+
+`scripts\android-auto-dhu.cmd` opens Google's Desktop Head Unit with the phone
+plugged in over USB, so the car screen can be tried without the car.
+
+Once: install "Android Auto Desktop Head Unit Emulator" (Android Studio, Tools,
+SDK Manager, SDK Tools), and in Android Auto's settings tap the version 10
+times to open its developer settings and turn on "Unknown sources".
+
+Each time: plug the phone in, then in Android Auto's settings menu (three
+dots) choose "Start head unit server", and run the script. Other screen sizes
+are in the head unit's `config` folder, for example
+`scripts\android-auto-dhu.cmd -Config config\default_1080p.ini`.
+

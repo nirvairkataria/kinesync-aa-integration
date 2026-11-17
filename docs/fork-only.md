@@ -64,4 +64,5 @@ app. Leave it out of pull requests to Kineticron/KineSync:
 
 `scripts/build-android-dev.ps1`, `scripts/build-android-dev.cmd` and
 `docs/local-android-build.md` build the dev APK on a Windows PC without GitHub
-Actions minutes. Fork-only tooling, leave out of pull requests.
+Actions minutes. `scripts/android-auto-dhu.ps1` and `.cmd` open Android Auto's
+Desktop Head Unit on the PC. Fork-only tooling, leave out of pull requests.
