@@ -154,7 +154,14 @@ try {
   $tasks = @('assembleDebug')
   if (-not $SkipTests) { $tasks = @(':kinesync-android-auto:testDebugUnitTest') + $tasks }
   Push-Location 'android'
-  Run '.\gradlew.bat' (@('--stacktrace', '-PreactNativeArchitectures=arm64-v8a',
+  # No Gradle or Kotlin daemons left running afterwards (as the GitHub build does):
+  # on Windows a leftover daemon keeps build files open, and the next build fails
+  # with "Unable to delete file". Stop any from earlier builds first.
+  & .\gradlew.bat --stop | Out-Null
+  Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match 'KotlinCompileDaemon|GradleDaemon' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Run '.\gradlew.bat' (@('--stacktrace', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process', '-PreactNativeArchitectures=arm64-v8a',
     '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m') + $tasks)
   Pop-Location
 
