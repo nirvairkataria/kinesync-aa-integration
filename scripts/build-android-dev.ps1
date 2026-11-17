@@ -215,7 +215,7 @@ try {
     $devices = @(& adb devices | Select-String "`tdevice$")
     if ($devices.Count -eq 0) {
       Say 'No phone found. Plug it in with USB debugging on (Developer options) and allow this PC, then run:' Yellow
-      Say "  adb install -r `"$output`""
+      Say "  & `"$env:ANDROID_HOME\platform-tools\adb.exe`" install -r `"$output`""
     } else {
       Run 'adb' @('install', '-r', $output)
     }
