@@ -66,10 +66,16 @@ if ($longPaths -ne 1) {
   Say '  New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force'
 }
 
-# React Native's native builds break on long Windows paths.
-if ($repo.Length -gt 40) {
-  Say "Note: the repository is at a long path ($repo)." Yellow
-  Say 'If the build fails with "path too long" or a CMake error, move it somewhere short like C:\ks.' Yellow
+# React Native's C++ builds nest the repository path inside itself, and the
+# Android SDK's ninja cannot go past 260 characters even with long paths on
+# ("ninja: error: mkdir(...): No such file or directory"). A short path avoids it.
+if ($repo.Length -gt 12) {
+  Say "The repository is at $repo, which is too long a path for React Native's C++ build on Windows." Yellow
+  Say 'Make a copy for Android builds at a short path, and build from there:' Yellow
+  Say "  git clone -b claude/android-auto-lyrics-research-6hh0cy https://github.com/nirvairkataria/kinesync-aa-integration.git C:\ks"
+  Say '  C:\ks\scripts\build-android-dev.cmd'
+  Say 'Continuing anyway in 10 seconds (close this window to stop)...' Yellow
+  Start-Sleep -Seconds 10
 }
 
 Step 'Checking tools'

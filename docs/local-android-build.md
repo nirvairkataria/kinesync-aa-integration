@@ -10,8 +10,11 @@ signs it with the same test key so it installs over the GitHub builds.
    once and finish the setup wizard so it downloads the Android SDK. Its
    bundled Java is used, so no separate JDK is needed.
 2. Install [Node.js](https://nodejs.org) (LTS) and [Git](https://git-scm.com).
-3. Clone this repository to a short path, for example `C:\ks`. React Native's
-   native builds can fail on long Windows paths.
+3. Clone this repository to a short path, `C:\ks`. React Native's C++ builds
+   nest the repository path inside itself, and the Android SDK's ninja fails
+   past 260 characters ("ninja: error: mkdir(...): No such file or
+   directory"), even with Windows long paths turned on. A copy at
+   `C:\Users\<you>\kinesync-aa-integration` is too long.
 4. Put the test signing key at `%USERPROFILE%\.kinesync\test.keystore`
    (create the `.kinesync` folder). It is the same key as the
    `ANDROID_TEST_KEYSTORE_BASE64` secret. Keep it out of the repository.
