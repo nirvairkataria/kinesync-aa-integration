@@ -21,21 +21,55 @@ param(
 $ErrorActionPreference = 'Stop'
 $started = Get-Date
 
-function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
-function Fail($text) { Write-Host ''; Write-Host "BUILD STOPPED: $text" -ForegroundColor Red; exit 1 }
-function Run($exe, [string[]]$arguments) {
-  & $exe @arguments
-  if ($LASTEXITCODE -ne 0) { Fail "$exe $($arguments -join ' ') exited with code $LASTEXITCODE" }
-}
-
 $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $repo 'ExpoLyrics'
+
+# Everything shown is also written here, so a failed build can be read (or sent) after the window closes.
+$logPath = Join-Path $repo 'android-build.log'
+$script:log = New-Object System.IO.StreamWriter($logPath, $false)
+$script:log.AutoFlush = $true
+
+function Say($text, $color) {
+  if ($color) { Write-Host $text -ForegroundColor $color } else { Write-Host $text }
+  $script:log.WriteLine($text)
+}
+function Step($text) { Say ''; Say "== $text" Cyan }
+function Fail($text) {
+  Say ''
+  Say "BUILD STOPPED: $text" Red
+  Say "The full log is saved at $logPath" Yellow
+  $script:log.Close()
+  exit 1
+}
+function Run($exe, [string[]]$arguments) {
+  $script:log.WriteLine("> $exe $($arguments -join ' ')")
+  # Native tools write progress to stderr: show it as plain text, and judge by the exit code.
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  & $exe @arguments 2>&1 | ForEach-Object {
+    $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
+    Write-Host $line
+    $script:log.WriteLine($line)
+  }
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $previous
+  if ($code -ne 0) { Fail "$exe $($arguments -join ' ') exited with code $code" }
+}
+
 if (-not (Test-Path (Join-Path $app 'package.json'))) { Fail "ExpoLyrics not found next to this script ($repo)." }
+
+# React Native's native builds make very long file paths. Windows needs long paths turned on for them.
+$longPaths = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled
+if ($longPaths -ne 1) {
+  Say 'Note: Windows long paths are off. If the build fails with a path or CMake error, turn them on once' Yellow
+  Say '(PowerShell as administrator), restart the PC, and build again:' Yellow
+  Say '  New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force'
+}
 
 # React Native's native builds break on long Windows paths.
 if ($repo.Length -gt 40) {
-  Write-Host "Note: the repository is at a long path ($repo)." -ForegroundColor Yellow
-  Write-Host 'If the build fails with "path too long" or a CMake error, move it somewhere short like C:\ks.' -ForegroundColor Yellow
+  Say "Note: the repository is at a long path ($repo)." Yellow
+  Say 'If the build fails with "path too long" or a CMake error, move it somewhere short like C:\ks.' Yellow
 }
 
 Step 'Checking tools'
@@ -58,13 +92,13 @@ if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.
   else { Fail "Java not found. Android Studio includes it: install Android Studio, or set JAVA_HOME to a JDK 17 or newer." }
 }
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
-Write-Host "Node $(node --version), SDK $env:ANDROID_HOME, Java $env:JAVA_HOME"
+Say "Node $(node --version), SDK $env:ANDROID_HOME, Java $env:JAVA_HOME"
 
 if (-not $NoPull) {
   Step 'Getting the latest code'
   Push-Location $repo
   & git pull --ff-only
-  if ($LASTEXITCODE -ne 0) { Write-Host 'git pull failed (local changes?); building what is checked out.' -ForegroundColor Yellow }
+  if ($LASTEXITCODE -ne 0) { Say 'git pull failed (local changes?), building what is checked out.' Yellow }
   Pop-Location
 }
 
@@ -78,7 +112,7 @@ try {
     Run 'npm.cmd' @('ci')
     Set-Content -Path $marker -Value $lockHash
   } else {
-    Write-Host 'JavaScript packages up to date.'
+    Say 'JavaScript packages up to date.'
   }
 
   # The same build settings as the GitHub workflow: installs as "KineSync Dev" and takes Expo updates.
@@ -107,12 +141,12 @@ try {
     $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
     Run $apksigner @('sign', '--ks', $Keystore, '--ks-pass', 'pass:android', '--ks-key-alias', 'kinesync-test', '--out', $output, $built.FullName)
     Run $apksigner @('verify', $output)
-    Write-Host 'Signed with the test key: installs over the GitHub dev builds.'
+    Say 'Signed with the test key: installs over the GitHub dev builds.'
   } else {
     Copy-Item $built.FullName $output -Force
-    Write-Host "No test key at $Keystore." -ForegroundColor Yellow
-    Write-Host 'This APK has a different signature, so Android will not install it over the current KineSync Dev' -ForegroundColor Yellow
-    Write-Host '(uninstall that first, which signs you out). Put test.keystore there to avoid it.' -ForegroundColor Yellow
+    Say "No test key at $Keystore." Yellow
+    Say 'This APK has a different signature, so Android will not install it over the current KineSync Dev' Yellow
+    Say '(uninstall that first, which signs you out). Put test.keystore there to avoid it.' Yellow
   }
 
   $runtime = try { ((npx.cmd expo-updates runtimeversion:resolve --platform android) -join '' | ConvertFrom-Json).runtimeVersion } catch { 'unknown' }
@@ -121,18 +155,21 @@ try {
     Step 'Installing on the phone'
     $devices = @(& adb devices | Select-String "`tdevice$")
     if ($devices.Count -eq 0) {
-      Write-Host 'No phone found. Plug it in with USB debugging on (Developer options) and allow this PC, then run:' -ForegroundColor Yellow
-      Write-Host "  adb install -r `"$output`""
+      Say 'No phone found. Plug it in with USB debugging on (Developer options) and allow this PC, then run:' Yellow
+      Say "  adb install -r `"$output`""
     } else {
       Run 'adb' @('install', '-r', $output)
     }
   }
 
   $minutes = [math]::Round(((Get-Date) - $started).TotalMinutes, 1)
-  Write-Host ''
-  Write-Host "Done in $minutes min." -ForegroundColor Green
-  Write-Host "APK: $output"
-  Write-Host "Runtime version: $runtime (Expo updates for this version load into it)"
+  Say ''
+  Say "Done in $minutes min." Green
+  Say "APK: $output"
+  Say "Runtime version: $runtime (Expo updates for this version load into it)"
+} catch {
+  Fail "$($_.Exception.Message) ($($_.InvocationInfo.PositionMessage))"
 } finally {
   Pop-Location
+  $script:log.Close()
 }

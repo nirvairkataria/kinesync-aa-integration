@@ -145,3 +145,6 @@ SpotifyConnectProbe/
 # Static project website
 website/.next/
 website/*.tsbuildinfo
+
+# Local Android builds (scripts/build-android-dev.ps1)
+ExpoLyrics/KineSync-Android-dev.apk
