@@ -65,4 +65,12 @@ const detector = read('components/lyrics/spotify-native-detector.tsx');
 assert.match(detector, /\(AppState\.currentState !== 'background' \|\| isAndroidAutoConnected\(\)\)/);
 assert.match(detector, /if \(next === 'background'\) \{ if \(!isAndroidAutoConnected\(\)\) detector\.setEnabled\(false\); \}/);
 
+// The module's Android code is committed (android/ folders are ignored unless a module opts in).
+const { execFileSync } = await import('node:child_process');
+const tracked = execFileSync('git', ['ls-files', 'modules/kinesync-android-auto'], { cwd: root, encoding: 'utf8' });
+for (const file of ['android/build.gradle', 'android/src/main/AndroidManifest.xml', 'android/src/main/java/dev/kineticron/kinesync/androidauto/KineSyncCarAppService.kt',
+  'android/src/main/java/dev/kineticron/kinesync/androidauto/CanvasLyricsRenderer.kt', 'android/src/test/java/dev/kineticron/kinesync/androidauto/CarLyricsTest.kt']) {
+  assert.ok(tracked.includes(`modules/kinesync-android-auto/${file}`), `${file} must be committed (see .gitignore)`);
+}
+
 console.log('Android Auto checks passed: lyrics with syllable ranges, projected playback, offline bridge, navigation-category car app with surface access, wiring and background detection.');

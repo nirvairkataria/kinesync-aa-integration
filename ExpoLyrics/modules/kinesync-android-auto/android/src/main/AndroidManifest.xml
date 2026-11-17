@@ -1,0 +1,30 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- A navigation-category car app may draw its own screen: the lyrics. -->
+  <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
+  <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+
+  <application>
+    <!--
+      KineSync's car screen in Android Auto. It shows the lyrics KineSync is
+      already following on the phone; it does not play audio or navigate.
+      Android Auto only lists it with "Unknown sources" on in its developer
+      settings (sideloaded use).
+    -->
+    <service
+      android:name="dev.kineticron.kinesync.androidauto.KineSyncCarAppService"
+      android:exported="true"
+      android:label="KineSync Lyrics">
+      <intent-filter>
+        <action android:name="androidx.car.app.CarAppService" />
+        <category android:name="androidx.car.app.category.NAVIGATION" />
+      </intent-filter>
+    </service>
+
+    <meta-data
+      android:name="com.google.android.gms.car.application"
+      android:resource="@xml/kinesync_automotive_app_desc" />
+    <meta-data
+      android:name="androidx.car.app.minCarApiLevel"
+      android:value="1" />
+  </application>
+</manifest>
