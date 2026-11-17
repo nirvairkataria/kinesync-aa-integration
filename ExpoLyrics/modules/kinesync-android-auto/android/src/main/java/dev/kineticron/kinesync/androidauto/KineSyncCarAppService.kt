@@ -52,7 +52,10 @@ class LyricsSession : Session() {
 class LyricsScreen(carContext: CarContext) : Screen(carContext) {
   // The placeholder renderer. KineSync's Rust renderer replaces it once its
   // Android version is ready: it draws onto any Surface, as this one does.
-  private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext)).also { it.onLineDoubleTapped = ::jumpToLine }
+  private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext)).also {
+    it.onLineDoubleTapped = ::jumpToLine
+    it.onAreaBurst = { invalidate() }
+  }
   private val main = Handler(Looper.getMainLooper())
   /** The play state the play/pause button shows; a change refreshes the buttons. */
   private var shownPlaying: Boolean? = null

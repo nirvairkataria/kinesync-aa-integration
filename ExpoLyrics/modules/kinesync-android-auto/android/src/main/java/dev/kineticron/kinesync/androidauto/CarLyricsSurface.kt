@@ -54,10 +54,11 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var visibleArea: Rect? = null
   private var stableArea: Rect? = null
   private var latestArea: Rect? = null
-  /** When the latest burst of drawing-area changes began, the area before it, and the change it made. */
+  /** When the drawing area last changed, and the full screen's area (the largest seen). */
   private var areaAt = 0L
-  private var beforeBurst: Rect? = null
-  private var burstChange: Rect? = null
+  private var fullArea: Rect? = null
+  /** After a burst of area changes: ask Android Auto to refresh the screen (LyricsScreen invalidates its template). */
+  var onAreaBurst: (() -> Unit)? = null
   private var visible = false
   private var scheduled = false
   private var lastFrameAt = 0L
@@ -71,8 +72,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
       visibleArea = null
       stableArea = null
       latestArea = null
-      beforeBurst = null
-      burstChange = null
+      fullArea = null
     }
     surface = container.surface
     width = container.width
@@ -86,26 +86,55 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   }
 
   /**
-   * Android Auto sends area changes in bursts (seen in its logs). Tapping the
-   * lyrics card in split screen sends the full screen's area and then the
-   * card's again in the same instant (and the full screen's once more up to
-   * ten seconds later); going back to split screen can repeat the full
-   * screen's area before the card's. In both, the change is the first area
-   * in the burst that differs from the one before it, so that one is used.
+   * The latest area Android Auto sends is used. Its messages are not always
+   * right (seen in its logs and a screen recording): it sends the same burst,
+   * the full screen's area then the split-screen card's in the same instant,
+   * both when going to split screen and when the card is tapped to go full
+   * screen, and in the second case corrects it only about ten seconds later.
+   * Two things help with that: after a burst it is asked to refresh the
+   * screen (onAreaBurst), and a touch outside the card proves the screen is
+   * full (see touchedAt).
    */
   private fun areaChanged(area: Rect, kind: String) {
     val now = SystemClock.uptimeMillis()
-    // A burst runs from its first change for a fraction of a second.
-    if (now - areaAt > AREA_BURST_MS) {
-      areaAt = now
-      beforeBurst = latestArea
-      burstChange = null
+    val inBurst = now - areaAt <= AREA_BURST_MS
+    areaAt = now
+    latestArea = Rect(area)
+    // The full screen: the largest area seen on this surface.
+    val full = fullArea
+    if (full == null || area.width().toLong() * area.height() > full.width().toLong() * full.height()) fullArea = Rect(area)
+    Log.i(TAG, "$kind area $area on ${width}x$height")
+    if (inBurst && area != fullArea) {
+      main.removeCallbacks(nudge)
+      main.postDelayed(nudge, NUDGE_MS)
     }
-    if (burstChange == null && area != beforeBurst) burstChange = Rect(area)
-    val chosen = burstChange ?: Rect(area)
-    latestArea = chosen
-    Log.i(TAG, "$kind area $area on ${width}x$height, using $chosen")
     requestFrame()
+  }
+
+  private var lastNudgeAt = 0L
+  private val nudge = Runnable {
+    // At most one every few seconds, in case the refresh itself brings another burst.
+    val now = SystemClock.uptimeMillis()
+    if (now - lastNudgeAt < NUDGE_GAP_MS) return@Runnable
+    lastNudgeAt = now
+    Log.i(TAG, "Area burst: asking Android Auto to refresh the screen")
+    onAreaBurst?.invoke()
+  }
+
+  /**
+   * A touch at (x, y): Android Auto only passes the app touches on its part
+   * of the screen, so one outside the area in use (left of the split-screen
+   * card, say) means the screen is really full. Returns true when that
+   * changed the area, and the touch should do nothing else.
+   */
+  private fun touchedAt(x: Float, y: Float): Boolean {
+    val area = latestArea ?: return false
+    val full = fullArea ?: return false
+    if (area == full || area.contains(x.toInt(), y.toInt()) || !full.contains(x.toInt(), y.toInt())) return false
+    Log.i(TAG, "Touch at $x,$y outside $area: the screen is full, using $full")
+    latestArea = Rect(full)
+    requestFrame()
+    return true
   }
 
   // Touch, as Android Auto passes it to a navigation app's screen (a map's pan and taps).
@@ -128,12 +157,14 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
    * can reach the app as a zoom instead (the map gesture), which counts too.
    */
   override fun onClick(x: Float, y: Float) = onMain {
+    if (touchedAt(x, y)) return@onMain
     val line = renderer.lineAt(x, y)
     Log.i(TAG, "Tap at $x,$y on line $line")
     tapLine(line)
   }
 
   override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) = onMain {
+    if (touchedAt(focusX, focusY)) return@onMain
     val line = renderer.lineAt(focusX, focusY)
     Log.i(TAG, "Zoom $scaleFactor at $focusX,$focusY on line $line")
     // Only as the second tap on a marked line: a zoom never marks one.
@@ -206,6 +237,8 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     /** How long a marked line waits for the tap that jumps to it (the renderer keeps it lit as long). */
     const val CONFIRM_MS = 3000L
     const val AREA_BURST_MS = 150L
+    const val NUDGE_MS = 300L
+    const val NUDGE_GAP_MS = 3000L
     const val TAG = "KineSyncAndroidAuto"
   }
 
