@@ -20,6 +20,7 @@ import android.view.Surface
 import androidx.annotation.RequiresApi
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -123,29 +124,37 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
 
     // The song at the top on the whole screen: its cover, title and artist, as
     // on the phone. Split screen leaves it out: the media card beside it has it.
-    val headerTop = area.top + margin * 0.6f
-    var listTop = headerTop
+    // Android Auto keeps a row clear at the top for its button (the area starts
+    // below it), so the song goes in that row, left of the button, and the
+    // lyrics get the whole area.
+    val band = area.top.toFloat()
+    val inBand = band >= tiny * 2.6f
+    var listTop = area.top + margin * (if (inBand) 0.35f else 0.6f)
     if (playback.hasTrack && !compact) {
-      val cover = tiny * 3.2f
+      val cover = if (inBand) min(tiny * 3.2f, band * 0.74f) else tiny * 3.2f
+      val headTiny = if (inBand) min(tiny, cover / 2.5f) else tiny
+      val headerTop = if (inBand) (band - cover) / 2f else area.top + margin * 0.6f
+      // In the row, stop short of the button on the right (about a row's height wide).
+      val right = if (inBand) area.right - band * 1.4f else (left + textWidth)
       headerRect.set(left, headerTop, left + cover, headerTop + cover)
       val hasCover = artwork.drawCover(canvas, headerRect, cover * 0.14f, nowMs)
-      val textLeft = if (hasCover) left + cover + big * 0.35f else left
-      val headingWidth = (left + textWidth - textLeft).toInt().coerceAtLeast(1)
-      titlePaint.textSize = tiny * 1.12f
-      artistPaint.textSize = tiny
+      val textLeft = if (hasCover) left + cover + headTiny * 0.8f else left
+      val headingWidth = (right - textLeft).toInt().coerceAtLeast(1)
+      titlePaint.textSize = headTiny * 1.12f
+      artistPaint.textSize = headTiny
       val title = cached(playback.title, titlePaint, headingWidth, 1)
       val artist = cached(playback.artist, artistPaint, headingWidth, 1)
-      val textHeight = title.height + if (playback.artist.isNotBlank()) artist.height + tiny * 0.1f else 0f
+      val textHeight = title.height + if (playback.artist.isNotBlank()) artist.height + headTiny * 0.1f else 0f
       val blockHeight = if (hasCover) cover else textHeight
       var y = headerTop + (blockHeight - textHeight) / 2f
       titlePaint.alpha = 255
       drawLayout(canvas, title, textLeft, y)
       if (playback.artist.isNotBlank()) {
-        y += title.height + tiny * 0.1f
+        y += title.height + headTiny * 0.1f
         artistPaint.alpha = 170
         drawLayout(canvas, artist, textLeft, y)
       }
-      listTop = headerTop + blockHeight + big * 0.3f
+      if (!inBand) listTop = headerTop + blockHeight + big * 0.3f
     }
     val listBottom = area.bottom.toFloat()
 
@@ -224,7 +233,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     }
 
     canvas.save()
-    canvas.clipRect(area.left.toFloat(), listTop - big * 0.2f, area.right.toFloat(), listBottom)
+    canvas.clipRect(area.left.toFloat(), max(listTop - big * 0.2f, area.top.toFloat()), area.right.toFloat(), listBottom)
     val fadeTop = big * 1.2f
     val fadeBottom = big * 2f
     for ((i, block) in blocks.withIndex()) {
