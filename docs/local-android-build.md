@@ -60,7 +60,8 @@ SDK Manager, SDK Tools), and in Android Auto's settings tap the version 10
 times to open its developer settings and turn on "Unknown sources".
 
 Each time: plug the phone in, then in Android Auto's settings menu (three
-dots) choose "Start head unit server", and run the script. Other screen sizes
-are in the head unit's `config` folder, for example
-`scripts\android-auto-dhu.cmd -Config config\default_1080p.ini`.
+dots) choose "Start head unit server", and run the script. It restarts adb,
+forwards port 5277 to the phone and opens the head unit. Options pass through
+to the head unit, for example `scripts\android-auto-dhu.cmd -c config\default_720p.ini`
+for another screen setup from its `config` folder.
 
