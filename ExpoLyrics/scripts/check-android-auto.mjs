@@ -30,9 +30,19 @@ assert.equal(car.timing, 'synced');
 assert.equal(car.lines[0].t, 'Hold me close');
 assert.deepEqual(car.lines[0].u, [[0, 4, 1000, 1300], [5, 7, 1300, 1500], [8, 13, 1500, 2000]], 'ranges cover letters, not spaces');
 assert.equal(car.lines[0].tr, 'Tiens-moi');
-assert.equal(car.lines[1].t, 'beautiful (yeah)', 'syllables of one word join; background vocals after, in parentheses');
-assert.deepEqual(car.lines[1].u.map(([from, to]) => car.lines[1].t.slice(from, to)), ['beau', 'ti', 'ful', 'yeah'], 'background vocals get syllables of their own');
-assert.deepEqual(car.lines[1].u[3].slice(2), [2500, 2800]);
+assert.equal(car.lines[1].t, 'beautiful', 'syllables of one word join');
+assert.deepEqual(car.lines[1].u.map(([from, to]) => car.lines[1].t.slice(from, to)), ['beau', 'ti', 'ful']);
+assert.equal(car.lines[1].b, 'yeah', 'background vocals: a line of their own, without their parentheses');
+assert.deepEqual(car.lines[1].bu, [[0, 4, 2500, 2800]], 'with syllables of their own');
+{
+  const adlibs = A.makeAndroidAutoLyrics({ ...input, lyrics: [{ lineStartTime: 0, lineEndTime: 3000, syllables: syllables(0, [['Go ', 0, 500]]),
+    backgroundSyllables: syllables(1000, [['(Ah, ', 0, 400], ['ah, ', 400, 800], ['ah)', 800, 1200]]) }] }).lines[0];
+  assert.equal(adlibs.b, 'Ah, ah, ah');
+  assert.deepEqual(adlibs.bu.map(([from, to, start]) => [adlibs.b.slice(from, to), start]), [['Ah,', 1000], ['ah,', 1400], ['ah', 1800]], 'each ad-lib word lights up on its own');
+  const only = A.makeAndroidAutoLyrics({ ...input, lyrics: [{ lineStartTime: 0, lineEndTime: 3000, syllables: [],
+    backgroundSyllables: syllables(1000, [['(Ooh)', 0, 800]]) }] }).lines[0];
+  assert.deepEqual([only.t, only.u, only.b], ['Ooh', [[0, 3, 1000, 1800]], undefined], 'a line of only background vocals is shown as the line');
+}
 assert.equal(A.makeAndroidAutoLyrics({ ...input, showTranslatedText: false }).lines[0].tr, '', 'translations only when shown on the phone');
 
 // Playback: the position projected to now, and what to show with nothing to sing.

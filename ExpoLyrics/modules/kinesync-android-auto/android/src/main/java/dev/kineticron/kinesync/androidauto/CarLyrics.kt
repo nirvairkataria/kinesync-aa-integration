@@ -16,6 +16,9 @@ data class CarLine(
   val text: String,
   val translation: String,
   val units: List<CarUnit>,
+  /** Background vocals (ad-libs), a smaller line under this one, and their syllables in that text. */
+  val background: String = "",
+  val backgroundUnits: List<CarUnit> = emptyList(),
 )
 
 data class CarLyricsData(val trackId: String, val synced: Boolean, val lines: List<CarLine>) {
@@ -28,15 +31,19 @@ data class CarLyricsData(val trackId: String, val synced: Boolean, val lines: Li
       val parsed = ArrayList<CarLine>(lines?.length() ?: 0)
       for (i in 0 until (lines?.length() ?: 0)) {
         val line = lines!!.getJSONObject(i)
-        val unitsJson = line.optJSONArray("u")
-        val units = ArrayList<CarUnit>(unitsJson?.length() ?: 0)
-        for (k in 0 until (unitsJson?.length() ?: 0)) {
-          val unit = unitsJson!!.getJSONArray(k)
-          units.add(CarUnit(unit.getInt(0), unit.getInt(1), unit.getLong(2), unit.getLong(3)))
-        }
-        parsed.add(CarLine(line.optLong("s"), line.optLong("e"), line.optString("t"), line.optString("tr"), units))
+        parsed.add(CarLine(line.optLong("s"), line.optLong("e"), line.optString("t"), line.optString("tr"), units(line.optJSONArray("u")),
+          line.optString("b"), units(line.optJSONArray("bu"))))
       }
       return CarLyricsData(root.optString("trackId"), root.optString("timing") == "synced", parsed)
+    }
+
+    private fun units(json: org.json.JSONArray?): List<CarUnit> {
+      val units = ArrayList<CarUnit>(json?.length() ?: 0)
+      for (k in 0 until (json?.length() ?: 0)) {
+        val unit = json!!.getJSONArray(k)
+        units.add(CarUnit(unit.getInt(0), unit.getInt(1), unit.getLong(2), unit.getLong(3)))
+      }
+      return units
     }
   }
 }

@@ -9,7 +9,7 @@ class CarLyricsTest {
   private val lyricsJson = """
     {"trackId":"t","timing":"synced","lines":[
       {"s":1000,"e":2000,"t":"Hold me close","tr":"","u":[[0,4,1000,1300],[5,7,1300,1500],[8,13,1500,2000]]},
-      {"s":2100,"e":3000,"t":"We are","tr":"Nous sommes","u":[]},
+      {"s":2100,"e":3000,"t":"We are","tr":"Nous sommes","u":[],"b":"Ah, ah","bu":[[0,3,2200,2400],[4,6,2400,2800]]},
       {"s":9000,"e":10000,"t":"After the break","tr":"","u":[[0,5,9000,10000]]}
     ]}
   """.trimIndent()
@@ -20,6 +20,9 @@ class CarLyricsTest {
     assertEquals(3, lyrics.lines.size)
     assertEquals(CarUnit(5, 7, 1300, 1500), lyrics.lines[0].units[1])
     assertEquals("Nous sommes", lyrics.lines[1].translation)
+    assertEquals("ad-libs: their own line and syllables", "Ah, ah", lyrics.lines[1].background)
+    assertEquals(CarUnit(4, 6, 2400, 2800), lyrics.lines[1].backgroundUnits[1])
+    assertEquals("", lyrics.lines[0].background)
   }
 
   @Test fun theActiveLineIsTheLastStarted() {

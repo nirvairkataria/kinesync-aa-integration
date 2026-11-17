@@ -41,12 +41,15 @@ export type AndroidAutoLyricLine = {
   /** Line start/end in milliseconds. */
   s: number;
   e: number;
-  /** The line's text, as the phone shows it (background vocals in parentheses after it). */
+  /** The line's text, as the phone shows it. */
   t: string;
   /** Translation, when KineSync has one and translations are shown. */
   tr: string;
   /** Syllables: [first character, end character (exclusive), start ms, end ms] in `t`. Empty: line timing only. */
   u: [number, number, number, number][];
+  /** Background vocals (ad-libs), shown smaller under the line as on the phone, and their syllables in `b`. */
+  b?: string;
+  bu?: [number, number, number, number][];
   /** A background (ad-lib) line of its own. */
   bg?: 1;
 };
@@ -90,45 +93,45 @@ export function makeAndroidAutoPlayback(input: AndroidAutoInput, nowMonotonicMs:
   };
 }
 
+type CarUnits = AndroidAutoLyricLine['u'];
+
+/** Each syllable's place in `text` (ranges from lyricTextWithRanges) and its time. */
+function carUnits(syllables: LyricLine['syllables'], ranges: [number, number][], textLength: number, shift = 0): CarUnits {
+  const units: CarUnits = [];
+  (syllables || []).forEach((syllable, i) => {
+    const [from, to] = ranges[i] ?? [0, 0];
+    const start = Math.max(0, Math.min(textLength, from + shift));
+    const end = Math.max(0, Math.min(textLength, to + shift));
+    if (end > start) units.push([start, end, toMs(syllable.startTime), Math.max(toMs(syllable.startTime), toMs(syllable.endTime))]);
+  });
+  return units.sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+}
+
 /**
  * A line's text and its syllables' places in it, as the phone builds them
- * (lyricTextWithRanges). Background vocals follow in parentheses, with their
- * own syllables, so the car animates them too.
+ * (lyricTextWithRanges). Background vocals are a line of their own under it,
+ * smaller, as the phone shows them, with their own syllables, without the
+ * parentheses they may come in.
  */
 function carLine(line: LyricLine, showTranslation: boolean): AndroidAutoLyricLine {
   const main = lyricTextWithRanges(line.syllables || []);
-  const units: AndroidAutoLyricLine['u'] = [];
-  const addUnits = (syllables: LyricLine['syllables'], ranges: [number, number][], offset: number, limit: number) => {
-    (syllables || []).forEach((syllable, i) => {
-      const [from, to] = ranges[i] ?? [0, 0];
-      const start = Math.min(limit, from) + offset;
-      const end = Math.min(limit, to) + offset;
-      if (end > start) units.push([start, end, toMs(syllable.startTime), Math.max(toMs(syllable.startTime), toMs(syllable.endTime))]);
-    });
-  };
-  addUnits(line.syllables, main.ranges, 0, main.text.length);
-
-  let text = main.text;
-  if (line.backgroundSyllables?.length) {
-    const background = lyricTextWithRanges(line.backgroundSyllables);
-    // Its own parentheses, if it has them, are replaced by the line's.
-    const wrapped = /^\(.*\)$/.test(background.text);
-    const inner = wrapped ? background.text.slice(1, -1) : background.text;
-    const ranges = background.ranges.map(([from, to]): [number, number] => wrapped ? [Math.max(0, from - 1), Math.max(0, to - 1)] : [from, to]);
-    if (inner.trim()) {
-      const prefix = text ? `${text} (` : '(';
-      addUnits(line.backgroundSyllables, ranges, prefix.length, inner.length);
-      text = `${prefix}${inner})`;
-    }
-  }
-  units.sort((a, b) => a[0] - b[0] || a[2] - b[2]);
-  return {
+  const car: AndroidAutoLyricLine = {
     s: toMs(line.lineStartTime),
     e: Math.max(toMs(line.lineStartTime), toMs(line.lineEndTime)),
-    t: text,
+    t: main.text,
     tr: showTranslation ? cleanText(line.translatedText) : '',
-    u: units,
+    u: carUnits(line.syllables, main.ranges, main.text.length),
   };
+  if (line.backgroundSyllables?.length) {
+    const background = lyricTextWithRanges(line.backgroundSyllables);
+    const wrapped = /^\(.*\)$/.test(background.text);
+    const text = wrapped ? background.text.slice(1, -1) : background.text;
+    const units = carUnits(line.backgroundSyllables, background.ranges, text.length, wrapped ? -1 : 0);
+    // A line that is only background vocals shows them as the line itself.
+    if (text.trim() && !car.t) Object.assign(car, { t: text, u: units });
+    else if (text.trim()) Object.assign(car, { b: text, bu: units });
+  }
+  return car;
 }
 
 export function makeAndroidAutoLyrics(input: AndroidAutoInput): AndroidAutoLyrics {

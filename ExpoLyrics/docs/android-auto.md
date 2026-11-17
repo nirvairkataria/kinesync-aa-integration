@@ -7,7 +7,9 @@ column that glides up as the song goes. On the sung line each syllable fills
 from dim to bright with a soft edge, growing, lifting and glowing as it is
 sung, and a held syllable does it letter by letter. The other lines are
 smaller, dimmer and (on Android 12 and later) blurred the further away they
-are. Dots fill one after another through instrumental breaks, then swell and
+are. Background vocals (ad-libs) sit on a smaller line under theirs and light
+up word by word too, as on the phone. Dots fill one after another through
+instrumental breaks, then swell and
 shrink away before the next line.
 
 On the whole screen the cover, title and artist sit in the top row, left of

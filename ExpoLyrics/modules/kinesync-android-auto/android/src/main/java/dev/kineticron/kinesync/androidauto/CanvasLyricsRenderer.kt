@@ -49,14 +49,19 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   /** Shared by every line's layout: a layout reads its paint when it draws, so each draw sets the alpha it needs. */
   private val linePaint = textPaint(bold)
   private val translationPaint = textPaint(regular)
+  /** Background vocals (ad-libs): a smaller line under the main one, as on the phone. */
+  private val backgroundPaint = textPaint(bold)
   private val titlePaint = textPaint(bold)
   private val artistPaint = textPaint(regular)
   private val messagePaint = textPaint(bold)
   private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
   /** One lyric line laid out, and where it is on screen now (animated towards where it should be). */
-  private class Block(val line: CarLine, val main: StaticLayout, val translation: StaticLayout?, val translationGap: Float) {
-    val height = main.height + (translation?.let { translationGap + it.height } ?: 0f)
+  private class Block(val line: CarLine, val main: StaticLayout, val background: StaticLayout?, val translation: StaticLayout?, gap: Float) {
+    /** The background vocals' line just under the main one, then the translation. */
+    val backgroundTop = main.height + gap * 0.4f
+    val translationTop = (background?.let { backgroundTop + it.height } ?: main.height.toFloat()) + gap
+    val height = translation?.let { translationTop + it.height } ?: background?.let { backgroundTop + it.height } ?: main.height.toFloat()
     var y = Float.NaN
     var scale = INACTIVE_SCALE
     var alpha = 0f
@@ -65,6 +70,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     var node: Any? = null
     /** Its text cut into syllables and the text between them, placed on the layout's lines (built when first sung). */
     var pieces: List<Piece>? = null
+    var backgroundPieces: List<Piece>? = null
     /** Where it was drawn in the last frame (screen pixels), for taps; NaN when it was not drawn. */
     var drawnTop = Float.NaN
     var drawnBottom = Float.NaN
@@ -88,6 +94,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   /** The sung line's syllables' motion, and the song time it was last advanced to. */
   private var wordsFor: Block? = null
   private var words: List<SpicyMotion.Word> = emptyList()
+  private var backgroundWords: List<SpicyMotion.Word> = emptyList()
   private var lastPosition = -1L
   /** The break dots: their motion, the break they belong to, and how open their slot is (0 to 1). */
   private val dots = List(3) { SpicyMotion.Dot() }
@@ -203,9 +210,10 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     if (singingBlock !== wordsFor) {
       wordsFor = singingBlock
       words = singingBlock?.line?.units?.map { SpicyMotion.Word(it.startMs, it.endMs, it.to - it.from) } ?: emptyList()
+      backgroundWords = singingBlock?.line?.backgroundUnits?.map { SpicyMotion.Word(it.startMs, it.endMs, it.to - it.from) } ?: emptyList()
       fresh = true
     }
-    for (word in words) {
+    for (word in words + backgroundWords) {
       word.advance(position, dt.toDouble(), jumped || fresh)
       if (!word.settled) moving = true
     }
@@ -322,23 +330,46 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
    * The line being sung, as the phone's Spicy style draws it: each syllable
    * fills from dim to bright with a short soft edge over its time, growing,
    * lifting and glowing as it goes; a held syllable does it letter by letter.
+   * Its background vocals do the same on their smaller line under it.
    */
   private fun drawSinging(canvas: Canvas, block: Block, position: Long, edge: Float) {
-    val layout = block.main
-    val text = block.line.text
-    val size = linePaint.textSize
+    val line = block.line
+    val main = block.pieces ?: piecesOf(block.main, line.text, line.units).also { block.pieces = it }
+    drawVoice(canvas, block.main, line.text, line.units, main, words, position, line.startMs, edge, 1f, SPICY_DARK)
+    block.background?.let { layout ->
+      val pieces = block.backgroundPieces ?: piecesOf(layout, line.background, line.backgroundUnits).also { block.backgroundPieces = it }
+      val start = line.backgroundUnits.firstOrNull()?.startMs ?: line.startMs
+      canvas.save()
+      canvas.translate(0f, block.backgroundTop)
+      drawVoice(canvas, layout, line.background, line.backgroundUnits, pieces, backgroundWords, position, start, edge, BACKGROUND_BRIGHT, BACKGROUND_DARK)
+      canvas.restore()
+    }
+    block.translation?.let {
+      translationPaint.alpha = (200 * edge).toInt()
+      canvas.save()
+      canvas.translate(0f, block.translationTop)
+      it.draw(canvas)
+      canvas.restore()
+    }
+  }
+
+  /** One voice (the main line or its background vocals) on the sung line, syllable by syllable. */
+  private fun drawVoice(canvas: Canvas, layout: StaticLayout, text: String, units: List<CarUnit>, pieces: List<Piece>, motion: List<SpicyMotion.Word>,
+    position: Long, start: Long, edge: Float, brightAlpha: Float, darkAlpha: Float) {
+    val paint = layout.paint
+    val size = paint.textSize
     val glowScale = size / 40f
-    val bright = Color.argb((255 * edge).toInt(), 255, 255, 255)
-    val dark = Color.argb((255 * SPICY_DARK * edge).toInt(), 255, 255, 255)
-    linePaint.alpha = 255
-    for (piece in piecesOf(block)) {
-      val word = words.getOrNull(piece.unit)
+    val bright = Color.argb((255 * brightAlpha * edge).toInt(), 255, 255, 255)
+    val dark = Color.argb((255 * darkAlpha * edge).toInt(), 255, 255, 255)
+    paint.alpha = 255
+    for (piece in pieces) {
+      val word = motion.getOrNull(piece.unit)
       if (word == null) {
         // Text between syllables (or a line without them): lit once the syllable before it is sung.
-        val lit = if (piece.after >= 0) position >= block.line.units[piece.after].endMs else position >= block.line.startMs
-        linePaint.shader = null
-        linePaint.color = if (lit) bright else dark
-        canvas.drawText(text, piece.start, piece.end, piece.x0, piece.baseline, linePaint)
+        val lit = if (piece.after >= 0) position >= units[piece.after].endMs else position >= start
+        paint.shader = null
+        paint.color = if (lit) bright else dark
+        canvas.drawText(text, piece.start, piece.end, piece.x0, piece.baseline, paint)
         continue
       }
       canvas.save()
@@ -347,8 +378,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       canvas.translate(0f, (m.y.p * size).toFloat())
       canvas.scale(m.scale.p.toFloat(), m.scale.p.toFloat(), (piece.x0 + piece.x1) / 2f, cy)
       if (word.emphasized) {
-        val xs = letterX(block, piece)
-        val unitFrom = block.line.units[piece.unit].from
+        val xs = letterX(paint, text, piece)
+        val unitFrom = units[piece.unit].from
         for (c in piece.start until piece.end) {
           val letter = word.letters.getOrNull(c - unitFrom) ?: continue
           val x0 = xs[c - piece.start]
@@ -357,49 +388,39 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
           canvas.translate(0f, (letter.y.p * size).toFloat())
           canvas.scale(letter.scale.p.toFloat(), letter.scale.p.toFloat(), (x0 + x1) / 2f, cy)
           val glow = SpicyMotion.clamp01(letter.glow.p * 1.85) * 0.5
-          drawFilled(canvas, text, c, c + 1, x0, x1, piece.baseline, letter.fill, bright, dark, glow, (4 + 12 * letter.glow.p) / 2 * glowScale)
+          drawFilled(canvas, paint, text, c, c + 1, x0, x1, piece.baseline, letter.fill, bright, dark, glow, (4 + 12 * letter.glow.p) / 2 * glowScale)
           canvas.restore()
         }
       } else {
         val glow = SpicyMotion.clamp01(m.glow.p * 0.35) * 0.5
-        drawFilled(canvas, text, piece.start, piece.end, piece.x0, piece.x1, piece.baseline, m.fill, bright, dark, glow, (4 + 2 * m.glow.p) / 2 * glowScale)
+        drawFilled(canvas, paint, text, piece.start, piece.end, piece.x0, piece.x1, piece.baseline, m.fill, bright, dark, glow, (4 + 2 * m.glow.p) / 2 * glowScale)
       }
       canvas.restore()
     }
-    linePaint.shader = null
-    linePaint.clearShadowLayer()
-    linePaint.color = Color.WHITE
-    block.translation?.let {
-      translationPaint.alpha = (200 * edge).toInt()
-      canvas.save()
-      canvas.translate(0f, layout.height + block.translationGap)
-      it.draw(canvas)
-      canvas.restore()
-    }
+    paint.shader = null
+    paint.clearShadowLayer()
+    paint.color = Color.WHITE
   }
 
   /** Text from `start` to `end`, bright up to `fill` of its width and dim after, with a soft edge a fifth of its width; glowing by `glow`. */
-  private fun drawFilled(canvas: Canvas, text: String, start: Int, end: Int, x0: Float, x1: Float, baseline: Float, fill: Double, bright: Int, dark: Int, glow: Double, radius: Double) {
+  private fun drawFilled(canvas: Canvas, paint: TextPaint, text: String, start: Int, end: Int, x0: Float, x1: Float, baseline: Float, fill: Double, bright: Int, dark: Int, glow: Double, radius: Double) {
     val width = (x1 - x0).coerceAtLeast(1f)
     val x = x0 + width * fill.toFloat()
     if (fill >= 1.0 || fill <= -0.2) {
-      linePaint.shader = null
-      linePaint.color = if (fill >= 1.0) bright else dark
+      paint.shader = null
+      paint.color = if (fill >= 1.0) bright else dark
     } else {
-      linePaint.color = Color.WHITE
-      linePaint.shader = LinearGradient(x, 0f, x + width * 0.2f, 0f, bright, dark, Shader.TileMode.CLAMP)
+      paint.color = Color.WHITE
+      paint.shader = LinearGradient(x, 0f, x + width * 0.2f, 0f, bright, dark, Shader.TileMode.CLAMP)
     }
-    if (glow > 0.002 && radius > 0.05) linePaint.setShadowLayer(radius.toFloat(), 0f, 0f, Color.argb((255 * glow).toInt(), 255, 255, 255))
-    else linePaint.clearShadowLayer()
-    canvas.drawText(text, start, end, x0, baseline, linePaint)
+    if (glow > 0.002 && radius > 0.05) paint.setShadowLayer(radius.toFloat(), 0f, 0f, Color.argb((255 * glow).toInt(), 255, 255, 255))
+    else paint.clearShadowLayer()
+    canvas.drawText(text, start, end, x0, baseline, paint)
   }
 
-  /** Cut the line into syllables and the text between them, each run on one layout line. */
-  private fun piecesOf(block: Block): List<Piece> {
-    block.pieces?.let { return it }
-    val layout = block.main
-    val text = block.line.text
-    val units = block.line.units
+  /** Cut a voice's text into syllables and the text between them, each run on one layout line. */
+  private fun piecesOf(layout: StaticLayout, text: String, units: List<CarUnit>): List<Piece> {
+    val paint = layout.paint
     data class Run(val from: Int, val to: Int, val unit: Int, val after: Int)
     val runs = ArrayList<Run>()
     var cursor = 0
@@ -428,21 +449,19 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
         val end = minOf(to, layout.getLineEnd(line))
         if (end <= from) break
         val x0 = layout.getPrimaryHorizontal(from)
-        val x1 = x0 + linePaint.measureText(text, from, end)
+        val x1 = x0 + paint.measureText(text, from, end)
         pieces.add(Piece(run.unit, run.after, from, end, x0, x1, layout.getLineBaseline(line).toFloat()))
         from = end
       }
     }
-    block.pieces = pieces
     return pieces
   }
 
-  private fun letterX(block: Block, piece: Piece): FloatArray {
+  private fun letterX(paint: TextPaint, text: String, piece: Piece): FloatArray {
     piece.letterX?.let { return it }
-    val text = block.line.text
     val xs = FloatArray(piece.end - piece.start + 1)
     xs[0] = piece.x0
-    for (c in piece.start until piece.end) xs[c - piece.start + 1] = piece.x0 + linePaint.measureText(text, piece.start, c + 1)
+    for (c in piece.start until piece.end) xs[c - piece.start + 1] = piece.x0 + paint.measureText(text, piece.start, c + 1)
     piece.letterX = xs
     return xs
   }
@@ -450,16 +469,24 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   /** Any other line: dimmed, and blurred by its distance where Android can (12 and later). */
   private fun drawResting(canvas: Canvas, block: Block, alpha: Float, blur: Float) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blur > 0.4f && canvas.isHardwareAccelerated) {
-      BlurredLine.draw(canvas, block, alpha, blur, linePaint, translationPaint)
+      BlurredLine.draw(canvas, block, alpha, blur)
       return
     }
     linePaint.shader = null
     linePaint.alpha = (255 * alpha).toInt()
     block.main.draw(canvas)
+    block.background?.let {
+      backgroundPaint.shader = null
+      backgroundPaint.alpha = (255 * alpha * BACKGROUND_BRIGHT).toInt()
+      canvas.save()
+      canvas.translate(0f, block.backgroundTop)
+      it.draw(canvas)
+      canvas.restore()
+    }
     block.translation?.let {
       translationPaint.alpha = (255 * alpha * 0.8f).toInt()
       canvas.save()
-      canvas.translate(0f, block.main.height + block.translationGap)
+      canvas.translate(0f, block.translationTop)
       it.draw(canvas)
       canvas.restore()
     }
@@ -503,11 +530,13 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     builtFor = key
     linePaint.textSize = size
     translationPaint.textSize = size * 0.5f
+    backgroundPaint.textSize = size * BACKGROUND_SIZE
     wordsFor = null
     blocks = lyrics.lines.map { line ->
       Block(
         line,
         build(line.text, linePaint, width, 4),
+        line.background.takeIf { it.isNotBlank() }?.let { build(it, backgroundPaint, width, 2) },
         line.translation.takeIf { it.isNotBlank() }?.let { build(it, translationPaint, width, 2) },
         size * 0.18f,
       )
@@ -598,28 +627,31 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   /** Android 12+: the line recorded once as a RenderNode, drawn through a blur that changes without re-recording. */
   @RequiresApi(Build.VERSION_CODES.S)
   private object BlurredLine {
-    fun draw(canvas: Canvas, block: Block, alpha: Float, blur: Float, linePaint: TextPaint, translationPaint: TextPaint) {
-      val node = (block.node as? RenderNode) ?: record(block, linePaint, translationPaint).also { block.node = it }
+    fun draw(canvas: Canvas, block: Block, alpha: Float, blur: Float) {
+      val node = (block.node as? RenderNode) ?: record(block).also { block.node = it }
       val radius = (blur * 4f).toInt() / 4f
       node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL))
       node.setAlpha(alpha)
       canvas.drawRenderNode(node)
     }
 
-    private fun record(block: Block, linePaint: TextPaint, translationPaint: TextPaint): RenderNode {
+    private fun record(block: Block): RenderNode {
       val pad = 24
       val node = RenderNode("KineSyncCarLine")
       node.setPosition(-pad, -pad, block.main.width + pad, block.height.toInt() + pad)
       val recording = node.beginRecording()
       recording.translate(pad.toFloat(), pad.toFloat())
-      linePaint.shader = null
-      linePaint.alpha = 255
-      block.main.draw(recording)
-      block.translation?.let {
-        translationPaint.alpha = 204
-        recording.translate(0f, block.main.height + block.translationGap)
-        it.draw(recording)
+      fun drawAt(layout: StaticLayout, top: Float, alpha: Float) {
+        layout.paint.shader = null
+        layout.paint.alpha = (255 * alpha).toInt()
+        recording.save()
+        recording.translate(0f, top)
+        layout.draw(recording)
+        recording.restore()
       }
+      drawAt(block.main, 0f, 1f)
+      block.background?.let { drawAt(it, block.backgroundTop, BACKGROUND_BRIGHT) }
+      block.translation?.let { drawAt(it, block.translationTop, 0.8f) }
       node.endRecording()
       return node
     }
@@ -629,6 +661,10 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     const val INACTIVE_SCALE = 0.94f
     /** Unsung text on the sung line, as the phone's Spicy style has it. */
     const val SPICY_DARK = 0.45f
+    /** Background vocals: smaller and fainter than the line, as on the phone. */
+    const val BACKGROUND_SIZE = 0.7f
+    const val BACKGROUND_BRIGHT = 0.7f
+    const val BACKGROUND_DARK = 0.28f
     /** How quickly lines glide to their places, and fade or grow (seconds to cover about two-thirds of the way). */
     const val MOVE_SECONDS = 0.16f
     const val FADE_SECONDS = 0.2f
