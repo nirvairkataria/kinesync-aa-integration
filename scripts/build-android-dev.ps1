@@ -157,10 +157,12 @@ try {
   # No Gradle or Kotlin daemons left running afterwards (as the GitHub build does):
   # on Windows a leftover daemon keeps build files open, and the next build fails
   # with "Unable to delete file". Stop any from earlier builds first.
+  # Only Java processes of Gradle or Kotlin are stopped, not other Java programs.
   & .\gradlew.bat --stop | Out-Null
-  Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'KotlinCompileDaemon|GradleDaemon' } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  $leftovers = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe' OR Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match 'gradle|kotlin' })
+  foreach ($process in $leftovers) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+  if ($leftovers.Count -gt 0) { Say "Stopped $($leftovers.Count) leftover Gradle/Kotlin process(es) from an earlier build." }
   Run '.\gradlew.bat' (@('--stacktrace', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process', '-PreactNativeArchitectures=arm64-v8a',
     '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m') + $tasks)
   Pop-Location
