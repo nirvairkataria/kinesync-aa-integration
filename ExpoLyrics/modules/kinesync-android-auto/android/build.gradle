@@ -12,6 +12,12 @@ android {
     versionCode 1
     versionName "1.0.0"
   }
+  // The car screen uses the phone's lyrics font (SF Pro Display), from the app's own assets.
+  sourceSets {
+    main {
+      assets.srcDirs += ["${projectDir}/../../../assets/fonts"]
+    }
+  }
 }
 
 dependencies {

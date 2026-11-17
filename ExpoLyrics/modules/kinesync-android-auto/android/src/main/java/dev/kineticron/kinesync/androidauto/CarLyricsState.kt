@@ -21,6 +21,9 @@ object CarLyricsState {
     private set
   @Volatile var playback: CarPlayback = CarPlayback.EMPTY
     private set
+  /** The cover art (http(s) URL or data: URI) for the car's blurred background; empty for none. */
+  @Volatile var artwork = ""
+    private set
   @Volatile var carConnected = false
     private set
 
@@ -30,7 +33,8 @@ object CarLyricsState {
 
   fun addListener(listener: () -> Unit) { listeners.add(listener) }
   fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
-  private fun changed() = listeners.forEach { it() }
+  /** Redraw the car screen: something it shows changed (a snapshot, or the cover finished loading). */
+  fun changed() = listeners.forEach { it() }
 
   fun attachApp(app: AppBridge) { apps.add(app) }
   fun detachApp(app: AppBridge) { apps.remove(app) }
@@ -42,6 +46,12 @@ object CarLyricsState {
 
   fun updatePlayback(json: String) {
     playback = try { CarPlayback.parse(json, SystemClock.elapsedRealtime()) } catch (error: Exception) { Log.w(TAG, "Bad playback snapshot", error); return }
+    changed()
+  }
+
+  fun updateArtwork(uri: String) {
+    if (uri == artwork) return
+    artwork = uri
     changed()
   }
 

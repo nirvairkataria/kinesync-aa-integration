@@ -1,4 +1,5 @@
 import { lyricTextWithRanges } from '@/lib/active-lyric-line';
+import { normalizeBridgeArtworkUri } from '@/lib/artwork';
 import { detectLyricsTimingMode } from '@/lib/lyrics-timing';
 import type { ConnectionStatus, LyricLine, Track } from '@/types/bridge';
 
@@ -110,6 +111,15 @@ export function makeAndroidAutoLyrics(input: AndroidAutoInput): AndroidAutoLyric
     timing: mode === 'static' ? 'static' : 'synced',
     lines: input.lyrics.map((line) => carLine(line, input.showTranslatedText)),
   };
+}
+
+/**
+ * The cover art for the car's blurred background: an http(s) URL or a
+ * data: URI. Sent on its own, only when it changes, because an inline image
+ * can be large and playback snapshots go out often.
+ */
+export function makeAndroidAutoArtwork(input: AndroidAutoInput) {
+  return normalizeBridgeArtworkUri(visibleTrack(input)?.artworkUrl);
 }
 
 export function androidAutoPlaybackChanged(next: AndroidAutoInput, previous: AndroidAutoInput) {

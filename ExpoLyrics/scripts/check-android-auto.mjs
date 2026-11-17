@@ -43,6 +43,8 @@ const offline = { ...input, playbackMode: 'desktop', connectionStatus: 'disconne
 assert.equal(A.makeAndroidAutoPlayback(offline, 5000).track, null, 'a disconnected Desktop Bridge shows no stale track');
 assert.equal(A.makeAndroidAutoPlayback(offline, 5000).status, 'Desktop Bridge offline');
 assert.equal(A.makeAndroidAutoLyrics(offline).lines.length, 0);
+assert.equal(A.makeAndroidAutoArtwork({ ...input, currentTrack: { ...track, artworkUrl: 'https://i.scdn.co/image/abc' } }), 'https://i.scdn.co/image/abc', 'the cover for the blurred background');
+assert.equal(A.makeAndroidAutoArtwork({ ...offline, currentTrack: { ...track, artworkUrl: 'https://i.scdn.co/image/abc' } }), '', 'no stale cover with the Desktop Bridge offline');
 assert.equal(A.androidAutoPlaybackChanged({ ...input, anchorPositionMs: 2000 }, input), true);
 assert.equal(A.androidAutoLyricsChanged({ ...input, anchorPositionMs: 2000 }, input), false, 'the position alone does not resend the lyrics');
 
@@ -59,6 +61,7 @@ assert.match(kotlin('CarLyricsSurface.kt'), /if \(again\) requestFrame\(\)/, 'fr
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation "androidx\.car\.app:app:1\.4\.0"/);
 
 // Wiring: the store goes to the car, the car's buttons to the player's own handlers, and detection runs in the background while a car is connected.
+assert.match(read('lib/android-auto.ts'), /if \(next === artwork\) return;/, 'the cover goes over only when it changes');
 assert.match(read('providers/bridge-provider.tsx'), /useEffect\(startAndroidAutoSync, \[\]\);/);
 assert.match(read('app/(tabs)/index.tsx'), /setAndroidAutoTransportHandler\(\{\s+togglePlayPause: handlePlaybackPlayPause,/);
 const detector = read('components/lyrics/spotify-native-detector.tsx');

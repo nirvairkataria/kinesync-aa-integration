@@ -51,6 +51,10 @@ class KineSyncAndroidAutoModule : Module() {
       CarLyricsState.updateLyrics(json)
     }
 
+    Function("updateArtwork") { uri: String ->
+      CarLyricsState.updateArtwork(uri)
+    }
+
     Function("isCarConnected") {
       CarLyricsState.carConnected
     }

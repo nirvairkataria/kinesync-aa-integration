@@ -15,9 +15,10 @@ interface CarLyricsRenderer {
   /**
    * Draw one frame of `lyrics` at the song position `playback` gives for
    * `nowMs`, inside `area` (the part of the screen not covered by Android
-   * Auto's own controls). Returns true while it needs the next frame.
+   * Auto's own controls), over the cover art `artwork` (an http(s) URL or a
+   * data: URI, empty for none). Returns true while it needs the next frame.
    */
-  fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, nowMs: Long): Boolean
+  fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, artwork: String, nowMs: Long): Boolean
   fun release()
 }
 
@@ -69,7 +70,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     if (!visible || width <= 0 || height <= 0) return
     val area = visibleArea ?: stableArea ?: Rect(0, 0, width, height)
     val again = try {
-      renderer.draw(target, width, height, area, CarLyricsState.lyrics, CarLyricsState.playback, SystemClock.elapsedRealtime())
+      renderer.draw(target, width, height, area, CarLyricsState.lyrics, CarLyricsState.playback, CarLyricsState.artwork, SystemClock.elapsedRealtime())
     } catch (error: Exception) {
       Log.w("KineSyncAndroidAuto", "Car lyrics frame failed", error)
       false

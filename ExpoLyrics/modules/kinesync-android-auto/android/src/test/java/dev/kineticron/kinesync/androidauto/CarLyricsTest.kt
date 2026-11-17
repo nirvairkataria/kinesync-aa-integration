@@ -57,4 +57,31 @@ class CarLyricsTest {
     assertEquals(1000L, paused.positionAt(60_000))
     assertFalse(CarPlayback.parse("""{"track":null,"isPlaying":false,"positionMs":0,"status":"Play a song in Spotify"}""", 0).hasTrack)
   }
+
+  @Test fun inABreakTheScreenMovesOnToTheNextLine() {
+    val lines = CarLyricsData.parse(lyricsJson).lines
+    assertEquals("before the song: the first line", 0, CarLyricsTiming.focusLine(lines, -1, true))
+    assertEquals("singing: that line", 1, CarLyricsTiming.focusLine(lines, 1, false))
+    assertEquals("a break: the line coming up", 2, CarLyricsTiming.focusLine(lines, 1, true))
+    assertEquals("after the last line: it stays", 2, CarLyricsTiming.focusLine(lines, 2, true))
+    assertEquals(-1, CarLyricsTiming.focusLine(emptyList(), -1, false))
+  }
+
+  @Test fun theBreakDotsFillUpThroughTheBreak() {
+    val lines = CarLyricsData.parse(lyricsJson).lines
+    // Line 1 ends at 3000, line 2 starts at 9000.
+    assertEquals(0.5, CarLyricsTiming.breakProgress(lines, 1, true, 6000)!!, 1e-9)
+    assertEquals(null, CarLyricsTiming.breakProgress(lines, 1, false, 6000))
+    assertEquals("no dots after the last line", null, CarLyricsTiming.breakProgress(lines, 2, true, 12000))
+  }
+
+  @Test fun theBlurSpreadsColourAndKeepsFlatAreas() {
+    val flat = IntArray(16) { 0xFF336699.toInt() }
+    assertEquals(flat.toList(), CarBlur.boxBlur(flat, 4, 4, 1, 3).toList())
+    val dot = IntArray(25).also { it[12] = 0xFFFFFFFF.toInt() }.also { for (i in it.indices) if (i != 12) it[i] = 0xFF000000.toInt() }
+    val blurred = CarBlur.boxBlur(dot, 5, 5, 1, 1)
+    assertTrue("the centre dims", (blurred[12] and 255) < 255)
+    assertTrue("its neighbours light up", (blurred[11] and 255) > 0)
+    assertEquals("opaque", 0xFF, blurred[0] ushr 24)
+  }
 }

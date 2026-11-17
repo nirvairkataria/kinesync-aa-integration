@@ -100,6 +100,29 @@ object CarLyricsTiming {
   }
 
   /**
+   * The line the screen scrolls to: the one being sung or, in a break and
+   * before the first line, the one coming up. -1 with no lines.
+   */
+  fun focusLine(lines: List<CarLine>, active: Int, inBreak: Boolean): Int {
+    if (lines.isEmpty()) return -1
+    if (active < 0) return 0
+    return if (inBreak && active + 1 < lines.size) active + 1 else active
+  }
+
+  /**
+   * How far through a break (0 to 1) the song is, for the dots that fill up
+   * as it goes: from the end of the line before (or the song's start) to the
+   * next line. Null outside a break, and after the last line.
+   */
+  fun breakProgress(lines: List<CarLine>, active: Int, inBreak: Boolean, positionMs: Long): Double? {
+    if (!inBreak) return null
+    val next = lines.getOrNull(active + 1) ?: return null
+    val start = if (active < 0) 0L else lines[active].endMs
+    val span = (next.startMs - start).coerceAtLeast(1)
+    return ((positionMs - start).toDouble() / span).coerceIn(0.0, 1.0)
+  }
+
+  /**
    * How much of the line's text is sung: a character count with a fraction,
    * so the highlight sweeps through each syllable over its time. A line
    * without syllable timing lights up whole once it starts.

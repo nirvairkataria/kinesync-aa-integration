@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import {
   androidAutoLyricsChanged,
   androidAutoPlaybackChanged,
+  makeAndroidAutoArtwork,
   makeAndroidAutoLyrics,
   makeAndroidAutoPlayback,
 } from '@/lib/android-auto-snapshot';
@@ -21,6 +22,7 @@ declare class AndroidAutoModule extends NativeModule<{
 }> {
   updatePlayback(json: string): void;
   updateLyrics(json: string): void;
+  updateArtwork(uri: string): void;
   isCarConnected(): boolean;
 }
 
@@ -125,14 +127,24 @@ export function startAndroidAutoSync() {
     module.updateLyrics(JSON.stringify(makeAndroidAutoLyrics(usePlaybackStore.getState())));
   };
 
+  let artwork: string | null = null;
+  const publishArtwork = () => {
+    const next = makeAndroidAutoArtwork(usePlaybackStore.getState());
+    if (next === artwork) return;
+    artwork = next;
+    module.updateArtwork(next);
+  };
+
   // Lyrics first so the first playback snapshot already has its lines.
   publishLyrics();
   publishPlayback();
+  publishArtwork();
   useAndroidAutoStore.setState({ carConnected: module.isCarConnected() });
 
   const unsubscribeStore = usePlaybackStore.subscribe((next, previous) => {
     if (androidAutoLyricsChanged(next, previous)) publishLyrics();
     if (androidAutoPlaybackChanged(next, previous)) publishPlayback();
+    if (next.currentTrack !== previous.currentTrack || next.connectionStatus !== previous.connectionStatus || next.playbackMode !== previous.playbackMode) publishArtwork();
   });
   const connection = module.addListener('onCarConnectionChange', ({ connected }) => {
     useAndroidAutoStore.setState({ carConnected: Boolean(connected) });
