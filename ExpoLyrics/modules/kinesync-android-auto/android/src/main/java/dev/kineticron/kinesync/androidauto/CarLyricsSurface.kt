@@ -54,6 +54,9 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var visibleArea: Rect? = null
   private var stableArea: Rect? = null
   private var latestArea: Rect? = null
+  /** When the latest burst of drawing-area changes began, and the largest area in it. */
+  private var areaAt = 0L
+  private var burstLargest: Rect? = null
   private var visible = false
   private var scheduled = false
   private var lastFrameAt = 0L
@@ -67,6 +70,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
       visibleArea = null
       stableArea = null
       latestArea = null
+      burstLargest = null
     }
     surface = container.surface
     width = container.width
@@ -74,11 +78,30 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     requestFrame()
   }
 
-  // Android Auto can send the visible area well after the stable one when the
-  // screen switches between split and full screen, so the latest of the two is used.
   override fun onVisibleAreaChanged(area: Rect) = onMain {
-    Log.i(TAG, "Visible area $area on ${width}x$height")
-    visibleArea = Rect(area); latestArea = visibleArea; requestFrame()
+    visibleArea = Rect(area)
+    areaChanged(area, "Visible")
+  }
+
+  /**
+   * Tapping the lyrics card in split screen, Android Auto sends the full
+   * screen's area and the card's again in the same instant, then the full
+   * screen's once more up to ten seconds later (seen in its logs). A real
+   * switch to split screen comes on its own. So within a burst of changes
+   * (a fraction of a second) the largest area wins.
+   */
+  private fun areaChanged(area: Rect, kind: String) {
+    val now = SystemClock.uptimeMillis()
+    // A burst runs from its first change, so a stream of changes cannot hold the largest area forever.
+    val inBurst = now - areaAt <= AREA_BURST_MS
+    if (!inBurst) areaAt = now
+    val best = burstLargest
+    val size = area.width().toLong() * area.height()
+    val chosen = if (inBurst && best != null && size < best.width().toLong() * best.height()) best else Rect(area)
+    burstLargest = chosen
+    latestArea = chosen
+    Log.i(TAG, "$kind area $area on ${width}x$height, using $chosen")
+    requestFrame()
   }
 
   // Touch, as Android Auto passes it to a navigation app's screen (a map's pan and taps).
@@ -129,8 +152,8 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   }
 
   override fun onStableAreaChanged(area: Rect) = onMain {
-    Log.i(TAG, "Stable area $area on ${width}x$height")
-    stableArea = Rect(area); latestArea = stableArea; requestFrame()
+    stableArea = Rect(area)
+    areaChanged(area, "Stable")
   }
 
   override fun onSurfaceDestroyed(container: SurfaceContainer) = onMain {
@@ -178,6 +201,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     const val FRAME_MS = 16L
     /** How long a marked line waits for the tap that jumps to it (the renderer keeps it lit as long). */
     const val CONFIRM_MS = 3000L
+    const val AREA_BURST_MS = 150L
     const val TAG = "KineSyncAndroidAuto"
   }
 
