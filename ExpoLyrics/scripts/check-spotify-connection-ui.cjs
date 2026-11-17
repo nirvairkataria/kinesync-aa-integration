@@ -77,11 +77,13 @@ function visit(node) {
   ts.forEachChild(node,visit);
 }
 visit(ast);assert.equal(gated.size,0);
-for(const platform of ['ios','android','web'])for(const bridge of ['connected','disconnected'])for(const enabled of [true,false]) {
+for(const platform of ['ios','android','web'])for(const bridge of ['connected','disconnected'])for(const enabled of [true,false])for(const followingApp of [false,true]) {
   const ctx={Platform:{OS:platform},usePlaybackStore:{getState:()=>({playbackMode:'mobile',connectionStatus:bridge})},
-    useSpotifyConnectionStore:{getState:()=>({health:{controlsEnabled:enabled}})},usePlayerTourStore:{getState:()=>({active:false})},result:null};
+    useSpotifyConnectionStore:{getState:()=>({health:{controlsEnabled:enabled}})},usePlayerTourStore:{getState:()=>({active:false})},
+    isFollowingSpotifyApp:()=>followingApp,result:null};
   vm.runInNewContext(`${guardCode};result=nativePlaybackUnavailable();`,ctx);
-  assert.equal(ctx.result,platform!=='web'&&bridge!=='connected'&&!enabled,'health cannot steal bridge or web routing');
+  // Following the Spotify app, controls use Android's media controls: web health does not gate them.
+  assert.equal(ctx.result,platform!=='web'&&bridge!=='connected'&&!enabled&&!followingApp,'health cannot steal bridge, web or Spotify app routing');
 }
 // 5. Verify persisted Settings toggle on actual Settings PAGE
 const exploreSource = fs.readFileSync(path.join(__dirname, '../app/(tabs)/explore.tsx'), 'utf8');

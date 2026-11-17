@@ -137,6 +137,9 @@ function LyricsPlaybackWakeLock() {
 
 function nativePlaybackUnavailable(action?: 'pause' | 'resume' | 'previous' | 'next' | 'seek') {
   const state = usePlaybackStore.getState();
+  // Following the Spotify app, the controls go through Android's media controls
+  // (spotifyAppControls), not the Spotify web connection whose health is checked below.
+  if (isFollowingSpotifyApp() && state.connectionStatus !== 'connected') return false;
   const unavailable = (Platform.OS === 'ios' || Platform.OS === 'android') && state.playbackMode === 'mobile' && state.connectionStatus !== 'connected' &&
     !usePlayerTourStore.getState().active && !useSpotifyConnectionStore.getState().health.controlsEnabled;
   if (unavailable) return true;
@@ -271,7 +274,10 @@ export default function HomeScreen() {
   const spotifyHealth = useSpotifyConnectionStore(s => s.health);
   const nativeControlsEnabled = spotifyHealth.controlsEnabled;
   const nativeSelected = usePlaybackStore(s => s.playbackMode === 'mobile' && s.connectionStatus !== 'connected');
-  const isMobileNative = (Platform.OS === 'ios' || Platform.OS === 'android') && nativeSelected;
+  const followSpotifyApp = usePhonePlaybackSource((s) => s.source === 'spotify-app');
+  // Following the Spotify app, controls go through Android's media controls, so the
+  // Spotify web connection's health does not disable them.
+  const isMobileNative = (Platform.OS === 'ios' || Platform.OS === 'android') && nativeSelected && !(followSpotifyApp && isFollowingSpotifyApp());
   const nativeUnavailable = isMobileNative && !nativeControlsEnabled;
   const router = useRouter();
   const [screenFocused, setIsScreenFocused] = useState(true);
@@ -298,7 +304,6 @@ export default function HomeScreen() {
   const playbackMode = usePlaybackStore((s) => s.playbackMode);
   const spotifySignedIn = useSpotifySessionStore((s) => s.signedIn);
   // Following the Spotify app needs no Spotify sign-in to show playback.
-  const followSpotifyApp = usePhonePlaybackSource((s) => s.source === 'spotify-app');
   const mobileReady = spotifySignedIn || followSpotifyApp;
   const showEmptyState = !tour.active && (!currentTrack || (playbackMode === 'mobile' && !mobileReady) || (playbackMode === 'desktop' && connectionStatus !== 'connected'));
   const errorMessage = usePlaybackStore((s) => s.errorMessage);
