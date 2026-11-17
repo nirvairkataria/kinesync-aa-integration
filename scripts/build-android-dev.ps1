@@ -58,25 +58,20 @@ function Run($exe, [string[]]$arguments) {
 
 if (-not (Test-Path (Join-Path $app 'package.json'))) { Fail "ExpoLyrics not found next to this script ($repo)." }
 
-# React Native's native builds make very long file paths. Windows needs long paths turned on for them.
+# React Native's C++ builds make file paths past Windows' 260-character limit,
+# wherever the repository is. Windows long paths must be on for them (once,
+# as administrator), and the SDK's ninja must be one that uses them (below).
 $longPaths = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled
 if ($longPaths -ne 1) {
-  Say 'Note: Windows long paths are off. If the build fails with a path or CMake error, turn them on once' Yellow
-  Say '(PowerShell as administrator), restart the PC, and build again:' Yellow
-  Say '  New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force'
+  Say 'Windows long paths are off, and the Android build needs them. Turn them on once:' Yellow
+  Say '  1. Open PowerShell as administrator (right-click Start, Terminal (Admin))' Yellow
+  Say '  2. Run:  New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force'
+  Say '  3. Restart the PC, then build again.' Yellow
+  Fail 'Windows long paths are off.'
 }
 
-# React Native's C++ builds nest the repository path inside itself, and the
-# Android SDK's ninja cannot go past 260 characters even with long paths on
-# ("ninja: error: mkdir(...): No such file or directory"). A short path avoids it.
-if ($repo.Length -gt 12) {
-  Say "The repository is at $repo, which is too long a path for React Native's C++ build on Windows." Yellow
-  Say 'Make a copy for Android builds at a short path, and build from there:' Yellow
-  Say "  git clone -b claude/android-auto-lyrics-research-6hh0cy https://github.com/nirvairkataria/kinesync-aa-integration.git C:\ks"
-  Say '  C:\ks\scripts\build-android-dev.cmd'
-  Say 'Continuing anyway in 10 seconds (close this window to stop)...' Yellow
-  Start-Sleep -Seconds 10
-}
+# Shorter is still better: the C++ build nests the repository path inside itself.
+if ($repo.Length -gt 40) { Say "Tip: a short repository path (like C:\ks) keeps the C++ build's paths shorter. This one is $repo." Yellow }
 
 Step 'Checking tools'
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail 'Node.js is not installed (https://nodejs.org, the LTS version), or a new terminal is needed after installing it.' }
@@ -98,6 +93,33 @@ if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.
   else { Fail "Java not found. Android Studio includes it: install Android Studio, or set JAVA_HOME to a JDK 17 or newer." }
 }
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
+
+# The SDK's CMake 3.22.1 ships ninja 1.10, which cannot use Windows long paths
+# ("Filename longer than 260 characters"). Ninja 1.12 can: put it in place of
+# the old one in every SDK CMake (the old one is kept as ninja.exe.old).
+$ninjaUrl = 'https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip'
+$cmakeRoot = Join-Path $env:ANDROID_HOME 'cmake'
+$ninjas = @(Get-ChildItem $cmakeRoot -Filter ninja.exe -Recurse -ErrorAction SilentlyContinue)
+if ($ninjas.Count -eq 0) { Say 'No SDK CMake yet: Gradle will install it. If the build then fails with "Filename longer than 260 characters", run this again.' Yellow }
+$newNinja = $null
+foreach ($ninja in $ninjas) {
+  $version = try { [version]((& $ninja.FullName --version) -replace '[^0-9.].*$', '') } catch { [version]'0.0' }
+  if ($version -ge [version]'1.12') { continue }
+  if (-not $newNinja) {
+    Say "Updating the Android SDK's ninja $version to 1.12.1, which supports long paths"
+    $download = Join-Path $env:TEMP 'kinesync-ninja'
+    New-Item -ItemType Directory -Force $download | Out-Null
+    # Windows PowerShell 5.1 defaults to old TLS, which GitHub refuses.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri $ninjaUrl -OutFile (Join-Path $download 'ninja-win.zip')
+    Expand-Archive -Force (Join-Path $download 'ninja-win.zip') $download
+    $newNinja = Join-Path $download 'ninja.exe'
+  }
+  $old = "$($ninja.FullName).old"
+  if (-not (Test-Path $old)) { Copy-Item $ninja.FullName $old }
+  Copy-Item $newNinja $ninja.FullName -Force
+  Say "  replaced $($ninja.FullName)"
+}
 Say "Node $(node --version), SDK $env:ANDROID_HOME, Java $env:JAVA_HOME"
 
 if (-not $NoPull) {

@@ -10,11 +10,14 @@ signs it with the same test key so it installs over the GitHub builds.
    once and finish the setup wizard so it downloads the Android SDK. Its
    bundled Java is used, so no separate JDK is needed.
 2. Install [Node.js](https://nodejs.org) (LTS) and [Git](https://git-scm.com).
-3. Clone this repository to a short path, `C:\ks`. React Native's C++ builds
-   nest the repository path inside itself, and the Android SDK's ninja fails
-   past 260 characters ("ninja: error: mkdir(...): No such file or
-   directory"), even with Windows long paths turned on. A copy at
-   `C:\Users\<you>\kinesync-aa-integration` is too long.
+3. Turn on Windows long paths, once. React Native's C++ build makes paths
+   past 260 characters wherever the repository is. In PowerShell as
+   administrator run
+   `New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force`
+   and restart the PC. The script also puts ninja 1.12 in place of the
+   Android SDK's ninja 1.10, which cannot use long paths ("Filename longer
+   than 260 characters"). The old one is kept as `ninja.exe.old`.
+   Cloning to a short path such as `C:\ks` still helps.
 4. Put the test signing key at `%USERPROFILE%\.kinesync\test.keystore`
    (create the `.kinesync` folder). It is the same key as the
    `ANDROID_TEST_KEYSTORE_BASE64` secret. Keep it out of the repository.
