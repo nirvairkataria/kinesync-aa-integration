@@ -59,3 +59,9 @@ app. Leave it out of pull requests to Kineticron/KineSync:
 `ExpoLyrics/components/lyrics/spotify-native-detector.tsx`, the
 `test:android-auto` script and the unit-test task in
 `.github/workflows/android-development-build.yml`.
+
+## Local Android build
+
+`scripts/build-android-dev.ps1`, `scripts/build-android-dev.cmd` and
+`docs/local-android-build.md` build the dev APK on a Windows PC without GitHub
+Actions minutes. Fork-only tooling, leave out of pull requests.
