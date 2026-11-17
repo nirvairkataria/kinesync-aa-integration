@@ -19,11 +19,13 @@ the buttons, and the lyrics use the rest. In split screen they are left out,
 because the media card beside it shows them. The buttons are previous,
 play/pause, next and text size (four sizes, kept between drives).
 
-Swiping scrolls the lyrics, and a few seconds after the last touch they glide
-back to the song. Double-tapping a line jumps the song to it: the first tap
-lights the line up, the second (within 0.6 seconds) jumps. Android Auto
-reports only finished taps, not how long a press lasts, so a double tap stands
-in for a long press. In split screen a tap opens the full screen instead.
+Swiping scrolls the lyrics, with every line clear and evenly lit to read, and
+a few seconds after the last touch they glide back to the song. Tapping a line
+lights it up, and tapping it again within three seconds jumps the song to it.
+Android Auto reports only finished taps, not how long a press lasts, so the
+second tap stands in for a long press. It need not be quick: a fast double tap
+can reach the app as a map zoom instead, which counts too. In split screen a
+tap opens the full screen instead.
 
 With Spotify on the phone, jumping uses Android's media controls, which need
 KineSync's notification access (the same as following the Spotify app).

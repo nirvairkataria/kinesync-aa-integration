@@ -274,6 +274,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     drawnLeft = area.left.toFloat()
     drawnRight = area.right.toFloat()
     val marked = if (nowMs - markedAtMs < MARK_MS) markedLine else -1
+    val browsing = userOffset != 0f || flingVelocity != 0f
     if (marked >= 0) moving = true
 
     canvas.save()
@@ -291,8 +292,14 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       else block.y += (target - block.y) * lineStep
       val isSinging = i in singing
       val targetScale = if (isSinging) 1f else INACTIVE_SCALE
-      val targetAlpha = if (isSinging) 1f else ((if (i < focus) 0.36f else 0.46f) - 0.06f * (distance - 1)).coerceAtLeast(0.16f)
-      val targetBlur = if (isSinging || i == focus) 0f else min(distance * 1.3f, 5f) * density
+      // While the lyrics are being scrolled, every line is clear and evenly lit, to read
+      // (as on the phone); following the song, they dim and blur with distance.
+      val targetAlpha = when {
+        isSinging -> 1f
+        browsing -> BROWSE_ALPHA
+        else -> ((if (i < focus) 0.36f else 0.46f) - 0.06f * (distance - 1)).coerceAtLeast(0.16f)
+      }
+      val targetBlur = if (isSinging || i == focus || browsing) 0f else min(distance * 1.3f, 5f) * density
       if (block.alpha == 0f && dt == 0f) {
         block.scale = targetScale
         block.alpha = targetAlpha
@@ -674,7 +681,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     const val FADE_SECONDS = 0.2f
     /** After the last touch, the lyrics glide back to the song. */
     const val FOLLOW_AFTER_MS = 3000L
-    /** A tapped line stays lit this long, waiting for the second tap. */
-    const val MARK_MS = 600L
+    /** A tapped line stays lit this long, waiting for the tap that jumps to it (CarLyricsSurface.CONFIRM_MS). */
+    const val MARK_MS = 3000L
+    /** Every line's brightness while scrolling. */
+    const val BROWSE_ALPHA = 0.6f
   }
 }
