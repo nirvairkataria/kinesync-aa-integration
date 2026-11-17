@@ -48,6 +48,9 @@ jobs:
   build-android-development:
     name: Build Android development APK
     runs-on: ubuntu-24.04
+    # Publishes the APK as a release (contents: write); the workflow default stays read.
+    permissions:
+      contents: write
     timeout-minutes: 75
 
     steps:
@@ -124,21 +127,27 @@ jobs:
           sha256sum KineSync-Android-dev.apk > KineSync-Android-dev.apk.sha256
           # Updates load only into a build with the same runtime version.
           runtime="$(npx expo-updates runtimeversion:resolve --platform android | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0)).runtimeVersion)")"
+          echo "RUNTIME_VERSION=${runtime}" >> "${GITHUB_ENV}"
           {
             echo "### KineSync Dev (Android)"
             echo
             echo "Runtime version: \`${runtime}\`"
             echo
-            echo "Install the APK from this run's artifacts. Updates published for this runtime version load into it without a new APK."
+            echo "Install the APK from the dev-build release (link below). Updates published for this runtime version load into it without a new APK."
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: KineSync-Android-dev-apk
-          path: |
-            ExpoLyrics/KineSync-Android-dev.apk
-            ExpoLyrics/KineSync-Android-dev.apk.sha256
-          if-no-files-found: error
-          # Only the newest APK is ever installed: older ones would fill the Actions storage.
-          retention-days: 7
+      - name: Publish the APK as a release
+        # Release downloads do not count toward the Actions storage allowance
+        # (artifacts do, and it can run out mid-month). One pre-release, replaced
+        # by each build: dev-build on the Releases page.
+        working-directory: ExpoLyrics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete dev-build --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes 2>/dev/null || true
+          gh release create dev-build KineSync-Android-dev.apk KineSync-Android-dev.apk.sha256 \
+            --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease \
+            --title "KineSync Dev (Android) (${GITHUB_REF_NAME} @ ${GITHUB_SHA::7})" \
+            --notes "Development build from run ${GITHUB_RUN_NUMBER}, runtime version ${RUNTIME_VERSION}. Install KineSync-Android-dev.apk over the previous dev build; Expo updates for this runtime version load into it."
+          echo "Download: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/dev-build" >> "${GITHUB_STEP_SUMMARY}"

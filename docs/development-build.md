@@ -31,7 +31,10 @@ update.
 2. Create an access token (expo.dev > Account settings > Access tokens) and
    add it as the repository **secret** `EXPO_TOKEN`.
 3. Run **Actions > Android development build > Run workflow** and install
-   `KineSync-Android-dev.apk` from the run's artifacts.
+   `KineSync-Android-dev.apk` from the **dev-build** pre-release on the
+   repository's Releases page. Each build replaces it. (Releases, unlike run
+   artifacts, do not count toward the Actions storage allowance.) The test APK
+   is published the same way, as the **test-apk** pre-release.
 4. Optional, so each new APK installs over the last one instead of needing an
    uninstall: add a test signing key as the repository **secret**
    `ANDROID_TEST_KEYSTORE_BASE64`. Make it once with

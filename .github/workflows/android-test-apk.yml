@@ -28,6 +28,9 @@ jobs:
   build-android-test-apk:
     name: Build Android test APK
     runs-on: ubuntu-24.04
+    # Publishes the APK as a release (contents: write); the workflow default stays read.
+    permissions:
+      contents: write
     timeout-minutes: 75
 
     steps:
@@ -119,13 +122,18 @@ jobs:
           rm -f test.keystore
           sha256sum KineSync-Android-test.apk > KineSync-Android-test.apk.sha256
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: KineSync-Android-test-apk
-          path: |
-            ExpoLyrics/KineSync-Android-test.apk
-            ExpoLyrics/KineSync-Android-test.apk.sha256
-          if-no-files-found: error
-          # Only the newest APK is ever installed: older ones would fill the Actions storage.
-          retention-days: 7
+      - name: Publish the APK as a release
+        # Release downloads do not count toward the Actions storage allowance
+        # (artifacts do, and it can run out mid-month). One pre-release, replaced
+        # by each build: test-apk on the Releases page.
+        working-directory: ExpoLyrics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release delete test-apk --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes 2>/dev/null || true
+          gh release create test-apk KineSync-Android-test.apk KineSync-Android-test.apk.sha256 \
+            --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease \
+            --title "KineSync test APK (Android) (${GITHUB_REF_NAME} @ ${GITHUB_SHA::7})" \
+            --notes "Test APK from run ${GITHUB_RUN_NUMBER}. Install KineSync-Android-test.apk over the previous one."
+          echo "Download: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/test-apk" >> "${GITHUB_STEP_SUMMARY}"
