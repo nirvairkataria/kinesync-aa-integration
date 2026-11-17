@@ -36,7 +36,7 @@ $script:log.AutoFlush = $true
 
 function Say($text, $color) {
   if ($color) { Write-Host $text -ForegroundColor $color } else { Write-Host $text }
-  $script:log.WriteLine($text)
+  try { $script:log.WriteLine($text) } catch { }  # the log is closed once the build has stopped
 }
 function Step($text) { Say ''; Say "== $text" Cyan }
 function Fail($text) {
@@ -59,6 +59,19 @@ function Run($exe, [string[]]$arguments) {
   $code = $LASTEXITCODE
   $ErrorActionPreference = $previous
   if ($code -ne 0) { Fail "$exe $($arguments -join ' ') exited with code $code" }
+}
+
+# Leftover Java processes of Gradle or Kotlin (not other Java programs).
+function Stop-BuildProcesses($when) {
+  # Windows PowerShell stops on a native tool's error output while it is redirected, so allow it here.
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  if (Test-Path '.\gradlew.bat') { & .\gradlew.bat --stop *> $null }
+  $ErrorActionPreference = $previous
+  $leftovers = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe' OR Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match 'gradle|kotlin' })
+  foreach ($process in $leftovers) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+  if ($leftovers.Count -gt 0) { Say "Stopped $($leftovers.Count) Gradle/Kotlin process(es) $when." }
 }
 
 if (-not (Test-Path (Join-Path $app 'package.json'))) { Fail "ExpoLyrics not found next to this script ($repo)." }
@@ -176,17 +189,14 @@ try {
   $tasks = @("assemble$variant")
   if (-not $SkipTests) { $tasks = @(":kinesync-android-auto:test$($variant)UnitTest") + $tasks }
   Push-Location 'android'
-  # No Gradle or Kotlin daemons left running afterwards (as the GitHub build does):
-  # on Windows a leftover daemon keeps build files open, and the next build fails
-  # with "Unable to delete file". Stop any from earlier builds first.
-  # Only Java processes of Gradle or Kotlin are stopped, not other Java programs.
-  & .\gradlew.bat --stop | Out-Null
-  $leftovers = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe' OR Name = 'javaw.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'gradle|kotlin' })
-  foreach ($process in $leftovers) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
-  if ($leftovers.Count -gt 0) { Say "Stopped $($leftovers.Count) leftover Gradle/Kotlin process(es) from an earlier build." }
-  Run '.\gradlew.bat' (@('--stacktrace', '--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process', '-PreactNativeArchitectures=arm64-v8a',
-    '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m') + $tasks)
+  # Gradle runs without its daemon (as the GitHub build does), and the Kotlin
+  # compiler's own process (it needs the memory: compiling inside Gradle runs out)
+  # is stopped after the build, success or not. On Windows a leftover process
+  # keeps build files open, and the next build fails with "Unable to delete file".
+  Stop-BuildProcesses 'from an earlier build'
+  $script:stopAfter = $true
+  Run '.\gradlew.bat' (@('--stacktrace', '--no-daemon', '-Pkotlin.daemon.jvmargs=-Xmx3g', '-PreactNativeArchitectures=arm64-v8a',
+    '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g') + $tasks)
   Pop-Location
 
   $built = Get-ChildItem "android\app\build\outputs\apk\$($variant.ToLower())\*.apk" | Select-Object -First 1
@@ -230,6 +240,14 @@ try {
 } catch {
   Fail "$($_.Exception.Message) ($($_.InvocationInfo.PositionMessage))"
 } finally {
+  if ($script:stopAfter) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    Push-Location (Join-Path $app 'android')
+    Stop-BuildProcesses 'left by this build'
+    Pop-Location
+    $ErrorActionPreference = $previous
+  }
   Pop-Location
   $script:log.Close()
 }
