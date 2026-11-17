@@ -39,6 +39,12 @@ Options, from a terminal in the repository:
   over USB (USB debugging on, in Developer options).
 - `scripts\build-android-dev.cmd -NoPull` builds what is checked out now.
 - `scripts\build-android-dev.cmd -SkipTests` skips the unit tests.
+- `scripts\build-android-dev.cmd -Complete` bundles this checkout's
+  JavaScript inside the APK (a release build of KineSync Dev), so everything
+  comes from the PC: no Expo update, no dev server, no GitHub minutes. It
+  installs over KineSync Dev and needs the test key. That APK runs only its own
+  JavaScript, so a JavaScript change needs a new build. A normal build
+  afterwards goes back to Expo updates.
 - `scripts\build-android-dev.cmd -Keystore D:\path\test.keystore` uses a key
   somewhere else.
 

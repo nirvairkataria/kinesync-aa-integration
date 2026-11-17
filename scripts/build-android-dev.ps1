@@ -5,6 +5,7 @@
 #   scripts\build-android-dev.cmd              pull, build, sign
 #   scripts\build-android-dev.cmd -Install     ...then install on the phone over USB
 #   scripts\build-android-dev.cmd -NoPull      build what is checked out now
+#   scripts\build-android-dev.cmd -Complete    the JavaScript inside the APK too (no Expo update needed)
 #   scripts\build-android-dev.cmd -Keystore D:\keys\test.keystore
 #
 # The APK is signed with the same test key as the GitHub builds, so it installs
@@ -15,6 +16,10 @@ param(
   [switch]$Install,
   [switch]$NoPull,
   [switch]$SkipTests,
+  # A complete APK: this checkout's JavaScript bundled inside (a release build of
+  # KineSync Dev), so it needs no Expo update or dev server, and uses no GitHub minutes.
+  # It runs only that JavaScript: JavaScript changes then need a new build.
+  [switch]$Complete,
   [string]$Keystore = (Join-Path $env:USERPROFILE '.kinesync\test.keystore')
 )
 
@@ -144,15 +149,21 @@ try {
   }
 
   # The same build settings as the GitHub workflow: installs as "KineSync Dev" and takes Expo updates.
+  # A complete build installs as KineSync Dev too, but runs only its own bundled JavaScript.
   $env:KINESYNC_DEV_BUILD = '1'
-  $env:KINESYNC_EAS_UPDATES = '1'
+  $env:KINESYNC_EAS_UPDATES = if ($Complete) { '0' } else { '1' }
+  $variant = if ($Complete) { 'Release' } else { 'Debug' }
+  if ($Complete) {
+    if (-not (Test-Path $Keystore)) { Fail "A complete APK must be signed with the test key, and there is none at $Keystore." }
+    Say 'Complete APK: the JavaScript is bundled inside (a few minutes more).'
+  }
 
   Step 'Generating the Android project (expo prebuild)'
   Run 'npx.cmd' @('expo', 'prebuild', '--clean', '--platform', 'android')
 
   Step 'Building the APK (the first build takes 10 to 20 minutes)'
-  $tasks = @('assembleDebug')
-  if (-not $SkipTests) { $tasks = @(':kinesync-android-auto:testDebugUnitTest') + $tasks }
+  $tasks = @("assemble$variant")
+  if (-not $SkipTests) { $tasks = @(":kinesync-android-auto:test$($variant)UnitTest") + $tasks }
   Push-Location 'android'
   # No Gradle or Kotlin daemons left running afterwards (as the GitHub build does):
   # on Windows a leftover daemon keeps build files open, and the next build fails
@@ -167,7 +178,7 @@ try {
     '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m') + $tasks)
   Pop-Location
 
-  $built = Get-ChildItem 'android\app\build\outputs\apk\debug\*.apk' | Select-Object -First 1
+  $built = Get-ChildItem "android\app\build\outputs\apk\$($variant.ToLower())\*.apk" | Select-Object -First 1
   if (-not $built) { Fail 'Gradle finished but no APK was found.' }
   $output = Join-Path $app 'KineSync-Android-dev.apk'
 
@@ -186,7 +197,7 @@ try {
     Say '(uninstall that first, which signs you out). Put test.keystore there to avoid it.' Yellow
   }
 
-  $runtime = try { ((npx.cmd expo-updates runtimeversion:resolve --platform android) -join '' | ConvertFrom-Json).runtimeVersion } catch { 'unknown' }
+  $runtime = if ($Complete) { 'none (the JavaScript is bundled inside)' } else { try { ((npx.cmd expo-updates runtimeversion:resolve --platform android) -join '' | ConvertFrom-Json).runtimeVersion } catch { 'unknown' } }
 
   if ($Install) {
     Step 'Installing on the phone'
@@ -203,7 +214,8 @@ try {
   Say ''
   Say "Done in $minutes min." Green
   Say "APK: $output"
-  Say "Runtime version: $runtime (Expo updates for this version load into it)"
+  if ($Complete) { Say 'Complete APK: it runs the JavaScript bundled inside it.' }
+  else { Say "Runtime version: $runtime (Expo updates for this version load into it)" }
 } catch {
   Fail "$($_.Exception.Message) ($($_.InvocationInfo.PositionMessage))"
 } finally {
