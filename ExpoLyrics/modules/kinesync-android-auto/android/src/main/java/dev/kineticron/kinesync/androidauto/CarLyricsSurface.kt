@@ -108,6 +108,53 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     requestFrame()
   }
 
+  // Touch, as Android Auto passes it to a navigation app's screen (a map's pan and taps).
+  override fun onScroll(distanceX: Float, distanceY: Float) = onMain {
+    // distanceY is how far the content scrolled up: the lyrics follow the finger.
+    renderer.scrollBy(-distanceY, SystemClock.elapsedRealtime())
+    requestFrame()
+  }
+
+  override fun onFling(velocityX: Float, velocityY: Float) = onMain {
+    renderer.fling(velocityY, SystemClock.elapsedRealtime())
+    requestFrame()
+  }
+
+  /**
+   * A tap marks a line (it lights up); tapping it again within a few seconds
+   * jumps the song there. Android Auto reports only finished taps (no press
+   * length), so the second tap stands in for a long press against bumps in
+   * the road. It need not be quick: a fast double tap on a navigation screen
+   * can reach the app as a zoom instead (the map gesture), which counts too.
+   */
+  override fun onClick(x: Float, y: Float) = onMain {
+    val line = renderer.lineAt(x, y)
+    Log.i(TAG, "Tap at $x,$y on line $line")
+    tapLine(line)
+  }
+
+  override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) = onMain {
+    val line = renderer.lineAt(focusX, focusY)
+    Log.i(TAG, "Zoom $scaleFactor at $focusX,$focusY on line $line")
+    // Only as the second tap on a marked line: a zoom never marks one.
+    if (line >= 0 && line == lastTapLine && SystemClock.elapsedRealtime() - lastTapAt <= CONFIRM_MS) tapLine(line)
+  }
+
+  private fun tapLine(line: Int) {
+    if (line < 0) return
+    val now = SystemClock.elapsedRealtime()
+    if (line == lastTapLine && now - lastTapAt <= CONFIRM_MS) {
+      lastTapLine = -1
+      renderer.follow()
+      onLineDoubleTapped?.invoke(line)
+    } else {
+      lastTapLine = line
+      lastTapAt = now
+      renderer.markLine(line, now)
+    }
+    requestFrame()
+  }
+
   override fun onStableAreaChanged(area: Rect) = onMain {
     stableArea = Rect(area)
     areaChanged(area, "Stable")
