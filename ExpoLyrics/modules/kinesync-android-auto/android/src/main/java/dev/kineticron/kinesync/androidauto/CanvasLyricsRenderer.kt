@@ -134,8 +134,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       val cover = if (inBand) min(tiny * 3.2f, band * 0.74f) else tiny * 3.2f
       val headTiny = if (inBand) min(tiny, cover / 2.5f) else tiny
       val headerTop = if (inBand) (band - cover) / 2f else area.top + margin * 0.6f
-      // In the row, stop short of the button on the right (about a row's height wide).
-      val right = if (inBand) area.right - band * 1.4f else (left + textWidth)
+      // In the row, stop short of the buttons on the right (four, each about a row's height wide).
+      val right = if (inBand) area.right - band * 4.6f else (left + textWidth)
       headerRect.set(left, headerTop, left + cover, headerTop + cover)
       val hasCover = artwork.drawCover(canvas, headerRect, cover * 0.14f, nowMs)
       val textLeft = if (hasCover) left + cover + headTiny * 0.8f else left

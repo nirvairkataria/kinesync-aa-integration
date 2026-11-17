@@ -10,10 +10,14 @@ smaller, dimmer and (on Android 12 and later) blurred the further away they
 are. Dots fill one after another through instrumental breaks, then swell and
 shrink away before the next line.
 
-On the whole screen the cover, title and artist sit at the top. In split
-screen they are left out, because the media card beside it shows them. The one
-button in the corner changes the text size (four sizes, kept between drives).
-Android Auto's own media bar has play/pause and skip.
+On the whole screen the cover, title and artist sit in the top row, left of
+the buttons, and the lyrics use the rest. In split screen they are left out,
+because the media card beside it shows them. The buttons are previous,
+play/pause, next and text size (four sizes, kept between drives).
+
+With Spotify on the phone the playback buttons are media keys, as a headset's
+buttons are, so they reach Spotify directly even with KineSync in the
+background. With a connected Desktop Bridge they go through KineSync to the PC.
 
 It does not play audio or navigate. Spotify (or the Desktop Bridge) keeps
 playing, and KineSync's own detection, lyric sources and timing drive the car
@@ -62,8 +66,8 @@ Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSO
   shows it, with every syllable's place in that text and its start and end.
   The cover art goes over on its own, only when it changes, because an inline
   image can be large.
-- `KineSyncCarAppService` is the car app: a navigation template with the text
-  size button (a navigation screen must have at least one).
+- `KineSyncCarAppService` is the car app: a navigation template with the four
+  buttons. The snapshot's `controls` says where playback buttons go.
 - `CarLyricsSurface` takes the screen Android Auto gives it and runs the frames:
   every display frame while the song plays and the screen shows, one frame
   when something changes otherwise. The clock runs natively between snapshots.
@@ -96,3 +100,10 @@ Android Auto is usually used with the phone locked. While a car is connected:
 - The Kotlin timing logic (`CarLyrics.kt`: the line being sung, breaks, how
   far into a line the singing is) has unit tests, run by the development
   build (`android-development-build.yml`).
+
+### Logs
+
+The car screen logs its surface size, drawing areas, screen focus and
+buttons under the tag `KineSyncAndroidAuto`:
+`adb logcat -s KineSyncAndroidAuto`.
+

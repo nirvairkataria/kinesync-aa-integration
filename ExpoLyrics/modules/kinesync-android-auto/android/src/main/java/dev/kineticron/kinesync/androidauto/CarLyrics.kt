@@ -51,6 +51,8 @@ data class CarPlayback(
   val receivedAtMs: Long,
   val durationMs: Long,
   val status: String,
+  /** The car's buttons go through KineSync to the Desktop Bridge; otherwise they send media keys on the phone. */
+  val desktopControls: Boolean = false,
 ) {
   /** The song position now: the snapshot's, plus the time since while playing. */
   fun positionAt(nowMs: Long): Long {
@@ -73,6 +75,7 @@ data class CarPlayback(
         receivedAtMs = receivedAtMs,
         durationMs = track?.optLong("durationMs") ?: 0,
         status = root.optString("status"),
+        desktopControls = root.optString("controls") == "desktop",
       )
     }
   }

@@ -39,6 +39,8 @@ assert.equal(A.makeAndroidAutoLyrics({ ...input, showTranslatedText: false }).li
 const playback = A.makeAndroidAutoPlayback(input, 5600);
 assert.deepEqual([playback.track.title, playback.isPlaying, playback.positionMs, playback.status], ['Night Drive', true, 1600, '']);
 assert.equal(A.makeAndroidAutoPlayback({ ...input, isPlaying: false }, 9000).positionMs, 1000, 'paused: the clock stands still');
+assert.equal(playback.controls, 'phone', 'Spotify on the phone: the car buttons send media keys');
+assert.equal(A.makeAndroidAutoPlayback({ ...input, playbackMode: 'desktop', connectionStatus: 'connected' }, 5000).controls, 'desktop', 'a connected Desktop Bridge: through KineSync');
 assert.equal(A.makeAndroidAutoPlayback({ ...input, lyrics: [], lyricsStatusMessage: '' }, 5000).status, 'Looking for lyrics…');
 const offline = { ...input, playbackMode: 'desktop', connectionStatus: 'disconnected' };
 assert.equal(A.makeAndroidAutoPlayback(offline, 5000).track, null, 'a disconnected Desktop Bridge shows no stale track');

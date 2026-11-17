@@ -44,6 +44,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private val frame = Runnable { doFrame() }
 
   override fun onSurfaceAvailable(container: SurfaceContainer) = onMain {
+    Log.i(TAG, "Surface ${container.width}x${container.height} (was ${width}x$height)")
     // A new size (split screen to full screen and back): the old areas no longer
     // fit it, so draw on the whole surface until Android Auto sends new ones.
     if (container.width != width || container.height != height) {
@@ -59,9 +60,15 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
 
   // Android Auto can send the visible area well after the stable one when the
   // screen switches between split and full screen, so the latest of the two is used.
-  override fun onVisibleAreaChanged(area: Rect) = onMain { visibleArea = Rect(area); latestArea = visibleArea; requestFrame() }
+  override fun onVisibleAreaChanged(area: Rect) = onMain {
+    Log.i(TAG, "Visible area $area on ${width}x$height")
+    visibleArea = Rect(area); latestArea = visibleArea; requestFrame()
+  }
 
-  override fun onStableAreaChanged(area: Rect) = onMain { stableArea = Rect(area); latestArea = stableArea; requestFrame() }
+  override fun onStableAreaChanged(area: Rect) = onMain {
+    Log.i(TAG, "Stable area $area on ${width}x$height")
+    stableArea = Rect(area); latestArea = stableArea; requestFrame()
+  }
 
   override fun onSurfaceDestroyed(container: SurfaceContainer) = onMain {
     surface = null
@@ -106,6 +113,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
 
   private companion object {
     const val FRAME_MS = 16L
+    const val TAG = "KineSyncAndroidAuto"
   }
 
   private fun onMain(work: () -> Unit) {

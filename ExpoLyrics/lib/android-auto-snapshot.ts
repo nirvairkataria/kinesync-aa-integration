@@ -30,6 +30,11 @@ export type AndroidAutoPlayback = {
   positionMs: number;
   /** What to show when there is nothing to sing (no track, no lyrics yet). */
   status: string;
+  /**
+   * Where the car's buttons go: 'phone' sends media keys to what plays on the
+   * phone (Spotify), 'desktop' goes through KineSync to the Desktop Bridge.
+   */
+  controls: 'phone' | 'desktop';
 };
 
 export type AndroidAutoLyricLine = {
@@ -80,6 +85,8 @@ export function makeAndroidAutoPlayback(input: AndroidAutoInput, nowMonotonicMs:
     isPlaying: Boolean(track && input.isPlaying),
     positionMs: track ? toMs(projectPlaybackPosition(input, nowMonotonicMs)) : 0,
     status: track ? (input.lyrics.length ? '' : cleanText(input.lyricsStatusMessage) || 'Looking for lyrics…') : idle,
+    // The same rule as the player screen's own controls: a connected Desktop Bridge gets them.
+    controls: input.connectionStatus === 'connected' ? 'desktop' : 'phone',
   };
 }
 
