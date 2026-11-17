@@ -122,6 +122,9 @@ for (const handler of ['onScroll', 'onFling', 'onClick', 'onScale']) assert.matc
 assert.doesNotMatch(kotlin('CarLyricsSurface.kt'), /Choreographer\.getInstance/, 'the car frame loop must not stop with the phone screen off');
 assert.match(read('lib/android-auto.ts'), /installBackupTimers\(/, 'JS timers keep running with the phone screen off');
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation "androidx\.car\.app:app:1\.4\.0"/);
+// Release builds shrink code (R8); the Car App Library works by reflection, so its classes and the car screen's are kept.
+assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /consumerProguardFiles 'consumer-rules\.pro'/);
+assert.match(read('modules/kinesync-android-auto/android/consumer-rules.pro'), /-keep class androidx\.car\.app\.\*\* \{ \*; \}/);
 
 // Wiring: the store goes to the car, the car's buttons to the player's own handlers, and detection runs in the background while a car is connected.
 assert.match(read('lib/android-auto.ts'), /if \(next === artwork\) return;/, 'the cover goes over only when it changes');
@@ -134,7 +137,7 @@ assert.match(detector, /if \(next === 'background'\) \{ if \(!isAndroidAutoConne
 // The module's Android code is committed (android/ folders are ignored unless a module opts in).
 const { execFileSync } = await import('node:child_process');
 const tracked = execFileSync('git', ['ls-files', 'modules/kinesync-android-auto'], { cwd: root, encoding: 'utf8' });
-for (const file of ['android/build.gradle', 'android/src/main/AndroidManifest.xml', 'android/src/main/java/dev/kineticron/kinesync/androidauto/KineSyncCarAppService.kt',
+for (const file of ['android/consumer-rules.pro', 'android/build.gradle', 'android/src/main/AndroidManifest.xml', 'android/src/main/java/dev/kineticron/kinesync/androidauto/KineSyncCarAppService.kt',
   'android/src/main/java/dev/kineticron/kinesync/androidauto/CanvasLyricsRenderer.kt', 'android/src/test/java/dev/kineticron/kinesync/androidauto/CarLyricsTest.kt']) {
   assert.ok(tracked.includes(`modules/kinesync-android-auto/${file}`), `${file} must be committed (see .gitignore)`);
 }

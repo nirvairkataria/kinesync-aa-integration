@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    // Keep rules the app's release build (R8) applies: see consumer-rules.pro.
+    consumerProguardFiles 'consumer-rules.pro'
   }
   // The car screen uses the phone's lyrics font (SF Pro Display), from the app's own assets.
   sourceSets {
