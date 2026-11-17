@@ -91,9 +91,10 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
    * the full screen's area then the split-screen card's in the same instant,
    * both when going to split screen and when the card is tapped to go full
    * screen, and in the second case corrects it only about ten seconds later.
-   * Two things help with that: after a burst it is asked to refresh the
-   * screen (onAreaBurst), and a touch outside the card proves the screen is
-   * full (see touchedAt).
+   * After a burst it is asked to refresh the screen (onAreaBurst). The area
+   * is never overridden here: a touch left of the card proves the screen is
+   * full, but using that left Android Auto believing the card's area was in
+   * use, so going back to split screen sent nothing and stayed full.
    */
   private fun areaChanged(area: Rect, kind: String) {
     val now = SystemClock.uptimeMillis()
@@ -121,24 +122,6 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     onAreaBurst?.invoke()
   }
 
-  /**
-   * A touch at (x, y): Android Auto only passes the app touches on its part
-   * of the screen, so one outside the area in use (left of the split-screen
-   * card, say) means the screen is really full. Returns true when that
-   * changed the area, and the touch should do nothing else.
-   */
-  private fun touchedAt(x: Float, y: Float): Boolean {
-    val area = latestArea ?: return false
-    val full = fullArea ?: return false
-    if (area == full || area.contains(x.toInt(), y.toInt()) || !full.contains(x.toInt(), y.toInt())) return false
-    Log.i(TAG, "Touch at $x,$y outside $area: the screen is full, using $full")
-    latestArea = Rect(full)
-    // (Registering the screen again to make Android Auto agree does not work: it
-    // repeats the card's area, and doing it while it delivers a touch crashes it.)
-    requestFrame()
-    return true
-  }
-
   // Touch, as Android Auto passes it to a navigation app's screen (a map's pan and taps).
   override fun onScroll(distanceX: Float, distanceY: Float) = onMain {
     // distanceY is how far the content scrolled up: the lyrics follow the finger.
@@ -159,14 +142,12 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
    * can reach the app as a zoom instead (the map gesture), which counts too.
    */
   override fun onClick(x: Float, y: Float) = onMain {
-    if (touchedAt(x, y)) return@onMain
     val line = renderer.lineAt(x, y)
     Log.i(TAG, "Tap at $x,$y on line $line")
     tapLine(line)
   }
 
   override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) = onMain {
-    if (touchedAt(focusX, focusY)) return@onMain
     val line = renderer.lineAt(focusX, focusY)
     Log.i(TAG, "Zoom $scaleFactor at $focusX,$focusY on line $line")
     // Only as the second tap on a marked line: a zoom never marks one.

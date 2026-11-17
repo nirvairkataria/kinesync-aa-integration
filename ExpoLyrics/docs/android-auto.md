@@ -123,14 +123,14 @@ Android Auto is usually used with the phone locked. While a car is connected:
 Android Auto sends the same burst of drawing areas (the full screen's, then
 the split-screen card's) both when going to split screen and when the card is
 tapped to go full screen, and in the second case its own state stays on the
-card's area for about ten seconds. KineSync uses the latest area it sends, so
-after tapping the card the lyrics can stay in the card's layout for those
-seconds. A tap left of where the card was fixes it at once: in split screen
-those touches never reach KineSync, so one proves the screen is full. Going
-back to split screen within those ten seconds can then keep the full layout,
-because Android Auto believes the card's area is still in use and sends
-nothing. Reopening KineSync fixes that. Registering the screen again does not
-help (Android Auto repeats the card's area) and crashes it during a touch.
+card's area for about ten seconds before it sends the full screen's. KineSync
+always uses the latest area it sends, so after tapping the card the lyrics can
+stay in the card's layout for those seconds, then fill the screen. It never
+overrides Android Auto: a tap left of the card proves the screen is full, but
+switching on that left Android Auto believing the card's area was in use, so
+going back to split screen sent nothing and stayed full. Registering the
+screen again does not help either (Android Auto repeats the card's area) and
+crashes it during a touch.
 
 ### Logs
 
