@@ -55,10 +55,6 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
   private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext)).also {
     it.onLineDoubleTapped = ::jumpToLine
     it.onAreaBurst = { invalidate() }
-    it.onReRegister = {
-      Log.i(TAG, "Registering the car screen again")
-      carContext.getCarService(AppManager::class.java).setSurfaceCallback(it)
-    }
   }
   private val main = Handler(Looper.getMainLooper())
   /** The play state the play/pause button shows; a change refreshes the buttons. */

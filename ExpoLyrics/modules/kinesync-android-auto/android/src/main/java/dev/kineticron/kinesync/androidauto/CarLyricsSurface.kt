@@ -59,9 +59,6 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var fullArea: Rect? = null
   /** After a burst of area changes: ask Android Auto to refresh the screen (LyricsScreen invalidates its template). */
   var onAreaBurst: (() -> Unit)? = null
-  /** Register this surface with Android Auto again (LyricsScreen), so it resends the current area. */
-  var onReRegister: (() -> Unit)? = null
-  private var reRegisteredAt = 0L
   private var visible = false
   private var scheduled = false
   private var lastFrameAt = 0L
@@ -102,13 +99,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     val now = SystemClock.uptimeMillis()
     val inBurst = now - areaAt <= AREA_BURST_MS
     areaAt = now
-    // Just after a touch proved the screen full and the screen was registered
-    // again: a smaller area then is Android Auto repeating its mistake.
     val full = fullArea
-    if (full != null && latestArea == full && area != full && now - reRegisteredAt <= RE_REGISTER_TRUST_MS) {
-      Log.i(TAG, "$kind area $area on ${width}x$height right after registering again: kept $full")
-      return
-    }
     latestArea = Rect(area)
     // The full screen: the largest area seen on this surface.
     if (full == null || area.width().toLong() * area.height() > full.width().toLong() * full.height()) fullArea = Rect(area)
@@ -142,11 +133,8 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     if (area == full || area.contains(x.toInt(), y.toInt()) || !full.contains(x.toInt(), y.toInt())) return false
     Log.i(TAG, "Touch at $x,$y outside $area: the screen is full, using $full")
     latestArea = Rect(full)
-    // Android Auto still thinks the card's area is in use, so going back to split
-    // screen would send nothing. Registering the screen again (as reopening the app
-    // does) makes it send the current area afresh, so both agree from here.
-    reRegisteredAt = SystemClock.uptimeMillis()
-    onReRegister?.invoke()
+    // (Registering the screen again to make Android Auto agree does not work: it
+    // repeats the card's area, and doing it while it delivers a touch crashes it.)
     requestFrame()
     return true
   }
@@ -253,7 +241,6 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     const val AREA_BURST_MS = 150L
     const val NUDGE_MS = 300L
     const val NUDGE_GAP_MS = 3000L
-    const val RE_REGISTER_TRUST_MS = 1000L
     const val TAG = "KineSyncAndroidAuto"
   }
 
