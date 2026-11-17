@@ -42,7 +42,6 @@ import {
 import { requestOpenSpotifyBrowser, requestLogoutSpotifyBrowser, requestReloadSpotifyBrowser } from '@/components/lyrics/spotify-browser-fallback';
 import { openNotificationAccessSettings, refreshNotificationAccess, spotifyAppSupported, usePhonePlaybackSource } from '@/lib/spotify-app';
 import { floatingLyricsSupported, openFloatingLyricsPermission, setFloatingLyricsEnabled, useFloatingLyrics } from '@/lib/floating-lyrics';
-import { restartLiveActivity, useLiveActivityStatus } from '@/lib/live-activity';
 import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { TranslationLanguagePicker } from '@/components/lyrics/translation-language-picker';
@@ -159,8 +158,11 @@ async function resetOnboardingCompleted(): Promise<void> {
 }
 
 export default function BridgeSettingsScreen() {
-  const liveActivityMessage = useLiveActivityStatus((state) => state.message);
   const router = useRouter();
+  const showSpotifyStatusBar = usePlaybackStore(s => s.showSpotifyStatusBar);
+  const showRustDebugOverlay = usePlaybackStore(s => s.showRustDebugOverlay);
+  const setShowRustDebugOverlay = usePlaybackStore(s => s.setShowRustDebugOverlay);
+  const setShowSpotifyStatusBar = usePlaybackStore(s => s.setShowSpotifyStatusBar);
   const showTranslatedText = usePlaybackStore(s => s.showTranslatedText);
   const setShowTranslatedText = usePlaybackStore(s => s.setShowTranslatedText);
   const translationLanguage = usePlaybackStore(s => s.translationLanguage);
@@ -327,6 +329,7 @@ export default function BridgeSettingsScreen() {
 
   const saveMobileLyricsApiSettings = useCallback(() => {
     setMobileLyricsError('');
+    setMobileLyricsSaved(false);
     void saveMobileLyricsSettings({
       spotifyWebToken: spotifyTokenInput,
       spotifyWebTokenExpiresAt: 0,
@@ -346,8 +349,12 @@ export default function BridgeSettingsScreen() {
             : 'Automatic token',
       );
       setGeminiKeyInput(settings.geminiApiKey);
-      setMobileLyricsSaved(true);
       clearMobileLyricsCache();
+      if (settings.persistence === 'memory') {
+        setMobileLyricsError(settings.persistenceError || 'Could not save API settings. Please try Save again.');
+        return;
+      }
+      setMobileLyricsSaved(true);
       setTimeout(() => setMobileLyricsSaved(false), 1800);
     }).catch((error) => setMobileLyricsError(error instanceof Error ? error.message : 'Could not save API settings.'));
   }, [geminiKeyInput, musixmatchTokenInput, spotifyTokenInput]);
@@ -678,6 +685,16 @@ export default function BridgeSettingsScreen() {
                   </Text>
                 </Pressable>
                 </View>
+                <View style={styles.sectionToggle}>
+                  <Text style={styles.fieldLabel}>Spotify connection status bar</Text>
+                  <Switch
+                    accessibilityLabel="Spotify connection status bar"
+                    value={showSpotifyStatusBar}
+                    onValueChange={setShowSpotifyStatusBar}
+                    trackColor={_stableTrackColor1}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
               </SettingSection> : null}
 
               {playbackMode === 'mobile' ? <View style={styles.divider} /> : null}
@@ -715,6 +732,17 @@ export default function BridgeSettingsScreen() {
                     <Ionicons name="layers-outline" size={17} color="#FFFFFF" />
                     <Text style={styles.secondaryButtonText}>Allow display over other apps</Text>
                   </Pressable> : null}
+                </SettingSection>
+                <View style={styles.divider} />
+              </> : null}
+
+              {__DEV__ ? <>
+                <SettingSection title="Rust diagnostics">
+                  <View style={styles.sectionToggle}>
+                    <Text style={styles.fieldLabel}>Show Rust debug overlay</Text>
+                    <Switch accessibilityLabel="Show Rust debug overlay" value={showRustDebugOverlay} onValueChange={setShowRustDebugOverlay} trackColor={_stableTrackColor1} thumbColor="#FFFFFF" />
+                  </View>
+                  <Text style={styles.fieldLabel}>Show status, controls and stats. The compact FPS strip stays visible. Errors are also logged when hidden.</Text>
                 </SettingSection>
                 <View style={styles.divider} />
               </> : null}
@@ -831,13 +859,6 @@ export default function BridgeSettingsScreen() {
             </Animated.View>
 
             <View style={styles.card}>
-              {Platform.OS === 'ios' ? <SettingSection title="Live Activity">
-                <Text style={styles.onboardingHint}>{liveActivityMessage}</Text>
-                <Pressable style={styles.secondaryButton} onPress={restartLiveActivity}>
-                  <Ionicons name="mic-outline" size={17} color="#FFFFFF" />
-                  <Text style={styles.secondaryButtonText}>Restart Live Activity</Text>
-                </Pressable>
-              </SettingSection> : null}
               <SettingSection title="Onboarding">
                 <Pressable
                   style={({ pressed }) => [

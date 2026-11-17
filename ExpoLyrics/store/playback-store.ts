@@ -149,6 +149,10 @@ type PlaybackState = {
   simulatedLatencyMs: number;
   packetDropRate: number;
   playbackCompensationMs: number;
+  showSpotifyStatusBar: boolean;
+  showRustDebugOverlay: boolean;
+  setShowRustDebugOverlay: (value: boolean) => void;
+  setShowSpotifyStatusBar: (value: boolean) => void;
   showTranslatedText: boolean;
   translationLanguage: TranslationLanguage;
   setShowTranslatedText: (value: boolean) => void;
@@ -185,6 +189,8 @@ type PlaybackState = {
 
 let rendererChanged = false;
 let translationSettingsChanged = false;
+let spotifyStatusBarSettingChanged = false;
+let rustDebugOverlaySettingChanged = false;
 function persistTranslationSettings(showTranslatedText: boolean, translationLanguage: TranslationLanguage) {
   translationSettingsChanged = true;
   void AsyncStorage.setItem('kinesync_translation_settings', JSON.stringify({ showTranslatedText, translationLanguage })).catch(() => {});
@@ -269,6 +275,8 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
   simulatedLatencyMs: 0,
   packetDropRate: 0,
   playbackCompensationMs: 0,
+  showSpotifyStatusBar: false,
+  showRustDebugOverlay: true,
   showTranslatedText: true,
   translationLanguage: 'English',
   autoHidePlaybackControls: true,
@@ -376,8 +384,12 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
       Math.abs(prev.playbackPosition - correctedPosition) < PLAYBACK_PACKET_METADATA_EPSILON_MS &&
       Math.abs(prev.anchorPositionMs - correctedPosition) < PLAYBACK_PACKET_METADATA_EPSILON_MS;
     if (stationaryDuplicate) {
-      if (prev.sourceAnchorProof || (packet.timing && typeof packet.timing === 'object')) {
-        set({ sourceAnchorProof: null, ...(packet.timing ? { bridgeTiming: packet.timing } : {}) });
+      // Duplicate presentation still carries fresh ordering evidence. Otherwise
+      // a delayed playing packet can undo a more recently observed pause.
+      if (prev.sourceAnchorProof || packet.timing || baseline !== prev.clockSkewBaselineMs || sourceClock > prev.lastSourceClockMs) {
+        set({ sourceAnchorProof: null, clockSkewBaselineMs: baseline,
+          lastSourceClockMs: Math.max(prev.lastSourceClockMs, sourceClock),
+          ...(packet.timing ? { bridgeTiming: packet.timing } : {}) });
       }
       return { trackChanged: false, seekDetected: false };
     }
@@ -465,6 +477,18 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
     const safe = Number.isFinite(ms) ? ms : 0;
     set({ playbackCompensationMs: Math.max(-2000, Math.min(4000, Math.floor(safe))) });
   },
+  setShowSpotifyStatusBar: (value) => {
+    spotifyStatusBarSettingChanged = true;
+    const showSpotifyStatusBar = Boolean(value);
+    set({ showSpotifyStatusBar });
+    void AsyncStorage.setItem('kinesync_spotify_status_bar', String(showSpotifyStatusBar)).catch(() => {});
+  },
+  setShowRustDebugOverlay: (value) => {
+    rustDebugOverlaySettingChanged = true;
+    const showRustDebugOverlay = Boolean(value);
+    set({ showRustDebugOverlay });
+    void AsyncStorage.setItem('kinesync_rust_debug_overlay', String(showRustDebugOverlay)).catch(error => console.error('Could not save Rust debug overlay setting', error));
+  },
   setShowTranslatedText: (value) => {
     const showTranslatedText = Boolean(value);
     set({ showTranslatedText });
@@ -512,6 +536,16 @@ export function stopPlaybackClock() {
 void AsyncStorage.getItem('kinesync_lyrics_style').then(style => {
   if (!rendererChanged && (style === 'amll' || style === 'spicy')) usePlaybackStore.setState({ lyricsStyle: style });
 }).catch(() => {});
+
+void AsyncStorage.getItem('kinesync_spotify_status_bar').then(value => {
+  if (value === null || spotifyStatusBarSettingChanged) return;
+  usePlaybackStore.setState({ showSpotifyStatusBar: value === 'true' });
+}).catch(() => {});
+
+void AsyncStorage.getItem('kinesync_rust_debug_overlay').then(value => {
+  if (rustDebugOverlaySettingChanged || (value !== 'true' && value !== 'false')) return;
+  usePlaybackStore.setState({ showRustDebugOverlay: value === 'true' });
+}).catch(error => console.error('Could not load Rust debug overlay setting', error));
 
 void AsyncStorage.getItem('kinesync_translation_settings').then(raw => {
   if (!raw || translationSettingsChanged) return;

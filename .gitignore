@@ -70,6 +70,10 @@ ios/
 !ExpoLyrics/modules/kinesync-video-encoder/ios/
 !ExpoLyrics/modules/kinesync-video-encoder/ios/*.swift
 !ExpoLyrics/modules/kinesync-video-encoder/ios/*.podspec
+!ExpoLyrics/modules/kinesync-rust-lyrics/ios/
+!ExpoLyrics/modules/kinesync-rust-lyrics/ios/*.swift
+!ExpoLyrics/modules/kinesync-rust-lyrics/ios/*.podspec
+!ExpoLyrics/modules/kinesync-rust-lyrics/ios/.gitignore
 android/
 !ExpoLyrics/modules/kinesync-spotify-app/android/
 ExpoLyrics/modules/kinesync-spotify-app/android/build/

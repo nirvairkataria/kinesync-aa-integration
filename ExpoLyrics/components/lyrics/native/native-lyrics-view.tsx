@@ -1,3 +1,5 @@
+import type { BatchedMotion } from './batched-amll-motion';
+import { composeSimpleRegistry, createSimpleScrollState, type SimpleScrollState } from './simple-amll-motion';
 import { useFastLyricLoading } from '@/lib/fast-lyric-loading';
 import { BlurTargetView } from 'expo-blur';
 import { NativeSharedBlur, NativeSharedBlurContext, NativeBlurGeometryContext, hasBlurGeometry, SHARED_BLUR_PROFILES, type BlurGeometry, type AttributionGeometry } from './native-shared-blur';
@@ -70,12 +72,21 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
   const pinchable = !demoLyrics && pinchEnabled;
   const fontScale = baseFontScale * (pinchable ? zoom : 1);
   const fastLoading = useFastLyricLoading();
+  const simpleScroll = style === 'amll';
+  const motionBatch = useSharedValue<BatchedMotion>({ rows: {}, cells: {}, dirty: false });
+  const simpleState = useSharedValue<SimpleScrollState>(createSimpleScrollState());
   // iOS tint and masked backdrop sampling require phone acceptance.
   const sharedBlurEnabled = __DEV__ && fastLoading && (Platform.OS === 'ios' || Platform.OS === 'android' && Number(Platform.Version) >= 31) && Boolean(SHARED_BLUR_PROFILES[style]) && list === 'flash' && reveal === 'canvas';
   const blurTarget = useRef<View>(null);
   const blurRows = useSharedValue<BlurGeometry>([]);
   const attributionGeometry = useSharedValue<AttributionGeometry | null>(null);
-  const motionRegistry = useSharedValue<Record<number, RowMotionEntry>>({});
+  const baselineMotionRegistry = useSharedValue<Record<number, RowMotionEntry>>({});
+  const batchRows = useSharedValue<Record<number, RowMotionEntry>>({});
+  const composedMotionRegistry = useDerivedValue(() => {
+    if (simpleScroll) return composeSimpleRegistry(batchRows.value, simpleState.value, motionBatch.value);
+    return {};
+  });
+  const motionRegistry = simpleScroll ? composedMotionRegistry : baselineMotionRegistry;
   const [blurReadyKey, setBlurReadyKey] = useState('');
   const transition = useLyricsPacketTransition();
   const liveTrackId = usePlaybackStore(state => demoLyrics || overrideLyrics ? null : transition?.packet.currentTrack?.id ?? state.currentTrack?.id ?? null);
@@ -132,7 +143,9 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
     translationOnlyLayout.current = false;
     currentPosition.current = 0;
     latestWindow.current = getPlaybackWindowState(0, lyrics, backgrounds, timing);
-    motionRegistry.value = {};
+    baselineMotionRegistry.value = {};
+    if (typeof simpleScroll !== 'undefined' && simpleScroll && typeof simpleState !== 'undefined') { if (typeof motionBatch !== 'undefined') motionBatch.value = { rows: {}, cells: {}, dirty: true }; simpleState.value = createSimpleScrollState(); }
+    batchRows.value = {};
     if (typeof footerLayoutRef !== 'undefined' && footerLayoutRef) footerLayoutRef.current = null;
     if (typeof attributionGeometry !== 'undefined' && attributionGeometry) attributionGeometry.value = null;
   } else if (previousRows.current && previousRows.current !== rows) translationOnlyLayout.current = true;
@@ -197,8 +210,22 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
   const renderedScrollResidual = useSharedValue(0);
   const actualScrollOffset = useSharedValue(0);
   const freeScroll = useSharedValue(false);
+  const previousMotionMode = useRef(simpleScroll);
+  if (previousMotionMode.current !== simpleScroll) {
+    previousMotionMode.current = simpleScroll;
+    // A style mode change remounts the list at the current command's exact
+    // endpoint. Never carry an old viewport residual into a new spring owner.
+    scrollResidual.value = 0;
+    renderedScrollResidual.value = 0;
+    scrollCommand.value = { ...scrollCommand.value, serial: scrollCommand.value.serial + 1, instant: true, delta: 0 };
+    motionBatch.value = { rows: {}, cells: {}, dirty: true };
+    simpleState.value = createSimpleScrollState();
+    batchRows.value = {};
+  }
   const referenceScroll = useMemo(() => ({ command: scrollCommand, residual: scrollResidual, renderedResidual: renderedScrollResidual,
-    actualOffset: actualScrollOffset, spicy: style === 'spicy', free: freeScroll, motions: motionRegistry }), [actualScrollOffset, freeScroll, motionRegistry, renderedScrollResidual, scrollCommand, scrollResidual, style]);
+    actualOffset: actualScrollOffset, spicy: style === 'spicy', free: freeScroll, motions: motionRegistry,
+    batch: simpleScroll ? motionBatch : undefined, batchRows,
+    simple: simpleScroll ? simpleState : undefined }), [actualScrollOffset, batchRows, freeScroll, motionBatch, motionRegistry, renderedScrollResidual, scrollCommand, scrollResidual, simpleScroll, simpleState, style]);
   const following = useRef(autoFollowEnabled);
   const pendingScroll = useRef<{ index: number; animated: boolean } | null>(null);
   const lastScrollTarget = useRef('');
@@ -555,7 +582,7 @@ export const NativeLyricsView = withLyricsPacketTransition(memo(function NativeL
   }, [refreshBlurGeometry, markRendererReady, rendererReadyKey, scrollTo, transition]);
   if (!lyrics.length) return <View style={styles.empty} onLayout={transition?.onReady}><Text style={styles.title}>{metadata.instrumental ? 'This song is an instrumental' : 'No synced lyrics yet'}</Text><Text style={styles.credits}>{status || `Source: ${source || 'unavailable'}`}</Text></View>;
   const content = <GestureDetector gesture={pinch}><Animated.View style={[styles.root, pinchStyle]}>
-    <NativeLyricsFontContext.Provider value={fonts}><ReferenceScrollContext.Provider value={referenceScroll}>{list === 'flash'
+    <NativeLyricsFontContext.Provider key={simpleScroll ? `${scrollSourceKey}:simple-scroll` : 'baseline-motion'} value={fonts}><ReferenceScrollContext.Provider value={referenceScroll}>{list === 'flash'
       ? <FlashList ref={flashRef} data={rows} renderItem={renderItem} keyExtractor={keyExtractor} getItemType={getItemType}
           CellRendererComponent={style === 'amll' && !staticLyrics ? AmllLayoutCell : undefined}
           extraData={renderItem}

@@ -1,3 +1,4 @@
+import { ScannerSession } from "@/lib/scanner-session";
 import { RendererPreview } from "./renderer-preview";
 import { GradientWord } from './gradient-word';
 import { BEAUTIFUL_GRADIENT, LyricReveal, MODERN_GRADIENT, SetupBackground } from './setup-motion';
@@ -8,6 +9,7 @@ import { Image } from "expo-image";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import {
+  Alert,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -43,7 +45,7 @@ import {
 } from "@/lib/network";
 import { useSpotifySessionStore } from "@/store/spotify-session-store";
 import { usePlaybackStore } from "@/store/playback-store";
-import { saveBridgeSettings } from "@/lib/bridge-settings";
+import { saveBridgeSettings, type BridgeSettings } from "@/lib/bridge-settings";
 import { saveMobileLyricsSettings } from "@/lib/mobile-lyrics-settings";
 import {
   isTrustedSpotifyWebViewMessageUrl,
@@ -305,12 +307,18 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
 
   const isLastStep = step === ONBOARDING_STEPS.length - 1;
 
-  const scanFailTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scanHandled = useRef(false);
+  const scannerSession = useMemo(() => new ScannerSession(), []);
+  const scanHandled = useRef(true);
+  const closeScanner = useCallback(() => {
+    scannerSession.close(); scanHandled.current = true; setScannerOpen(false); setScanError("");
+  }, [scannerSession]);
+  useEffect(() => () => scannerSession.close(), [scannerSession]);
 
+  const pendingQrSave = useRef<{ generation: number; promise: Promise<BridgeSettings> } | null>(null);
   const handleBarcodeScanned = useCallback(
     ({ data }: { data: string }) => {
-      if (scanHandled.current) return;
+      const scanRun = scannerSession.current();
+      if (!scannerSession.isCurrent(scanRun) || scanHandled.current || setupSaving.current) return;
       try {
         const code = readPairingCode(data);
         // A KineSync code that cannot be used says why, at once.
@@ -319,26 +327,31 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
         const bridgeKey = code?.ok ? code.key : "";
         if (bridgeUrl && isValidBridgeKey(bridgeKey)) {
           scanHandled.current = true;
-          if (scanFailTimer.current) {
-            clearTimeout(scanFailTimer.current);
-            scanFailTimer.current = null;
-          }
+          scannerSession.cancel("failure");
           setScanError("");
-          void saveBridgeSettings({
+          const run = setupGeneration.current;
+          const promise = saveBridgeSettings({
             serverUrl: bridgeUrl,
             handshakeKey: bridgeKey,
             playbackMode: "desktop",
-            onboardingCompleted: true,
-          })
+            onboardingCompleted: false,
+          }, { isCurrent: () => run === setupGeneration.current });
+          pendingQrSave.current = { generation: run, promise };
+          void promise
             .then((saved) => {
+              if (run !== setupGeneration.current || !scannerSession.isCurrent(scanRun)) return;
               setServerUrlStore(saved.serverUrl);
               setHandshakeKeyStore(saved.handshakeKey);
               setPlaybackModeStore("desktop");
               setScanCompleted(true);
-              setScannerOpen(false);
+              closeScanner();
               bridgeClient.reconnectNow();
             })
             .catch((error) => {
+              // A rejected QR write is no longer an accepted completion input,
+              // even if Finish closed the scanner while waiting for it.
+              if (pendingQrSave.current?.promise === promise) pendingQrSave.current = null;
+              if (run !== setupGeneration.current || !scannerSession.isCurrent(scanRun)) return;
               scanHandled.current = false;
               setScanError(
                 error instanceof Error
@@ -349,28 +362,21 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
           return;
         }
       } catch {}
-      if (!scanFailTimer.current) {
-        scanFailTimer.current = setTimeout(() => {
-          setScanError("No valid KineSync QR code found");
-          scanFailTimer.current = null;
-        }, 5000);
-      }
+      scannerSession.schedule(scanRun, "failure", () => setScanError("No valid KineSync QR code found"), 5000);
     },
-    [setServerUrlStore, setHandshakeKeyStore, setPlaybackModeStore],
+    [scannerSession, closeScanner, setServerUrlStore, setHandshakeKeyStore, setPlaybackModeStore],
   );
 
   const openScanner = async () => {
+    const run = scannerSession.begin();
     scanHandled.current = false;
-    if (cameraPermission?.granted === true) {
-      setScannerOpen(true);
-      return;
-    }
-    const { status } = await requestCameraPermission();
-    if (status === "granted") {
-      setScannerOpen(true);
-    } else {
+    setScanError("");
+    const granted = cameraPermission?.granted === true || (await requestCameraPermission()).status === "granted";
+    if (!scannerSession.isCurrent(run)) return;
+    if (granted) setScannerOpen(true);
+    else {
       setScanError("Camera permission required to scan QR codes");
-      setTimeout(() => setScanError(""), 3000);
+      scannerSession.schedule(run, "error", () => setScanError(""), 3000);
     }
   };
 
@@ -391,43 +397,53 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
     [isLastStep, step],
   );
 
-  const persistBridgeSettings = useCallback(() => {
-    if (playbackMode === "phone") {
-      // Keep the empty-state login action visible until a session is verified.
-      setPlaybackModeStore("mobile");
-      bridgeClient.disconnect();
-      setServerUrlStore("");
-      setHandshakeKeyStore("");
-      void saveBridgeSettings({
-        serverUrl: "",
-        handshakeKey: "",
-        playbackMode: "mobile",
-        onboardingCompleted: true,
-      });
+  const setupGeneration = useRef(0);
+  const setupSaving = useRef(false);
+  useEffect(() => () => { setupGeneration.current++; }, []);
+  const selectPlaybackMode = useCallback((mode: "unset" | "desktop" | "phone") => {
+    setupGeneration.current++;
+    setupSaving.current = false;
+    closeScanner();
+    setLoginOpen(false);
+    setPlaybackMode(mode);
+  }, [closeScanner]);
 
-      return;
+  const persistBridgeSettings = useCallback(async () => {
+    if (setupSaving.current) return;
+    setupSaving.current = true;
+    const run = setupGeneration.current;
+    const phone = playbackMode === "phone";
+    const pending = pendingQrSave.current;
+    // Completion owns scanner intent in both directions. An accepted QR write
+    // is awaited; late camera callbacks cannot start a competing write.
+    closeScanner();
+    try {
+      const scanned = !phone && pending?.generation === run ? await pending.promise : null;
+      if (run !== setupGeneration.current) return;
+      const saved = await saveBridgeSettings(phone ? {
+        serverUrl: "", handshakeKey: "", playbackMode: "mobile", onboardingCompleted: true,
+      } : {
+        ...(scanned ? { serverUrl: scanned.serverUrl, handshakeKey: scanned.handshakeKey }
+          : { serverUrl: usePlaybackStore.getState().serverUrl || inferDefaultBridgeUrl() }),
+        playbackMode: "desktop", onboardingCompleted: true,
+      }, { isCurrent: () => run === setupGeneration.current });
+      if (run !== setupGeneration.current) return;
+      setServerUrlStore(saved.serverUrl);
+      setHandshakeKeyStore(saved.handshakeKey);
+      setPlaybackModeStore(phone ? "mobile" : "desktop");
+      if (phone) bridgeClient.disconnect();
+      else bridgeClient.reconnectNow();
+      onDismiss();
+    } catch (error) {
+      if (run === setupGeneration.current) Alert.alert("Could not save setup", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      if (run === setupGeneration.current) setupSaving.current = false;
     }
-    setPlaybackModeStore("desktop");
-    const state = usePlaybackStore.getState();
-    if (!state.serverUrl) {
-      setServerUrlStore(inferDefaultBridgeUrl());
-    }
-    bridgeClient.reconnectNow();
-    void saveBridgeSettings({
-      playbackMode: "desktop",
-      onboardingCompleted: true,
-    });
-  }, [
-    playbackMode,
-    setHandshakeKeyStore,
-    setPlaybackModeStore,
-    setServerUrlStore,
-  ]);
+  }, [playbackMode, onDismiss, closeScanner, setHandshakeKeyStore, setPlaybackModeStore, setServerUrlStore]);
 
   const handleNext = useCallback(() => {
     if (isLastStep) {
-      persistBridgeSettings();
-      onDismiss();
+      void persistBridgeSettings();
       return;
     }
     const nextStep = Math.min(step + 1, ONBOARDING_STEPS.length - 1);
@@ -440,16 +456,14 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
   }, [
     isLastStep,
     itemWidth,
-    onDismiss,
     persistBridgeSettings,
     reduceMotion,
     step,
   ]);
 
   const handleSkip = useCallback(() => {
-    persistBridgeSettings();
-    onDismiss();
-  }, [onDismiss, persistBridgeSettings]);
+    void persistBridgeSettings();
+  }, [persistBridgeSettings]);
 
   const handleMomentumEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -534,13 +548,13 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
                     icon="desktop-outline"
                     label="Use a Desktop Bridge"
                     hint="Tightest sync. Needs the PC app running."
-                    onPress={() => setPlaybackMode("desktop")}
+                    onPress={() => selectPlaybackMode("desktop")}
                   />
                   <ChoiceRow
                     icon="phone-portrait-outline"
                     label="Use this phone only"
                     hint="Plays Spotify inside KineSync. No PC needed."
-                    onPress={() => setPlaybackMode("phone")}
+                    onPress={() => selectPlaybackMode("phone")}
                   />
                 </BlurView>
               ) : null}
@@ -590,7 +604,7 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
                   )}
                   <Pressable
                     hitSlop={8}
-                    onPress={() => setPlaybackMode("unset")}
+                    onPress={() => selectPlaybackMode("unset")}
                   >
                     <Text style={styles.inlinePanelHint}>
                       Use a Desktop Bridge instead
@@ -667,7 +681,7 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
                   )}
                   <Pressable
                     hitSlop={8}
-                    onPress={() => setPlaybackMode("unset")}
+                    onPress={() => selectPlaybackMode("unset")}
                   >
                     <Text style={styles.inlinePanelHint}>
                       No PC? Use this phone instead
@@ -749,12 +763,12 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
         <Modal
           animationType="slide"
           visible={scannerOpen}
-          onRequestClose={() => setScannerOpen(false)}
+          onRequestClose={closeScanner}
         >
           <GestureHandlerRootView style={styles.scannerModalRoot}>
             <Pressable
               style={StyleSheet.absoluteFill}
-              onPress={() => setScannerOpen(false)}
+              onPress={closeScanner}
             />
             <View style={styles.scannerModalContainer}>
               <CameraView
@@ -774,7 +788,7 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
                 </View>
               )}
               <Pressable
-                onPress={() => setScannerOpen(false)}
+                onPress={closeScanner}
                 style={styles.scannerCloseButton}
               >
                 <BlurView
