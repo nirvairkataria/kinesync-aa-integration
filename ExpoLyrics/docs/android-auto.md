@@ -6,7 +6,7 @@ cover blurred and slowly moving behind everything, and the song's lines in a
 column that glides up as the song goes. On the sung line each syllable fills
 from dim to bright with a soft edge, growing, lifting and glowing as it is
 sung, and a held syllable does it letter by letter. The other lines are
-smaller, dimmer and (on Android 12 and later) blurred the further away they
+smaller and dimmer the further away they
 are. When a line starts before the one
 before it ends (overlapping voices), both are lit and animate, and the screen
 stays on the earlier one until it ends, as on the phone. Background vocals (ad-libs) sit on a smaller line under theirs and light

@@ -7,17 +7,13 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RenderEffect
-import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Surface
-import androidx.annotation.RequiresApi
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -28,7 +24,7 @@ import kotlin.math.min
  * phone: the song's cover blurred behind everything, the whole song's lines
  * in a column that glides up as the song goes (lines below following a beat
  * later), the line being sung full size and lit with a soft-edged sweep
- * through each syllable, the others smaller, dimmer and blurred the further
+ * through each syllable, the others smaller and dimmer the further
  * away they are, and dots that fill up in instrumental breaks. Plain Android
  * drawing; KineSync's Rust renderer replaces it once its Android version is
  * ready.
@@ -65,9 +61,6 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     var y = Float.NaN
     var scale = INACTIVE_SCALE
     var alpha = 0f
-    var blur = 0f
-    /** The line recorded once for drawing blurred (Android 12 and later). */
-    var node: Any? = null
     /** Its text cut into syllables and the text between them, placed on the layout's lines (built when first sung). */
     var pieces: List<Piece>? = null
     var backgroundPieces: List<Piece>? = null
@@ -293,21 +286,18 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       val isSinging = i in singing
       val targetScale = if (isSinging) 1f else INACTIVE_SCALE
       // While the lyrics are being scrolled, every line is clear and evenly lit, to read
-      // (as on the phone); following the song, they dim and blur with distance.
+      // (as on the phone); following the song, they dim with distance.
       val targetAlpha = when {
         isSinging -> 1f
         browsing -> BROWSE_ALPHA
         else -> ((if (i < focus) 0.36f else 0.46f) - 0.06f * (distance - 1)).coerceAtLeast(0.16f)
       }
-      val targetBlur = if (isSinging || i == focus || browsing) 0f else min(distance * 1.3f, 5f) * density
       if (block.alpha == 0f && dt == 0f) {
         block.scale = targetScale
         block.alpha = targetAlpha
-        block.blur = targetBlur
       } else {
         block.scale += (targetScale - block.scale) * fadeStep
         block.alpha += (targetAlpha - block.alpha) * fadeStep
-        block.blur += (targetBlur - block.blur) * fadeStep
       }
       if (abs(target - block.y) > 0.5f || abs(targetScale - block.scale) > 0.002f || abs(targetAlpha - block.alpha) > 0.01f) moving = true
 
@@ -327,9 +317,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       canvas.scale(block.scale, block.scale, 0f, block.height / 2f)
       val motion = motions[block]
       if (isSinging && motion != null) drawSinging(canvas, block, motion, position, edge)
-      // A tapped line lights up and sharpens until the second tap (or it times out).
-      else if (i == marked) drawResting(canvas, block, 0.9f * edge, 0f)
-      else drawResting(canvas, block, block.alpha * edge, block.blur)
+      // A tapped line lights up until the second tap (or it times out).
+      else if (i == marked) drawResting(canvas, block, 0.9f * edge)
+      else drawResting(canvas, block, block.alpha * edge)
       canvas.restore()
     }
     if (shownBreak != null && dotsSlot > 0.01f) drawDots(canvas, left, anchor + dotsSpace * dotsSlot * 0.42f, big, position, shownBreak)
@@ -477,12 +467,12 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     return xs
   }
 
-  /** Any other line: dimmed, and blurred by its distance where Android can (12 and later). */
-  private fun drawResting(canvas: Canvas, block: Block, alpha: Float, blur: Float) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blur > 0.4f && canvas.isHardwareAccelerated) {
-      BlurredLine.draw(canvas, block, alpha, blur)
-      return
-    }
+  /**
+   * Any other line: dimmed by its distance. (No per-line blur: drawing each line
+   * once into a cached blurred layer could leave a line invisible for the rest
+   * of the song, and on a car screen the dimming does most of the work.)
+   */
+  private fun drawResting(canvas: Canvas, block: Block, alpha: Float) {
     linePaint.shader = null
     linePaint.alpha = (255 * alpha).toInt()
     block.main.draw(canvas)
@@ -557,7 +547,6 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       block.y = previous[i].y
       block.scale = previous[i].scale
       block.alpha = previous[i].alpha
-      block.blur = previous[i].blur
     } else {
       // A new song: follow it from the start.
       lastFrameMs = 0L
@@ -633,39 +622,6 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     builtFor = null
     headings.clear()
     lastFrameMs = 0L
-  }
-
-  /** Android 12+: the line recorded once as a RenderNode, drawn through a blur that changes without re-recording. */
-  @RequiresApi(Build.VERSION_CODES.S)
-  private object BlurredLine {
-    fun draw(canvas: Canvas, block: Block, alpha: Float, blur: Float) {
-      val node = (block.node as? RenderNode) ?: record(block).also { block.node = it }
-      val radius = (blur * 4f).toInt() / 4f
-      node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL))
-      node.setAlpha(alpha)
-      canvas.drawRenderNode(node)
-    }
-
-    private fun record(block: Block): RenderNode {
-      val pad = 24
-      val node = RenderNode("KineSyncCarLine")
-      node.setPosition(-pad, -pad, block.main.width + pad, block.height.toInt() + pad)
-      val recording = node.beginRecording()
-      recording.translate(pad.toFloat(), pad.toFloat())
-      fun drawAt(layout: StaticLayout, top: Float, alpha: Float) {
-        layout.paint.shader = null
-        layout.paint.alpha = (255 * alpha).toInt()
-        recording.save()
-        recording.translate(0f, top)
-        layout.draw(recording)
-        recording.restore()
-      }
-      drawAt(block.main, 0f, 1f)
-      block.background?.let { drawAt(it, block.backgroundTop, BACKGROUND_BRIGHT) }
-      block.translation?.let { drawAt(it, block.translationTop, 0.8f) }
-      node.endRecording()
-      return node
-    }
   }
 
   private companion object {
