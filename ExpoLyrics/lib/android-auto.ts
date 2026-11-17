@@ -9,6 +9,7 @@ import {
   makeAndroidAutoLyrics,
   makeAndroidAutoPlayback,
 } from '@/lib/android-auto-snapshot';
+import { installBackupTimers } from '@/lib/android-auto-timers';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type TransportEvent = {
@@ -19,11 +20,14 @@ type TransportEvent = {
 declare class AndroidAutoModule extends NativeModule<{
   onCarConnectionChange: (event: { connected: boolean }) => void;
   onTransportCommand: (event: TransportEvent) => void;
+  onBackgroundTimer: (event: { id: number }) => void;
 }> {
   updatePlayback(json: string): void;
   updateLyrics(json: string): void;
   updateArtwork(uri: string): void;
   isCarConnected(): boolean;
+  startTimer(id: number, delayMs: number, repeat: boolean): void;
+  stopTimer(id: number): void;
 }
 
 // Must match KEEP_ALIVE_TASK in KineSyncAndroidAutoModule.kt.
@@ -56,6 +60,13 @@ if (native) {
         resolve();
       });
     }));
+}
+
+// With a car connected, JS timers keep firing while the phone's screen is off
+// (see lib/android-auto-timers.ts).
+if (native && typeof native.startTimer === 'function') {
+  const fire = installBackupTimers(globalThis as unknown as Parameters<typeof installBackupTimers>[0], native, isAndroidAutoConnected, now);
+  native.addListener('onBackgroundTimer', ({ id }) => fire(id));
 }
 
 export type AndroidAutoTransportHandler = {

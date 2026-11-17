@@ -1,5 +1,7 @@
 package dev.kineticron.kinesync.androidauto
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactContext
@@ -17,6 +19,10 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class KineSyncAndroidAutoModule : Module() {
   private var keepAliveTaskId: Int? = null
 
+  /** Backup timers for JS while a car is connected (lib/android-auto-timers.ts); only touched on `timerHandler`'s thread. */
+  private val timerHandler = Handler(Looper.getMainLooper())
+  private val timers = HashMap<Int, Runnable>()
+
   private val bridge = object : CarLyricsState.AppBridge {
     override fun onCarConnectionChanged(connected: Boolean) {
       sendEvent(EVENT_CONNECTION, mapOf("connected" to connected))
@@ -31,7 +37,7 @@ class KineSyncAndroidAutoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("KineSyncAndroidAuto")
 
-    Events(EVENT_CONNECTION, EVENT_TRANSPORT)
+    Events(EVENT_CONNECTION, EVENT_TRANSPORT, EVENT_TIMER)
 
     OnCreate {
       CarLyricsState.attachApp(bridge)
@@ -39,6 +45,10 @@ class KineSyncAndroidAutoModule : Module() {
     }
 
     OnDestroy {
+      timerHandler.post {
+        timers.values.forEach { timerHandler.removeCallbacks(it) }
+        timers.clear()
+      }
       updateKeepAlive(false)
       CarLyricsState.detachApp(bridge)
     }
@@ -53,6 +63,27 @@ class KineSyncAndroidAutoModule : Module() {
 
     Function("updateArtwork") { uri: String ->
       CarLyricsState.updateArtwork(uri)
+    }
+
+    // React Native's own timers fire on the phone's display frames, which stop
+    // while the phone's screen is off. These run on a plain Handler instead.
+    Function("startTimer") { id: Int, delayMs: Double, repeat: Boolean ->
+      timerHandler.post {
+        timers.remove(id)?.let { timerHandler.removeCallbacks(it) }
+        val delay = delayMs.toLong().coerceAtLeast(0)
+        val tick = object : Runnable {
+          override fun run() {
+            if (repeat) timerHandler.postDelayed(this, delay.coerceAtLeast(16)) else timers.remove(id)
+            sendEvent(EVENT_TIMER, mapOf("id" to id))
+          }
+        }
+        timers[id] = tick
+        timerHandler.postDelayed(tick, delay)
+      }
+    }
+
+    Function("stopTimer") { id: Int ->
+      timerHandler.post { timers.remove(id)?.let { timerHandler.removeCallbacks(it) } }
     }
 
     Function("isCarConnected") {
@@ -96,6 +127,7 @@ class KineSyncAndroidAutoModule : Module() {
     const val TAG = "KineSyncAndroidAuto"
     const val EVENT_CONNECTION = "onCarConnectionChange"
     const val EVENT_TRANSPORT = "onTransportCommand"
+    const val EVENT_TIMER = "onBackgroundTimer"
     // Must match ANDROID_AUTO_KEEP_ALIVE_TASK in lib/android-auto.ts.
     const val KEEP_ALIVE_TASK = "KineSyncAndroidAutoKeepAlive"
   }

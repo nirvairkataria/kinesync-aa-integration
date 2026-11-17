@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import android.view.Choreographer
 import android.view.Surface
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
@@ -24,10 +23,14 @@ interface CarLyricsRenderer {
 
 /**
  * The car screen's drawing surface, from Android Auto, and the frame loop:
- * every display frame while the song plays and the screen is showing, one
- * frame when something changes otherwise. All on the main thread.
+ * about 60 frames a second while the song plays and the screen is showing,
+ * one frame when something changes otherwise. All on the main thread.
+ *
+ * The loop runs on its own timer, not the phone's Choreographer: that follows
+ * the phone's display, which stops while the phone's screen is off, and the
+ * car screen is a separate display anyway.
  */
-class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallback, Choreographer.FrameCallback {
+class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallback {
   private val main = Handler(Looper.getMainLooper())
   private var surface: Surface? = null
   private var width = 0
@@ -36,6 +39,8 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var stableArea: Rect? = null
   private var visible = false
   private var scheduled = false
+  private var lastFrameAt = 0L
+  private val frame = Runnable { doFrame() }
 
   override fun onSurfaceAvailable(container: SurfaceContainer) = onMain {
     surface = container.surface
@@ -61,13 +66,15 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   fun requestFrame() {
     if (scheduled || !visible || surface == null) return
     scheduled = true
-    Choreographer.getInstance().postFrameCallback(this)
+    val wait = (lastFrameAt + FRAME_MS - SystemClock.uptimeMillis()).coerceIn(0L, FRAME_MS)
+    main.postDelayed(frame, wait)
   }
 
-  override fun doFrame(frameTimeNanos: Long) {
+  private fun doFrame() {
     scheduled = false
     val target = surface ?: return
     if (!visible || width <= 0 || height <= 0) return
+    lastFrameAt = SystemClock.uptimeMillis()
     val area = visibleArea ?: stableArea ?: Rect(0, 0, width, height)
     val again = try {
       renderer.draw(target, width, height, area, CarLyricsState.lyrics, CarLyricsState.playback, CarLyricsState.artwork, SystemClock.elapsedRealtime())
@@ -79,10 +86,14 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   }
 
   fun release() {
-    Choreographer.getInstance().removeFrameCallback(this)
+    main.removeCallbacks(frame)
     scheduled = false
     surface = null
     renderer.release()
+  }
+
+  private companion object {
+    const val FRAME_MS = 16L
   }
 
   private fun onMain(work: () -> Unit) {

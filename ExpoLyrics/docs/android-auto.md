@@ -76,6 +76,11 @@ Android Auto is usually used with the phone locked. While a car is connected:
   stops there otherwise), and its samples are used.
 - React Native would pause KineSync's JS timers in the background, so the
   module holds a headless JS task open until the car disconnects.
+- With the phone's screen off, React Native's timers stop anyway, because they
+  fire on the phone's display frames. So while a car is connected each new
+  timer also gets a native backup on a plain Android Handler, and whichever
+  fires first runs it (`lib/android-auto-timers.ts`). The car screen's own
+  frame loop runs on a timer too, not on the phone's display frames.
 
 ## Tests
 

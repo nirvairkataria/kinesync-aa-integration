@@ -48,6 +48,52 @@ assert.equal(A.makeAndroidAutoArtwork({ ...offline, currentTrack: { ...track, ar
 assert.equal(A.androidAutoPlaybackChanged({ ...input, anchorPositionMs: 2000 }, input), true);
 assert.equal(A.androidAutoLyricsChanged({ ...input, anchorPositionMs: 2000 }, input), false, 'the position alone does not resend the lyrics');
 
+// Timers with the phone's screen off: React Native's (frozen here) or the native backup, whichever fires first, once.
+const timersBundle = await build({ entryPoints: [path.join(root, 'lib/android-auto-timers.ts')], bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent' });
+const T = await import(`data:text/javascript;base64,${Buffer.from(timersBundle.outputFiles[0].text).toString('base64')}`);
+{
+  let rnId = 100;
+  const rn = new Map();
+  const fake = {
+    setTimeout: (fn) => { rn.set(++rnId, fn); return rnId; }, clearTimeout: (h) => { rn.delete(h); },
+    setInterval: (fn) => { rn.set(++rnId, fn); return rnId; }, clearInterval: (h) => { rn.delete(h); },
+  };
+  const nativeTimers = new Map();
+  const native = { startTimer: (id, ms, repeat) => nativeTimers.set(id, { ms, repeat }), stopTimer: (id) => nativeTimers.delete(id) };
+  let car = false;
+  let clock = 0;
+  const fire = T.installBackupTimers(fake, native, () => car, () => clock);
+  let runs = 0;
+  fake.setTimeout(() => runs++, 500);
+  assert.equal(nativeTimers.size, 0, 'no car: React Native timers only');
+  car = true;
+  const handle = fake.setTimeout((a) => { runs += a; }, 500, 10);
+  const [nativeId] = nativeTimers.keys();
+  assert.deepEqual(nativeTimers.get(nativeId), { ms: 500, repeat: false });
+  fire(nativeId);
+  assert.equal(runs, 10, 'the native backup runs it, with its arguments');
+  rn.get(handle)?.();
+  assert.equal(runs, 10, 'and React Native\'s late tick does not run it again');
+  assert.equal(rn.has(handle), false);
+  const cleared = fake.setTimeout(() => { runs += 100; }, 500);
+  const [clearedId] = nativeTimers.keys();
+  car = false;
+  fake.clearTimeout(cleared);
+  fire(clearedId);
+  assert.equal(runs, 10, 'cleared after the car left: neither runs');
+  assert.equal(nativeTimers.size, 0);
+  car = true;
+  let ticks = 0;
+  const interval = fake.setInterval(() => ticks++, 1000);
+  const [intervalId] = nativeTimers.keys();
+  clock = 1000; fire(intervalId); rn.get(interval)();
+  assert.equal(ticks, 1, 'an interval runs once per tick when both clocks tick');
+  clock = 2000; fire(intervalId);
+  assert.equal(ticks, 2);
+  fake.clearInterval(interval);
+  assert.equal(nativeTimers.size, 0);
+}
+
 // Android Auto lists it, and lets it draw: a navigation-category car app with surface access.
 const manifest = read('modules/kinesync-android-auto/android/src/main/AndroidManifest.xml');
 assert.match(manifest, /<action android:name="androidx\.car\.app\.CarAppService" \/>\s+<category android:name="androidx\.car\.app\.category\.NAVIGATION" \/>/);
@@ -58,6 +104,8 @@ assert.match(kotlin('KineSyncCarAppService.kt'), /HostValidator\.ALLOW_ALL_HOSTS
 assert.match(kotlin('KineSyncCarAppService.kt'), /getCarService\(AppManager::class\.java\)\.setSurfaceCallback\(surface\)/);
 assert.match(kotlin('KineSyncCarAppService.kt'), /CarLyricsSurface\(CanvasLyricsRenderer\(carContext\)\)/, 'the placeholder renderer, behind CarLyricsRenderer');
 assert.match(kotlin('CarLyricsSurface.kt'), /if \(again\) requestFrame\(\)/, 'frames only while needed');
+assert.doesNotMatch(kotlin('CarLyricsSurface.kt'), /Choreographer\.getInstance/, 'the car frame loop must not stop with the phone screen off');
+assert.match(read('lib/android-auto.ts'), /installBackupTimers\(/, 'JS timers keep running with the phone screen off');
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation "androidx\.car\.app:app:1\.4\.0"/);
 
 // Wiring: the store goes to the car, the car's buttons to the player's own handlers, and detection runs in the background while a car is connected.
