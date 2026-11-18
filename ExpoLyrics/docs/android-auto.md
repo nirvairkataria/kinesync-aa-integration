@@ -60,7 +60,7 @@ Google Maps navigating at the same time is still to be found out in a car.
 3. In the Android Auto settings on the phone: tap **Version** ten times, open
    ⋮ → **Developer settings**, and turn on **Unknown sources**.
 4. Connect to the car (or the Desktop Head Unit, below), play a song, and open
-   **KineSync Lyrics** from the Android Auto launcher.
+   **KineSync** (or **KineSync Dev**) from the Android Auto launcher.
 
 To try it without a car, Google's Desktop Head Unit (DHU) runs Android Auto on
 a computer with the phone connected over USB: in Android Auto's developer

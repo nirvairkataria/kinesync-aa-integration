@@ -8,12 +8,13 @@
       KineSync's car screen in Android Auto. It shows the lyrics KineSync is
       already following on the phone; it does not play audio or navigate.
       Android Auto only lists it with "Unknown sources" on in its developer
-      settings (sideloaded use).
+      settings (sideloaded use). Its name there is the app's (KineSync or
+      KineSync Dev), so the two apps' entries are told apart.
     -->
     <service
       android:name="dev.kineticron.kinesync.androidauto.KineSyncCarAppService"
       android:exported="true"
-      android:label="KineSync Lyrics">
+      android:label="@string/app_name">
       <intent-filter>
         <action android:name="androidx.car.app.CarAppService" />
         <category android:name="androidx.car.app.category.NAVIGATION" />

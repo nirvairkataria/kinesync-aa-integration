@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!--
+    The car screen's name in Android Auto is the app's own name, so KineSync
+    and KineSync Dev each show their own entry. The app's app_name (from
+    app.json / app.config.js) replaces this default when it is built.
+  -->
+  <string name="app_name" translatable="false">KineSync</string>
+</resources>
