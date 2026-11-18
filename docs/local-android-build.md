@@ -38,7 +38,7 @@ Options, from a terminal in the repository:
 - `scripts\build-android-dev.cmd -Install` installs it on a phone plugged in
   over USB (USB debugging on, in Developer options). It is installed as the Play Store
   installs apps (`pm install -i com.android.vending --package-source 0`, after
-  copying the APK to the phone; Play installs show package source 0): in a
+  copying the APK to the phone, as Play installs show package source 0): in a
   real car, Android Auto leaves other car apps out of its launcher even with
   Unknown sources on, while the Desktop Head Unit shows them. Two fields of a
   real Play install cannot be set without root: the app that started the
