@@ -74,7 +74,12 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
         CarLyricsState.addListener(onChange)
       }
       override fun onStart(owner: LifecycleOwner) = surface.setVisible(true)
-      override fun onStop(owner: LifecycleOwner) = surface.setVisible(false)
+      override fun onStop(owner: LifecycleOwner) {
+        surface.setVisible(false)
+        // Leaving the lyrics: a fresh pop-up on the car screen is the way back in
+        // when the car's launcher leaves KineSync out (CarLaunchNotification).
+        if (CarLyricsState.carConnected) CarLaunchNotification.show(carContext, alert = true)
+      }
       // Tapping the lyrics card in split screen makes the screen full size, but
       // Android Auto can take seconds to send the new drawing area. Asking for
       // the template again when the screen comes to the front prompts it.
