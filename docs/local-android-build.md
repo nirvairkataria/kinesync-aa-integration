@@ -36,13 +36,14 @@ The first build takes 10 to 20 minutes. Later builds reuse Gradle's cache.
 Options, from a terminal in the repository:
 
 - `scripts\build-android-dev.cmd -Install` installs it on a phone plugged in
-  over USB (USB debugging on, in Developer options). It is installed as a store install by
-  the Play Store (`pm install -i com.android.vending --package-source 2`, after
-  copying the APK to the phone): in a real car, Android Auto leaves other car
-  apps out of its launcher even with Unknown sources on, while the Desktop
-  Head Unit shows them. `adb install -i` alone records the installer but not
-  the store source (`packageSource=1`), and opening the APK on the phone
-  records the file manager.
+  over USB (USB debugging on, in Developer options). It is installed as the Play Store
+  installs apps (`pm install -i com.android.vending --package-source 0`, after
+  copying the APK to the phone; Play installs show package source 0): in a
+  real car, Android Auto leaves other car apps out of its launcher even with
+  Unknown sources on, while the Desktop Head Unit shows them. Two fields of a
+  real Play install cannot be set without root: the app that started the
+  install (the shell here) and the update owner. Opening the APK on the phone
+  records the file manager as installer.
 - `scripts\build-android-dev.cmd -NoPull` builds what is checked out now.
 - `scripts\build-android-dev.cmd -SkipTests` skips the unit tests.
 - `scripts\build-android-dev.cmd -Complete` bundles this checkout's
