@@ -232,9 +232,11 @@ try {
     $devices = @(& adb devices | Select-String "`tdevice$")
     if ($devices.Count -eq 0) {
       Say 'No phone found. Plug it in with USB debugging on (Developer options) and allow this PC, then run:' Yellow
-      Say "  & `"$env:ANDROID_HOME\platform-tools\adb.exe`" install -r `"$output`""
+      Say "  & `"$env:ANDROID_HOME\platform-tools\adb.exe`" install -r -i com.android.vending `"$output`""
     } else {
-      Run 'adb' @('install', '-r', $output)
+      # Recorded as installed by the Play Store: real cars' Android Auto hides car apps
+      # from other installers even with Unknown sources on (the head unit does not check).
+      Run 'adb' @('install', '-r', '-i', 'com.android.vending', $output)
     }
   }
 
