@@ -232,11 +232,16 @@ try {
     $devices = @(& adb devices | Select-String "`tdevice$")
     if ($devices.Count -eq 0) {
       Say 'No phone found. Plug it in with USB debugging on (Developer options) and allow this PC, then run:' Yellow
-      Say "  & `"$env:ANDROID_HOME\platform-tools\adb.exe`" install -r -i com.android.vending `"$output`""
+      Say "  & `"$env:ANDROID_HOME\platform-tools\adb.exe`" push `"$output`" /data/local/tmp/kinesync-install.apk"
+      Say "  & `"$env:ANDROID_HOME\platform-tools\adb.exe`" shell pm install -r -i com.android.vending --package-source 2 /data/local/tmp/kinesync-install.apk"
     } else {
-      # Recorded as installed by the Play Store: real cars' Android Auto hides car apps
-      # from other installers even with Unknown sources on (the head unit does not check).
-      Run 'adb' @('install', '-r', '-i', 'com.android.vending', $output)
+      # Installed as a store install by the Play Store (installer com.android.vending,
+      # package source 2 = store): a real car's Android Auto leaves other car apps out
+      # of its launcher even with Unknown sources on (the head unit does not check).
+      # adb install cannot set the package source, so copy the APK over and use pm.
+      Run 'adb' @('push', $output, '/data/local/tmp/kinesync-install.apk')
+      Run 'adb' @('shell', 'pm', 'install', '-r', '-i', 'com.android.vending', '--package-source', '2', '/data/local/tmp/kinesync-install.apk')
+      & adb shell rm /data/local/tmp/kinesync-install.apk | Out-Null
     }
   }
 
