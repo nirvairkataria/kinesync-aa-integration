@@ -194,7 +194,8 @@ try {
 
   Step 'Building the APK (the first build takes 10 to 20 minutes)'
   $tasks = @("assemble$variant")
-  if (-not $SkipTests) { $tasks = @(":kinesync-android-auto:test$($variant)UnitTest") + $tasks }
+  # Library modules only have unit tests for the debug variant (no testReleaseUnitTest).
+  if (-not $SkipTests) { $tasks = @(':kinesync-android-auto:testDebugUnitTest') + $tasks }
   Push-Location 'android'
   # Gradle runs without its daemon (as the GitHub build does), and the Kotlin
   # compiler's own process (it needs the memory: compiling inside Gradle runs out)
