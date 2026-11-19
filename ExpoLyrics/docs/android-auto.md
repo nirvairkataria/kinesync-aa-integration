@@ -118,17 +118,23 @@ Android Auto is usually used with the phone locked. While a car is connected:
   far into a line the singing is) has unit tests, run by the development
   build (`android-development-build.yml`).
 
-### In a real car: the notification way in
+### In a real car
 
-A real car's Android Auto leaves car apps out of its launcher unless the Play
-Store installed them, even with Unknown sources on (the Desktop Head Unit
-shows them). KineSync can still run there: while Android Auto is connected
-(seen with the car app library's CarConnection, from the phone app), it keeps
-a "Lyrics" notification that Android Auto shows on the car screen, and
-tapping it there opens the lyrics (CarLaunchNotification). Leaving the lyrics
-posts it again, so a fresh pop-up offers the way back. It needs KineSync's
-notifications allowed, and the phone app running (Android can freeze it in
-the background).
+A real car's Android Auto lists a car app only when its install looks like
+it came from the Play Store, even with Unknown sources on (the Desktop Head
+Unit does not check). Install KineSync with UnknownAuto for that
+(`docs/local-android-build.md`, Installing for a real car).
+
+When the car screen opens without the phone app running, it starts the
+phone app (CarPhoneApp), which goes straight to the background, because the
+lyrics, detection and playback come from there. Android only allows that
+when KineSync may display over other apps (as the floating lyrics card
+asks), and otherwise the car says to open KineSync on the phone.
+
+While the car shows the lyrics, the phone shows a "Lyrics are on the car
+screen" card instead of drawing them too, with "Show lyrics here" to bring
+them back until the car disconnects. With the phone locked or KineSync in
+the background, the phone draws nothing anyway.
 
 ### Split screen
 

@@ -36,14 +36,8 @@ The first build takes 10 to 20 minutes. Later builds reuse Gradle's cache.
 Options, from a terminal in the repository:
 
 - `scripts\build-android-dev.cmd -Install` installs it on a phone plugged in
-  over USB (USB debugging on, in Developer options). It is installed as the Play Store
-  installs apps (`pm install -i com.android.vending --package-source 0`, after
-  copying the APK to the phone, as Play installs show package source 0): in a
-  real car, Android Auto leaves other car apps out of its launcher even with
-  Unknown sources on, while the Desktop Head Unit shows them. Two fields of a
-  real Play install cannot be set without root: the app that started the
-  install (the shell here) and the update owner. Opening the APK on the phone
-  records the file manager as installer.
+  over USB (USB debugging on, in Developer options). For a real car, install with
+  UnknownAuto instead (below).
 - `scripts\build-android-dev.cmd -NoPull` builds what is checked out now.
 - `scripts\build-android-dev.cmd -SkipTests` skips the unit tests.
 - `scripts\build-android-dev.cmd -Complete` bundles this checkout's
@@ -87,6 +81,28 @@ Once:
    Variables), put them in `%USERPROFILE%\.kinesync\expo.env`, one per line
    as `NAME=value`. Both scripts read it, so the APK and the updates use the
    same Expo project. Without them, both use the project in `app.json`.
+
+## Installing for a real car
+
+A real car's Android Auto leaves a car app out of its launcher (and filters
+its notifications) unless the install looks like it came from the Play Store,
+even with Unknown sources on. The Desktop Head Unit does not check, so an app
+can show there and not in the car. What counts is the app that started the
+install: an install from the shell (`adb install` or `pm install`, even with
+`-i com.android.vending`) is refused, while one started by Android's own
+package installer with the Play Store as installer is accepted.
+
+[UnknownAuto](https://github.com/GitMag/UnknownAuto/) does that from the
+phone, using [Shizuku](https://shizuku.rikka.app/) for the shell access it
+needs. Install Shizuku, start it (wireless debugging, or the adb command it
+shows), install UnknownAuto, give it Shizuku access, then pick the KineSync
+APK in UnknownAuto. Check the result with
+`adb shell dumpsys package dev.kineticron.KineSync`: it shows
+`installerPackageName=com.android.vending` and
+`initiatingPackageName=com.google.android.packageinstaller`.
+
+Install every update for the car the same way: opening the APK on the phone
+records the file manager as installer, and the car hides the app again.
 
 ## Trying it in Android Auto on the PC
 

@@ -121,6 +121,9 @@ assert.match(kotlin('CarLyricsSurface.kt'), /if \(again\) requestFrame\(\)/, 'fr
 for (const handler of ['onScroll', 'onFling', 'onClick', 'onScale']) assert.match(kotlin('CarLyricsSurface.kt'), new RegExp(`override fun ${handler}\\(`), `the car screen handles ${handler}`);
 assert.doesNotMatch(kotlin('CarLyricsSurface.kt'), /Choreographer\.getInstance/, 'the car frame loop must not stop with the phone screen off');
 assert.match(read('lib/android-auto.ts'), /installBackupTimers\(/, 'JS timers keep running with the phone screen off');
+assert.match(kotlin('KineSyncCarAppService.kt'), /CarPhoneApp\.startIfNeeded\(carContext\)/, 'the car starts the phone app when it is not running');
+assert.match(read('lib/android-auto.ts'), /consumeCarStart\?\.\(\)\) setTimeout\(\(\) => module\.moveAppToBack/, 'started by the car, the phone app goes to the background');
+assert.match(read('app/(tabs)/index.tsx'), /showCarPlaceholder \? \(\s+<CarLyricsPlaceholder onShow=\{showLyricsOnPhone\} \/>/, 'the phone does not draw the lyrics while the car does');
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation "androidx\.car\.app:app:1\.4\.0"/);
 // Release builds shrink code (R8); the Car App Library works by reflection, so its classes and the car screen's are kept.
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /consumerProguardFiles 'consumer-rules\.pro'/);

@@ -1,6 +1,5 @@
 package dev.kineticron.kinesync.androidauto
 
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -9,9 +8,6 @@ import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
-import androidx.car.app.connection.CarConnection
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.Observer
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -22,23 +18,6 @@ import expo.modules.kotlin.modules.ModuleDefinition
  */
 class KineSyncAndroidAutoModule : Module() {
   private var keepAliveTaskId: Int? = null
-
-  /**
-   * Android Auto's connection, seen from the phone app even when Android Auto
-   * has not opened the car screen: the car notification (CarLaunchNotification)
-   * is the way in when the car's launcher leaves KineSync out.
-   */
-  private var carConnectionType: LiveData<Int>? = null
-  private var carConnectionContext: Context? = null
-  private val carConnectionObserver = Observer<Int> { type ->
-    val context = carConnectionContext ?: return@Observer
-    if (type == CarConnection.CONNECTION_TYPE_PROJECTION) {
-      Log.i(TAG, "Android Auto connected: posting the car notification")
-      CarLaunchNotification.show(context, alert = true)
-    } else {
-      CarLaunchNotification.hide(context)
-    }
-  }
 
   /** Backup timers for JS while a car is connected (lib/android-auto-timers.ts); only touched on `timerHandler`'s thread. */
   private val timerHandler = Handler(Looper.getMainLooper())
@@ -63,21 +42,9 @@ class KineSyncAndroidAutoModule : Module() {
     OnCreate {
       CarLyricsState.attachApp(bridge)
       if (CarLyricsState.carConnected) updateKeepAlive(true)
-      val context = appContext.reactContext?.applicationContext
-      if (context != null) {
-        carConnectionContext = context
-        UiThreadUtil.runOnUiThread {
-          try {
-            carConnectionType = CarConnection(context).type.also { it.observeForever(carConnectionObserver) }
-          } catch (error: Exception) {
-            Log.w(TAG, "Could not watch the Android Auto connection", error)
-          }
-        }
-      }
     }
 
     OnDestroy {
-      UiThreadUtil.runOnUiThread { carConnectionType?.removeObserver(carConnectionObserver) }
       timerHandler.post {
         timers.values.forEach { timerHandler.removeCallbacks(it) }
         timers.clear()
@@ -117,6 +84,19 @@ class KineSyncAndroidAutoModule : Module() {
 
     Function("stopTimer") { id: Int ->
       timerHandler.post { timers.remove(id)?.let { timerHandler.removeCallbacks(it) } }
+    }
+
+    // The car started the app (CarPhoneApp): true once, then the app goes to the
+    // background so the phone stays as it was, while JS keeps running for the car.
+    Function("consumeCarStart") {
+      val activity = appContext.currentActivity ?: return@Function false
+      val fromCar = activity.intent?.getBooleanExtra(CarPhoneApp.EXTRA_CAR_START, false) == true
+      if (fromCar) activity.intent?.removeExtra(CarPhoneApp.EXTRA_CAR_START)
+      fromCar
+    }
+
+    Function("moveAppToBack") {
+      UiThreadUtil.runOnUiThread { appContext.currentActivity?.moveTaskToBack(true) }
     }
 
     Function("isCarConnected") {

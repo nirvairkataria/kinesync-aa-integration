@@ -55,6 +55,9 @@ object CarLyricsState {
   /** Redraw the car screen: something it shows changed (a snapshot, or the cover finished loading). */
   fun changed() = listeners.forEach { it() }
 
+  /** Whether KineSync's phone app (its JS) is running and feeding the car. */
+  val appRunning get() = apps.isNotEmpty()
+
   fun attachApp(app: AppBridge) { apps.add(app) }
   fun detachApp(app: AppBridge) { apps.remove(app) }
 
@@ -71,6 +74,13 @@ object CarLyricsState {
   /** After the car seeks: show the new position straight away, before the next snapshot confirms it. */
   fun previewSeek(positionMs: Long) {
     playback = playback.copy(positionMs = positionMs, receivedAtMs = SystemClock.elapsedRealtime())
+    changed()
+  }
+
+  /** What the car shows before the phone app's first snapshot (while it starts, say). */
+  fun showStatus(status: String) {
+    if (playback.hasTrack) return
+    playback = playback.copy(status = status)
     changed()
   }
 

@@ -27,6 +27,8 @@ declare class AndroidAutoModule extends NativeModule<{
   updateArtwork(uri: string): void;
   isCarConnected(): boolean;
   startTimer(id: number, delayMs: number, repeat: boolean): void;
+  consumeCarStart?(): boolean;
+  moveAppToBack?(): void;
   stopTimer(id: number): void;
 }
 
@@ -145,6 +147,10 @@ export function startAndroidAutoSync() {
     artwork = next;
     module.updateArtwork(next);
   };
+
+  // Started by the car screen (CarPhoneApp.kt): go to the background so the phone
+  // stays as it was. JS keeps running for the car while it is connected.
+  if (module.consumeCarStart?.()) setTimeout(() => module.moveAppToBack?.(), 500);
 
   // Lyrics first so the first playback snapshot already has its lines.
   publishLyrics();

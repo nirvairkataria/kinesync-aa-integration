@@ -1,4 +1,4 @@
-import { setAndroidAutoTransportHandler } from "@/lib/android-auto";
+import { setAndroidAutoTransportHandler, useAndroidAutoStore } from "@/lib/android-auto";
 import { RustLyricsView } from "@/components/lyrics/rust/rust-lyrics-view";
 import { useSpotifyConnectionStore } from '@/store/spotify-connection-store';
 import { SpotifyConnectionStrip } from '@/components/lyrics/spotify-connection-strip';
@@ -80,6 +80,7 @@ import { SpotifyNativeDetector } from "@/components/lyrics/spotify-native-detect
 import { ArtworkBackground } from "@/components/lyrics/artwork-background";
 import { useSpotifySessionStore } from "@/store/spotify-session-store";
 import { ListeningEmptyState } from "@/components/lyrics/listening-empty-state";
+import { CarLyricsPlaceholder } from "@/components/lyrics/car-lyrics-placeholder";
 import { MarqueeText } from "@/components/ui/marquee-text";
 import { bridgeClient } from "@/lib/bridge-client";
 import { SpotifyAppTracker } from "@/components/lyrics/spotify-app-tracker";
@@ -298,6 +299,13 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const windowDimensions = useWindowDimensions();
   const tour = usePlayerTour(isScreenFocused);
+  // While Android Auto shows the lyrics on the car screen, the phone shows a card
+  // instead of drawing them too, unless asked to ("Show lyrics here", until the car leaves).
+  const carShowingLyrics = useAndroidAutoStore((s) => s.carConnected);
+  const [lyricsOnPhone, setLyricsOnPhone] = useState(false);
+  useEffect(() => { if (!carShowingLyrics) setLyricsOnPhone(false); }, [carShowingLyrics]);
+  const showCarPlaceholder = carShowingLyrics && !lyricsOnPhone && !tour.active;
+  const showLyricsOnPhone = useCallback(() => setLyricsOnPhone(true), []);
   const liveTrack = usePlaybackStore((s) => s.currentTrack);
   const currentTrack = tour.active ? TOUR_TRACK : liveTrack;
   const connectionStatus = usePlaybackStore((s) => s.connectionStatus);
@@ -1240,6 +1248,8 @@ export default function HomeScreen() {
             >
               {showEmptyState ? (
                 <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
+              ) : showCarPlaceholder ? (
+                <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
               ) : __DEV__ && rustRenderer && !tour.active ? (
                 <RustLyricsView
                   active={isScreenFocused && (isLandscape || !fullscreenAlbumMode)}
@@ -1483,6 +1493,8 @@ export default function HomeScreen() {
             >
               {showEmptyState ? (
                 <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
+              ) : showCarPlaceholder ? (
+                <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
               ) : __DEV__ && rustRenderer && !tour.active ? (
                 <RustLyricsView
                   active={isScreenFocused && (isLandscape || !fullscreenAlbumMode)}
