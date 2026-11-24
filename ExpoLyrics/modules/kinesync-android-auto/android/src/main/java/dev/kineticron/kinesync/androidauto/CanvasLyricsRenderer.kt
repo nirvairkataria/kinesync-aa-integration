@@ -401,9 +401,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
           canvas.restore()
         }
       } else {
-        // No glow on ordinary syllables: the phone's is faint (at most 0.175 alpha)
-        // and a text shadow per syllable per frame is costly on the car screen.
-        drawFilled(canvas, paint, text, piece.start, piece.end, piece.x0, piece.x1, piece.baseline, m.fill, bright, dark, 0.0, 0.0)
+        val glow = SpicyMotion.clamp01(m.glow.p * 0.35) * 0.5
+        drawFilled(canvas, paint, text, piece.start, piece.end, piece.x0, piece.x1, piece.baseline, m.fill, bright, dark, glow, (4 + 2 * m.glow.p) / 2 * glowScale)
       }
       canvas.restore()
     }
@@ -441,7 +440,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       paint.color = Color.WHITE
       paint.shader = fillShader(x, width * 0.2f, bright, dark)
     }
-    if (glow > 0.02 && radius > 0.05) paint.setShadowLayer(radius.toFloat(), 0f, 0f, Color.argb((255 * glow).toInt(), 255, 255, 255))
+    if (glow > 0.002 && radius > 0.05) paint.setShadowLayer(radius.toFloat(), 0f, 0f, Color.argb((255 * glow).toInt(), 255, 255, 255))
     else paint.clearShadowLayer()
     canvas.drawText(text, start, end, x0, baseline, paint)
   }
