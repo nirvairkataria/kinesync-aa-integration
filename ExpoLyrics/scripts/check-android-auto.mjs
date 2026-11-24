@@ -116,7 +116,8 @@ const kotlin = (file) => read(`modules/kinesync-android-auto/android/src/main/ja
 assert.match(kotlin('KineSyncCarAppService.kt'), /HostValidator\.ALLOW_ALL_HOSTS_VALIDATOR/, 'the Desktop Head Unit and any car');
 assert.match(kotlin('KineSyncCarAppService.kt'), /getCarService\(AppManager::class\.java\)\.setSurfaceCallback\(surface\)/);
 assert.match(kotlin('KineSyncCarAppService.kt'), /CarLyricsSurface\(CanvasLyricsRenderer\(carContext\)\)/, 'the placeholder renderer, behind CarLyricsRenderer');
-assert.match(kotlin('CarLyricsSurface.kt'), /if \(again\) requestFrame\(\)/, 'frames only while needed');
+assert.match(kotlin('CarLyricsSurface.kt'), /if \(again\) scheduleFrame\(\)/, 'frames only while needed');
+assert.match(kotlin('CarLyricsSurface.kt'), /HandlerThread\("KineSyncCarRender"\)/, 'car frames draw on their own thread, not the main thread the phone app uses');
 // Touch handlers are optional overrides, so the compiler does not notice one going missing.
 for (const handler of ['onScroll', 'onFling', 'onClick', 'onScale']) assert.match(kotlin('CarLyricsSurface.kt'), new RegExp(`override fun ${handler}\\(`), `the car screen handles ${handler}`);
 assert.doesNotMatch(kotlin('CarLyricsSurface.kt'), /Choreographer\.getInstance/, 'the car frame loop must not stop with the phone screen off');

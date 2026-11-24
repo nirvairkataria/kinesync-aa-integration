@@ -2,6 +2,7 @@ package dev.kineticron.kinesync.androidauto
 
 import android.graphics.Rect
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -36,7 +37,12 @@ interface CarLyricsRenderer {
 /**
  * The car screen's drawing surface, from Android Auto, and the frame loop:
  * about 60 frames a second while the song plays and the screen is showing,
- * one frame when something changes otherwise. All on the main thread.
+ * one frame when something changes otherwise.
+ *
+ * All of it runs on a thread of its own ("KineSyncCarRender"), not the main
+ * thread: the phone app's UI, the Spotify web view and JS calls run there,
+ * and a busy moment in them used to hold up car frames (lag). Callbacks that
+ * need the main thread (the template, toasts) are posted back to it.
  *
  * The loop runs on its own timer, not the phone's Choreographer: that follows
  * the phone's display, which stops while the phone's screen is off, and the
@@ -48,6 +54,8 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var lastTapLine = -1
   private var lastTapAt = 0L
   private val main = Handler(Looper.getMainLooper())
+  private val thread = HandlerThread("KineSyncCarRender").apply { start() }
+  private val render = Handler(thread.looper)
   private var surface: Surface? = null
   private var width = 0
   private var height = 0
@@ -64,7 +72,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var lastFrameAt = 0L
   private val frame = Runnable { doFrame() }
 
-  override fun onSurfaceAvailable(container: SurfaceContainer) = onMain {
+  override fun onSurfaceAvailable(container: SurfaceContainer) = onRender {
     Log.i(TAG, "Surface ${container.width}x${container.height} (was ${width}x$height)")
     // A new size (split screen to full screen and back): the old areas no longer
     // fit it, so draw on the whole surface until Android Auto sends new ones.
@@ -77,10 +85,10 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     surface = container.surface
     width = container.width
     height = container.height
-    requestFrame()
+    scheduleFrame()
   }
 
-  override fun onVisibleAreaChanged(area: Rect) = onMain {
+  override fun onVisibleAreaChanged(area: Rect) = onRender {
     visibleArea = Rect(area)
     areaChanged(area, "Visible")
   }
@@ -106,10 +114,10 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     if (full == null || area.width().toLong() * area.height() > full.width().toLong() * full.height()) fullArea = Rect(area)
     Log.i(TAG, "$kind area $area on ${width}x$height")
     if (inBurst && area != fullArea) {
-      main.removeCallbacks(nudge)
-      main.postDelayed(nudge, NUDGE_MS)
+      render.removeCallbacks(nudge)
+      render.postDelayed(nudge, NUDGE_MS)
     }
-    requestFrame()
+    scheduleFrame()
   }
 
   private var lastNudgeAt = 0L
@@ -119,19 +127,19 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     if (now - lastNudgeAt < NUDGE_GAP_MS) return@Runnable
     lastNudgeAt = now
     Log.i(TAG, "Area burst: asking Android Auto to refresh the screen")
-    onAreaBurst?.invoke()
+    main.post { onAreaBurst?.invoke() }
   }
 
   // Touch, as Android Auto passes it to a navigation app's screen (a map's pan and taps).
-  override fun onScroll(distanceX: Float, distanceY: Float) = onMain {
+  override fun onScroll(distanceX: Float, distanceY: Float) = onRender {
     // distanceY is how far the content scrolled up: the lyrics follow the finger.
     renderer.scrollBy(-distanceY, SystemClock.elapsedRealtime())
-    requestFrame()
+    scheduleFrame()
   }
 
-  override fun onFling(velocityX: Float, velocityY: Float) = onMain {
+  override fun onFling(velocityX: Float, velocityY: Float) = onRender {
     renderer.fling(velocityY, SystemClock.elapsedRealtime())
-    requestFrame()
+    scheduleFrame()
   }
 
   /**
@@ -141,13 +149,13 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
    * the road. It need not be quick: a fast double tap on a navigation screen
    * can reach the app as a zoom instead (the map gesture), which counts too.
    */
-  override fun onClick(x: Float, y: Float) = onMain {
+  override fun onClick(x: Float, y: Float) = onRender {
     val line = renderer.lineAt(x, y)
     Log.i(TAG, "Tap at $x,$y on line $line")
     tapLine(line)
   }
 
-  override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) = onMain {
+  override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) = onRender {
     val line = renderer.lineAt(focusX, focusY)
     Log.i(TAG, "Zoom $scaleFactor at $focusX,$focusY on line $line")
     // Only as the second tap on a marked line: a zoom never marks one.
@@ -160,35 +168,38 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     if (line == lastTapLine && now - lastTapAt <= CONFIRM_MS) {
       lastTapLine = -1
       renderer.follow()
-      onLineDoubleTapped?.invoke(line)
+      main.post { onLineDoubleTapped?.invoke(line) }
     } else {
       lastTapLine = line
       lastTapAt = now
       renderer.markLine(line, now)
     }
-    requestFrame()
+    scheduleFrame()
   }
 
-  override fun onStableAreaChanged(area: Rect) = onMain {
+  override fun onStableAreaChanged(area: Rect) = onRender {
     stableArea = Rect(area)
     areaChanged(area, "Stable")
   }
 
-  override fun onSurfaceDestroyed(container: SurfaceContainer) = onMain {
+  override fun onSurfaceDestroyed(container: SurfaceContainer) = onRender {
     surface = null
     renderer.release()
   }
 
-  fun setVisible(value: Boolean) {
+  fun setVisible(value: Boolean) = onRender {
     visible = value
-    if (value) requestFrame()
+    if (value) scheduleFrame()
   }
 
-  fun requestFrame() {
+  /** Draw a frame soon (from any thread). */
+  fun requestFrame() = onRender { scheduleFrame() }
+
+  private fun scheduleFrame() {
     if (scheduled || !visible || surface == null) return
     scheduled = true
     val wait = (lastFrameAt + FRAME_MS - SystemClock.uptimeMillis()).coerceIn(0L, FRAME_MS)
-    main.postDelayed(frame, wait)
+    render.postDelayed(frame, wait)
   }
 
   private fun doFrame() {
@@ -196,23 +207,25 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     val target = surface ?: return
     if (!visible || width <= 0 || height <= 0) return
     lastFrameAt = SystemClock.uptimeMillis()
-    val whole = Rect(0, 0, width, height)
+    whole.set(0, 0, width, height)
     // An area that does not fit the surface is from its previous size.
-    val area = listOfNotNull(latestArea, visibleArea, stableArea).firstOrNull { !it.isEmpty && whole.contains(it) } ?: whole
+    val area = fitting(latestArea) ?: fitting(visibleArea) ?: fitting(stableArea) ?: whole
     val again = try {
       renderer.draw(target, width, height, area, CarLyricsState.lyrics, CarLyricsState.playback, CarLyricsState.artwork, SystemClock.elapsedRealtime())
     } catch (error: Exception) {
       Log.w("KineSyncAndroidAuto", "Car lyrics frame failed", error)
       false
     }
-    if (again) requestFrame()
+    if (again) scheduleFrame()
   }
 
-  fun release() {
-    main.removeCallbacks(frame)
+  fun release() = onRender {
+    render.removeCallbacks(frame)
+    render.removeCallbacks(nudge)
     scheduled = false
     surface = null
     renderer.release()
+    thread.quitSafely()
   }
 
   private companion object {
@@ -225,7 +238,11 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     const val TAG = "KineSyncAndroidAuto"
   }
 
-  private fun onMain(work: () -> Unit) {
-    if (Looper.myLooper() == Looper.getMainLooper()) work() else main.post(work)
+  /** The whole surface, reused between frames. */
+  private val whole = Rect()
+  private fun fitting(area: Rect?) = area?.takeIf { !it.isEmpty && whole.contains(it) }
+
+  private fun onRender(work: () -> Unit) {
+    if (Looper.myLooper() == thread.looper) work() else render.post(work)
   }
 }

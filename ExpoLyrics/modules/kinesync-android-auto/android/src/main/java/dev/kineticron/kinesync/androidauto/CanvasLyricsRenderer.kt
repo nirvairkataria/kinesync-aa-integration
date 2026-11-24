@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -106,6 +107,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   private var drawnLeft = 0f
   private var drawnRight = 0f
   private val headerRect = RectF()
+  /** Where each line should be, reused between frames. */
+  private var targetsBuffer = FloatArray(0)
 
   override fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, artwork: String, nowMs: Long): Boolean {
     val canvas = surface.lockHardwareCanvas()
@@ -208,7 +211,11 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       val block = blocks.getOrNull(index) ?: continue
       var fresh = false
       val motion = motions.getOrPut(block) { fresh = true; LineMotion(block.line) }
-      for (word in motion.words + motion.background) {
+      for (word in motion.words) {
+        word.advance(position, dt.toDouble(), jumped || fresh)
+        if (!word.settled) moving = true
+      }
+      for (word in motion.background) {
         word.advance(position, dt.toDouble(), jumped || fresh)
         if (!word.settled) moving = true
       }
@@ -237,7 +244,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     // Where each line should be: stacked from the one in focus, room for the dots above it in a break.
     var offset = 0f
     val focusBlock = blocks[focus]
-    val targets = FloatArray(blocks.size)
+    if (targetsBuffer.size < blocks.size) targetsBuffer = FloatArray(blocks.size)
+    val targets = targetsBuffer
     targets[focus] = anchor + dotsSpace * dotsSlot
     for (i in focus - 1 downTo 0) {
       offset -= blocks[i].height + gap
@@ -393,14 +401,33 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
           canvas.restore()
         }
       } else {
-        val glow = SpicyMotion.clamp01(m.glow.p * 0.35) * 0.5
-        drawFilled(canvas, paint, text, piece.start, piece.end, piece.x0, piece.x1, piece.baseline, m.fill, bright, dark, glow, (4 + 2 * m.glow.p) / 2 * glowScale)
+        // No glow on ordinary syllables: the phone's is faint (at most 0.175 alpha)
+        // and a text shadow per syllable per frame is costly on the car screen.
+        drawFilled(canvas, paint, text, piece.start, piece.end, piece.x0, piece.x1, piece.baseline, m.fill, bright, dark, 0.0, 0.0)
       }
       canvas.restore()
     }
     paint.shader = null
     paint.clearShadowLayer()
     paint.color = Color.WHITE
+  }
+
+  /**
+   * The soft fill edge: one gradient from 0 to 1, placed with its local matrix,
+   * instead of a new gradient per syllable per frame (garbage collection pauses).
+   * Rebuilt only when its colours change.
+   */
+  private var fillGradient: LinearGradient? = null
+  private var fillColors = 0L
+  private val fillMatrix = Matrix()
+  private fun fillShader(x: Float, span: Float, bright: Int, dark: Int): Shader {
+    val key = (bright.toLong() shl 32) or (dark.toLong() and 0xffffffffL)
+    val gradient = fillGradient?.takeIf { fillColors == key }
+      ?: LinearGradient(0f, 0f, 1f, 0f, bright, dark, Shader.TileMode.CLAMP).also { fillGradient = it; fillColors = key }
+    fillMatrix.setScale(span.coerceAtLeast(0.01f), 1f)
+    fillMatrix.postTranslate(x, 0f)
+    gradient.setLocalMatrix(fillMatrix)
+    return gradient
   }
 
   /** Text from `start` to `end`, bright up to `fill` of its width and dim after, with a soft edge a fifth of its width; glowing by `glow`. */
@@ -412,9 +439,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       paint.color = if (fill >= 1.0) bright else dark
     } else {
       paint.color = Color.WHITE
-      paint.shader = LinearGradient(x, 0f, x + width * 0.2f, 0f, bright, dark, Shader.TileMode.CLAMP)
+      paint.shader = fillShader(x, width * 0.2f, bright, dark)
     }
-    if (glow > 0.002 && radius > 0.05) paint.setShadowLayer(radius.toFloat(), 0f, 0f, Color.argb((255 * glow).toInt(), 255, 255, 255))
+    if (glow > 0.02 && radius > 0.05) paint.setShadowLayer(radius.toFloat(), 0f, 0f, Color.argb((255 * glow).toInt(), 255, 255, 255))
     else paint.clearShadowLayer()
     canvas.drawText(text, start, end, x0, baseline, paint)
   }

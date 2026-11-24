@@ -28,13 +28,14 @@ import kotlin.math.sin
  * The cover art behind the car's lyrics, as KineSync's phone screen has it:
  * the cover heavily blurred, slowly turning and drifting, darkened so the
  * words stay readable, and cross-fading when the song changes. Also the
- * sharp cover for the song heading. Images load off the main thread; drawing
- * is on the main thread, with the frame loop.
+ * sharp cover for the song heading. Images load on a thread of their own and
+ * come back to the drawing thread (the car's render thread) that asked.
  */
 class CarArtwork(private val onLoaded: () -> Unit) {
   private class Cover(val uri: String, val sharp: Bitmap, val blurred: Bitmap)
 
-  private val main = Handler(Looper.getMainLooper())
+  /** The thread that draws (and asks for covers): loaded covers are handed back to it. */
+  private var drawing: Handler? = null
   private val loader = Executors.newSingleThreadExecutor { work -> Thread(work, "KineSyncCarArtwork").apply { isDaemon = true } }
   private var requested = ""
   private var current: Cover? = null
@@ -52,6 +53,7 @@ class CarArtwork(private val onLoaded: () -> Unit) {
 
   /** Start loading `uri` if it is not the cover already shown or loading. */
   fun request(uri: String) {
+    Looper.myLooper()?.let { if (drawing?.looper != it) drawing = Handler(it) }
     if (uri == requested) return
     requested = uri
     if (uri.isBlank()) {
@@ -60,7 +62,7 @@ class CarArtwork(private val onLoaded: () -> Unit) {
     }
     loader.execute {
       val cover = try { load(uri) } catch (error: Exception) { Log.w(TAG, "Could not load the cover", error); null }
-      main.post { if (requested == uri) show(cover) }
+      drawing?.post { if (requested == uri) show(cover) }
     }
   }
 
