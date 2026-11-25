@@ -643,7 +643,7 @@ export default function BridgeSettingsScreen() {
                       <Text style={styles.primaryButtonText}>Allow notification access</Text>
                     </Pressable>
                     <Text style={styles.fieldLabel}>
-                      Android only shares what Spotify is playing with apps that have notification access. KineSync uses it to read Spotify&apos;s playback controls, not your notifications.
+                      Android only shares what Spotify is playing with apps that have notification access. KineSync uses it to read Spotify&apos;s playback controls. It reads no notifications, except Google Maps&apos; directions while KineSync shows on Android Auto.
                     </Text>
                   </>
                 ) : null}

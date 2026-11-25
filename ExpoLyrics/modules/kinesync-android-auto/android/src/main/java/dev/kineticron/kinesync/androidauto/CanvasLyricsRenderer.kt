@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -151,35 +153,52 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     // on the phone. Split screen leaves it out: the media card beside it has it.
     // Android Auto keeps a row clear at the top for its button (the area starts
     // below it), so the song goes in that row, left of the button, and the
-    // lyrics get the whole area.
+    // lyrics get the whole area. While Google Maps navigates, its step takes the
+    // song's place there: the turn arrow, the instruction and the arrival time.
+    val directions = CarLyricsState.directions
     val band = area.top.toFloat()
     val inBand = band >= tiny * 2.6f
     var listTop = area.top + margin * (if (inBand) 0.35f else 0.6f)
-    if (playback.hasTrack && !compact) {
+    if ((playback.hasTrack || directions != null) && !compact) {
       val cover = if (inBand) min(tiny * 3.2f, band * 0.74f) else tiny * 3.2f
       val headTiny = if (inBand) min(tiny, cover / 2.5f) else tiny
       val headerTop = if (inBand) (band - cover) / 2f else area.top + margin * 0.6f
       // In the row, stop short of the buttons on the right (four, each about a row's height wide).
       val right = if (inBand) area.right - band * 4.6f else (left + textWidth)
       headerRect.set(left, headerTop, left + cover, headerTop + cover)
-      val hasCover = artwork.drawCover(canvas, headerRect, cover * 0.14f, nowMs)
-      val textLeft = if (hasCover) left + cover + headTiny * 0.8f else left
+      val hasImage = if (directions != null) drawArrow(canvas, directions, headerRect)
+        else artwork.drawCover(canvas, headerRect, cover * 0.14f, nowMs)
+      val heading = directions?.instruction ?: playback.title
+      val subheading = if (directions != null) listOf(directions.detail, directions.arrival).filter { it.isNotBlank() }.joinToString("  ·  ")
+        else playback.artist
+      val textLeft = if (hasImage) left + cover + headTiny * 0.8f else left
       val headingWidth = (right - textLeft).toInt().coerceAtLeast(1)
       titlePaint.textSize = headTiny * 1.12f
       artistPaint.textSize = headTiny
-      val title = cached(playback.title, titlePaint, headingWidth, 1)
-      val artist = cached(playback.artist, artistPaint, headingWidth, 1)
-      val textHeight = title.height + if (playback.artist.isNotBlank()) artist.height + headTiny * 0.1f else 0f
-      val blockHeight = if (hasCover) cover else textHeight
+      val title = cached(heading, titlePaint, headingWidth, 1)
+      val artist = cached(subheading, artistPaint, headingWidth, 1)
+      val textHeight = title.height + if (subheading.isNotBlank()) artist.height + headTiny * 0.1f else 0f
+      val blockHeight = if (hasImage) cover else textHeight
       var y = headerTop + (blockHeight - textHeight) / 2f
       titlePaint.alpha = 255
       drawLayout(canvas, title, textLeft, y)
-      if (playback.artist.isNotBlank()) {
+      if (subheading.isNotBlank()) {
         y += title.height + headTiny * 0.1f
         artistPaint.alpha = 170
         drawLayout(canvas, artist, textLeft, y)
       }
       if (!inBand) listTop = headerTop + blockHeight + big * 0.3f
+    } else if (directions != null) {
+      // Split screen: one slim line above the lyrics, the arrow and the instruction.
+      val size = tiny * 1.9f
+      headerRect.set(left, listTop, left + size, listTop + size)
+      val hasArrow = drawArrow(canvas, directions, headerRect)
+      val textLeft = if (hasArrow) left + size + tiny * 0.6f else left
+      titlePaint.textSize = tiny * 1.12f
+      titlePaint.alpha = 255
+      val line = cached(directions.instruction, titlePaint, (area.right - margin - textLeft).toInt().coerceAtLeast(1), 1)
+      drawLayout(canvas, line, textLeft, listTop + (size - line.height) / 2f)
+      listTop += size + tiny * 0.8f
     }
     val listBottom = area.bottom.toFloat()
 
@@ -600,6 +619,16 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       lastFrameMs = 0L
       follow()
     }
+  }
+
+  /** Maps' turn arrow in `rect`, white for the dark screen. Returns false with no arrow. */
+  private fun drawArrow(canvas: Canvas, directions: CarDirections, rect: RectF): Boolean {
+    val bitmap = directions.arrow?.takeIf { !it.isRecycled } ?: return false
+    canvas.drawBitmap(bitmap, null, rect, arrowPaint)
+    return true
+  }
+  private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+    colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
   }
 
   private fun build(text: String, paint: TextPaint, width: Int, maxLines: Int): StaticLayout =

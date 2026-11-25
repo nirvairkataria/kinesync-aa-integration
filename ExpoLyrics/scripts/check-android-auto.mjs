@@ -141,6 +141,16 @@ assert.match(read('lib/android-auto.ts'), /installBackupTimers\(/, 'JS timers ke
 assert.match(kotlin('KineSyncCarAppService.kt'), /CarPhoneApp\.startIfNeeded\(carContext\)/, 'the car starts the phone app when it is not running');
 assert.match(read('lib/android-auto.ts'), /consumeCarStart\?\.\(\)\) setTimeout\(\(\) => module\.moveAppToBack/, 'started by the car, the phone app goes to the background');
 assert.match(read('app/(tabs)/index.tsx'), /showCarPlaceholder \? \(\s+<CarLyricsPlaceholder onShow=\{showLyricsOnPhone\} \/>/, 'the phone does not draw the lyrics while the car does');
+// Google Maps' directions: watched only while the car screen lives, over broadcasts kept in the app.
+assert.match(kotlin('KineSyncCarAppService.kt'), /CarNavigation\.start\(carContext\)[\s\S]*CarNavigation\.stop\(\)/, 'directions are watched only while the car screen lives');
+const listener = read('modules/kinesync-spotify-app/android/src/main/java/dev/kineticron/kinesync/spotifyapp/SpotifyAppListenerService.kt');
+for (const action of ['NAVIGATION_WATCH', 'NAVIGATION_UPDATE', 'NAVIGATION_READY']) {
+  const name = `"dev.kineticron.kinesync.${action}"`;
+  assert.ok(listener.includes(name) && kotlin('CarNavigation.kt').includes(name), `${action}: the same broadcast on both sides`);
+}
+assert.match(listener, /if \(watching && isNavigation\(sbn\)\) forward\(sbn\)/, 'only Maps navigation notifications, only while watching');
+assert.match(listener, /setPackage\(packageName\)/, 'directions stay inside the app');
+assert.match(kotlin('CarNavigation.kt'), /RECEIVER_NOT_EXPORTED/);
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation "androidx\.car\.app:app:1\.4\.0"/);
 // Release builds shrink code (R8); the Car App Library works by reflection, so its classes and the car screen's are kept.
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /consumerProguardFiles 'consumer-rules\.pro'/);
