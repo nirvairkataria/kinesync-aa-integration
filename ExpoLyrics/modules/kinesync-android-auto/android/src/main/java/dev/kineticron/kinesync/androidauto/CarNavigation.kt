@@ -42,8 +42,12 @@ object CarNavigation {
     override fun onReceive(context: Context, intent: Intent) {
       when (intent.action) {
         // The listener (re)connected after start: ask it again.
-        ACTION_READY -> watch(context, true)
-        ACTION_UPDATE -> CarLyricsState.updateDirections(read(intent))
+        ACTION_READY -> { Log.i(TAG, "Notification listener ready: asking for directions"); watch(context, true) }
+        ACTION_UPDATE -> {
+          val directions = read(intent)
+          Log.i(TAG, "Directions: ${directions?.instruction ?: "none"} (arrow ${directions?.arrow != null})")
+          CarLyricsState.updateDirections(directions)
+        }
       }
     }
   }
@@ -61,6 +65,7 @@ object CarNavigation {
     } catch (error: Exception) {
       Log.w(TAG, "Could not listen for directions", error)
     }
+    Log.i(TAG, "Car screen started: asking for directions")
     watch(app, true)
   }
 

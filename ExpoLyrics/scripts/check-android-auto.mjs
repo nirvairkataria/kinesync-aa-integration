@@ -148,7 +148,7 @@ for (const action of ['NAVIGATION_WATCH', 'NAVIGATION_UPDATE', 'NAVIGATION_READY
   const name = `"dev.kineticron.kinesync.${action}"`;
   assert.ok(listener.includes(name) && kotlin('CarNavigation.kt').includes(name), `${action}: the same broadcast on both sides`);
 }
-assert.match(listener, /if \(watching && isNavigation\(sbn\)\) forward\(sbn\)/, 'only Maps navigation notifications, only while watching');
+assert.match(listener, /if \(!watching \|\| sbn\.packageName != MAPS\) return/, 'only Maps notifications, only while watching');
 assert.match(listener, /setPackage\(packageName\)/, 'directions stay inside the app');
 assert.match(kotlin('CarNavigation.kt'), /RECEIVER_NOT_EXPORTED/);
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation "androidx\.car\.app:app:1\.4\.0"/);

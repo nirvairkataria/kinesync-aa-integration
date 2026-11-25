@@ -30,15 +30,20 @@ class SpotifyAppListenerService : NotificationListenerService() {
     override fun onReceive(context: Context, intent: Intent) {
       watching = intent.getBooleanExtra(EXTRA_ON, false)
       if (watching) {
-        val current = try { activeNotifications?.firstOrNull { isNavigation(it) } } catch (_: Exception) { null }
+        val active = try { activeNotifications?.toList().orEmpty() } catch (error: Exception) { Log.w(TAG, "Could not list notifications", error); emptyList() }
+        active.filter { it.packageName == MAPS }.forEach { describe("Maps notification showing", it) }
+        val current = active.firstOrNull { isNavigation(it) }
+        Log.i(TAG, "Car screen asks for directions: Maps navigating ${current != null}")
         if (current != null) forward(current) else clear()
       } else {
+        Log.i(TAG, "Car screen stopped asking for directions")
         clear()
       }
     }
   }
 
   override fun onListenerConnected() {
+    Log.i(TAG, "Notification listener connected")
     val filter = IntentFilter(ACTION_NAVIGATION_WATCH)
     try {
       // Only KineSync itself sends this (setPackage); newer Android requires stating it.
@@ -57,11 +62,20 @@ class SpotifyAppListenerService : NotificationListenerService() {
   }
 
   override fun onNotificationPosted(sbn: StatusBarNotification) {
-    if (watching && isNavigation(sbn)) forward(sbn)
+    if (!watching || sbn.packageName != MAPS) return
+    describe("Maps notification posted", sbn)
+    if (isNavigation(sbn)) forward(sbn)
   }
 
   override fun onNotificationRemoved(sbn: StatusBarNotification) {
     if (watching && isNavigation(sbn)) clear()
+  }
+
+  /** What a Maps notification is (never its text beyond the title), to see why directions do or do not show. */
+  private fun describe(what: String, sbn: StatusBarNotification) {
+    val n = sbn.notification
+    Log.i(TAG, "$what: category=${n.category} channel=${n.channelId} ongoing=${sbn.isOngoing} " +
+      "title=${n.extras.getCharSequence(Notification.EXTRA_TITLE)} arrow=${n.getLargeIcon() != null}")
   }
 
   private fun isNavigation(sbn: StatusBarNotification) =
