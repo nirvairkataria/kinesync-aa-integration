@@ -1,8 +1,14 @@
 package dev.kineticron.kinesync.androidauto
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
+import android.os.PowerManager
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UiThreadUtil
@@ -18,6 +24,17 @@ import expo.modules.kotlin.modules.ModuleDefinition
  */
 class KineSyncAndroidAutoModule : Module() {
   private var keepAliveTaskId: Int? = null
+
+  /**
+   * The phone screen turning on and off: JS keeps native backup timers only
+   * while it is off (with a car connected), when React Native's own timers stop.
+   */
+  private var screenContext: Context? = null
+  private val screenReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      sendEvent(EVENT_SCREEN, mapOf("off" to (intent.action == Intent.ACTION_SCREEN_OFF)))
+    }
+  }
 
   /** Backup timers for JS while a car is connected (lib/android-auto-timers.ts); only touched on `timerHandler`'s thread. */
   private val timerHandler = Handler(Looper.getMainLooper())
@@ -37,14 +54,28 @@ class KineSyncAndroidAutoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("KineSyncAndroidAuto")
 
-    Events(EVENT_CONNECTION, EVENT_TRANSPORT, EVENT_TIMER)
+    Events(EVENT_CONNECTION, EVENT_TRANSPORT, EVENT_TIMER, EVENT_SCREEN)
 
     OnCreate {
       CarLyricsState.attachApp(bridge)
       if (CarLyricsState.carConnected) updateKeepAlive(true)
+      appContext.reactContext?.applicationContext?.let { context ->
+        try {
+          // System broadcasts still arrive with NOT_EXPORTED, which newer Android requires stating.
+          ContextCompat.registerReceiver(context, screenReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+          }, ContextCompat.RECEIVER_NOT_EXPORTED)
+          screenContext = context
+        } catch (error: Exception) {
+          Log.w(TAG, "Could not watch the screen turning on and off", error)
+        }
+      }
     }
 
     OnDestroy {
+      try { screenContext?.unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+      screenContext = null
       timerHandler.post {
         timers.values.forEach { timerHandler.removeCallbacks(it) }
         timers.clear()
@@ -99,6 +130,11 @@ class KineSyncAndroidAutoModule : Module() {
       UiThreadUtil.runOnUiThread { appContext.currentActivity?.moveTaskToBack(true) }
     }
 
+    Function("isScreenOff") {
+      val power = appContext.reactContext?.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      power?.isInteractive == false
+    }
+
     Function("isCarConnected") {
       CarLyricsState.carConnected
     }
@@ -141,6 +177,7 @@ class KineSyncAndroidAutoModule : Module() {
     const val EVENT_CONNECTION = "onCarConnectionChange"
     const val EVENT_TRANSPORT = "onTransportCommand"
     const val EVENT_TIMER = "onBackgroundTimer"
+    const val EVENT_SCREEN = "onScreenChange"
     // Must match ANDROID_AUTO_KEEP_ALIVE_TASK in lib/android-auto.ts.
     const val KEEP_ALIVE_TASK = "KineSyncAndroidAutoKeepAlive"
   }

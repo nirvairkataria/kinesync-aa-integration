@@ -7,11 +7,14 @@
  * connected, KineSync still needs its timers then: the delay before fetching
  * lyrics, the Spotify connection heartbeat, retries.
  *
- * So while `active()` (a car is connected), every new timer is also scheduled
- * natively on a plain Android Handler, and whichever fires first runs it, once
- * (intervals: once per tick). Otherwise the timers are React Native's own,
- * untouched. Installed once and never removed, so a timer made while a car
- * was connected can still be cleared after it disconnects.
+ * So while a car is connected (`connected()`), every new timer is tracked,
+ * and while the screen is off (`screenOff()`) it is also scheduled natively on
+ * a plain Android Handler; whichever fires first runs it, once (intervals:
+ * once per tick). With the screen on, React Native's timers work, so no native
+ * backup is made, and when the screen turns off (`screenTurnedOff()`) the
+ * timers still waiting get theirs. Without a car, the timers are React
+ * Native's own, untouched. Installed once and never removed, so a timer made
+ * while a car was connected can still be cleared after it disconnects.
  */
 export type BackupTimerNative = {
   startTimer(id: number, delayMs: number, repeat: boolean): void;
@@ -25,10 +28,20 @@ type TimerGlobals = {
   clearInterval: (handle: any) => void;
 };
 
+type Tracked = {
+  id: number;
+  run: () => void;
+  /** When a timeout is due (now() time), or the interval's period. */
+  due: number;
+  every: number | null;
+  backed: boolean;
+};
+
 export function installBackupTimers(
   target: TimerGlobals,
   native: BackupTimerNative,
-  active: () => boolean,
+  connected: () => boolean,
+  screenOff: () => boolean,
   now: () => number,
 ) {
   const original = {
@@ -38,21 +51,34 @@ export function installBackupTimers(
     clearInterval: target.clearInterval,
   };
   let nextId = 1;
-  /** Native backup by React Native timer handle, and the run function by native id. */
-  const backups = new Map<unknown, number>();
-  const runs = new Map<number, () => void>();
+  /** Tracked timers by React Native timer handle, and by native id. */
+  const tracked = new Map<unknown, Tracked>();
+  const byId = new Map<number, Tracked>();
+
+  const backup = (timer: Tracked) => {
+    if (timer.backed) return;
+    timer.backed = true;
+    if (timer.every !== null) native.startTimer(timer.id, Math.max(16, timer.every), true);
+    else native.startTimer(timer.id, Math.max(0, timer.due - now()), false);
+  };
 
   const forget = (handle: unknown) => {
-    const id = backups.get(handle);
-    if (id === undefined) return;
-    backups.delete(handle);
-    runs.delete(id);
-    native.stopTimer(id);
+    const timer = tracked.get(handle);
+    if (!timer) return;
+    tracked.delete(handle);
+    byId.delete(timer.id);
+    if (timer.backed) native.stopTimer(timer.id);
+  };
+
+  const track = (handle: unknown, timer: Tracked) => {
+    tracked.set(handle, timer);
+    byId.set(timer.id, timer);
+    if (screenOff()) backup(timer);
   };
 
   target.setTimeout = function setTimeout(handler, ms = 0, ...args) {
-    if (typeof handler !== 'function' || !active()) return original.setTimeout(handler, ms, ...args);
-    const id = nextId++;
+    if (typeof handler !== 'function' || !connected()) return original.setTimeout(handler, ms, ...args);
+    const delay = Math.max(0, Number(ms) || 0);
     let done = false;
     let handle: unknown;
     const run = () => {
@@ -62,16 +88,13 @@ export function installBackupTimers(
       forget(handle);
       handler(...args);
     };
-    handle = original.setTimeout(run, ms);
-    backups.set(handle, id);
-    runs.set(id, run);
-    native.startTimer(id, Math.max(0, Number(ms) || 0), false);
+    handle = original.setTimeout(run, delay);
+    track(handle, { id: nextId++, run, due: now() + delay, every: null, backed: false });
     return handle;
   };
 
   target.setInterval = function setInterval(handler, ms = 0, ...args) {
-    if (typeof handler !== 'function' || !active()) return original.setInterval(handler, ms, ...args);
-    const id = nextId++;
+    if (typeof handler !== 'function' || !connected()) return original.setInterval(handler, ms, ...args);
     const every = Math.max(0, Number(ms) || 0);
     let last = now();
     // Both clocks tick: run on whichever comes first, and skip the other's tick right after it.
@@ -82,9 +105,7 @@ export function installBackupTimers(
       handler(...args);
     };
     const handle = original.setInterval(tick, ms);
-    backups.set(handle, id);
-    runs.set(id, tick);
-    native.startTimer(id, Math.max(16, every), true);
+    track(handle, { id: nextId++, run: tick, due: 0, every, backed: false });
     return handle;
   };
 
@@ -98,6 +119,10 @@ export function installBackupTimers(
     forget(handle);
   };
 
-  /** A native backup fired. */
-  return (id: number) => runs.get(id)?.();
+  return {
+    /** A native backup fired. */
+    fire: (id: number) => byId.get(id)?.run(),
+    /** The screen turned off: the timers still waiting get native backups now. */
+    screenTurnedOff: () => tracked.forEach(backup),
+  };
 }

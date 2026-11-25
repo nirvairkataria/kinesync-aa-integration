@@ -21,11 +21,13 @@ declare class AndroidAutoModule extends NativeModule<{
   onCarConnectionChange: (event: { connected: boolean }) => void;
   onTransportCommand: (event: TransportEvent) => void;
   onBackgroundTimer: (event: { id: number }) => void;
+  onScreenChange: (event: { off: boolean }) => void;
 }> {
   updatePlayback(json: string): void;
   updateLyrics(json: string): void;
   updateArtwork(uri: string): void;
   isCarConnected(): boolean;
+  isScreenOff?(): boolean;
   startTimer(id: number, delayMs: number, repeat: boolean): void;
   consumeCarStart?(): boolean;
   moveAppToBack?(): void;
@@ -67,8 +69,16 @@ if (native) {
 // With a car connected, JS timers keep firing while the phone's screen is off
 // (see lib/android-auto-timers.ts).
 if (native && typeof native.startTimer === 'function') {
-  const fire = installBackupTimers(globalThis as unknown as Parameters<typeof installBackupTimers>[0], native, isAndroidAutoConnected, now);
-  native.addListener('onBackgroundTimer', ({ id }) => fire(id));
+  // Native backups only while the phone screen is off (React Native's own timers
+  // work while it is on); when it turns off, the timers still waiting get theirs.
+  let screenOff = native.isScreenOff?.() ?? true;
+  const timers = installBackupTimers(globalThis as unknown as Parameters<typeof installBackupTimers>[0], native,
+    isAndroidAutoConnected, () => screenOff, now);
+  native.addListener('onBackgroundTimer', ({ id }) => timers.fire(id));
+  native.addListener('onScreenChange', ({ off }) => {
+    screenOff = Boolean(off);
+    if (screenOff) timers.screenTurnedOff();
+  });
 }
 
 export type AndroidAutoTransportHandler = {

@@ -183,7 +183,10 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     }
     val listBottom = area.bottom.toFloat()
 
-    if (!playback.hasTrack || lyrics.lines.isEmpty() || !lyrics.synced) {
+    // A screen with nothing to sync (a status message): only the background moves,
+    // so half the frame rate is plenty there.
+    messageScreen = !playback.hasTrack || lyrics.lines.isEmpty() || !lyrics.synced
+    if (messageScreen) {
       blocks = emptyList()
       builtFor = null
       val message = when {
@@ -660,6 +663,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     flingVelocity = 0f
     markedLine = -1
   }
+
+  private var messageScreen = false
+  override fun frameIntervalMs(): Long = if (messageScreen) 33L else 16L
 
   override fun release() {
     artwork.release()

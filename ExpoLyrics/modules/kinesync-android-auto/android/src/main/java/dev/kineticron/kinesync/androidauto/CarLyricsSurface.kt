@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
@@ -20,6 +21,9 @@ interface CarLyricsRenderer {
    */
   fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, artwork: String, nowMs: Long): Boolean
   fun release()
+
+  /** How long to wait between frames while it needs them: 16 ms is about 60 frames a second. */
+  fun frameIntervalMs(): Long = 16L
 
   // Touch on the car screen (optional for a renderer).
   /** The finger moved the lyrics by `dy` pixels (down is positive). */
@@ -54,7 +58,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var lastTapLine = -1
   private var lastTapAt = 0L
   private val main = Handler(Looper.getMainLooper())
-  private val thread = HandlerThread("KineSyncCarRender").apply { start() }
+  private val thread = HandlerThread("KineSyncCarRender", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
   private val render = Handler(thread.looper)
   private var surface: Surface? = null
   private var width = 0
@@ -180,7 +184,8 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private fun scheduleFrame() {
     if (scheduled || !visible || surface == null) return
     scheduled = true
-    val wait = (lastFrameAt + FRAME_MS - SystemClock.uptimeMillis()).coerceIn(0L, FRAME_MS)
+    val interval = renderer.frameIntervalMs()
+    val wait = (lastFrameAt + interval - SystemClock.uptimeMillis()).coerceIn(0L, interval)
     render.postDelayed(frame, wait)
   }
 
@@ -210,7 +215,6 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   }
 
   private companion object {
-    const val FRAME_MS = 16L
     /** How long a marked line waits for the tap that jumps to it (the renderer keeps it lit as long). */
     const val CONFIRM_MS = 3000L
     /** Areas this soon after KineSync's own template refresh are its echo. */
