@@ -49,22 +49,8 @@ Play would not accept that for a lyrics app, so this is for sideloaded use
 (the test APKs and development builds), with Android Auto's "Unknown sources"
 on.
 
-Opening it takes the screen area a map normally uses.
-
-## Directions from Google Maps
-
-While Google Maps navigates, its current step shows on KineSync's car screen.
-In full screen it takes the song's place in the top row: the turn arrow, the
-instruction, and the arrival time. In split screen it is one slim line above
-the lyrics.
-
-KineSync reads it from Maps' navigation notification, with the notification
-access it already has. It reads only that notification, and only while
-KineSync shows in Android Auto. `CarNavigation` (the car screen) asks the
-notification listener (`SpotifyAppListenerService` in `kinesync-spotify-app`)
-to watch when the car screen starts and to stop when it ends. The two talk with
-broadcasts that stay inside the app, because neither module depends on the
-other. Waze is not supported: its notification only says it is running.
+Opening it takes the screen area a map normally uses. How it gets along with
+Google Maps navigating at the same time is still to be found out in a car.
 
 ## Setting it up
 

@@ -27,9 +27,6 @@ object CarLyricsState {
     private set
   @Volatile var carConnected = false
     private set
-  /** Google Maps' current step while it navigates (CarNavigation), null otherwise. */
-  @Volatile var directions: CarDirections? = null
-    private set
 
   /** The car's text size, picked with its text size button: an index into TEXT_SCALES, kept between drives. */
   @Volatile var textSize = 0
@@ -90,12 +87,6 @@ object CarLyricsState {
   fun updateArtwork(uri: String) {
     if (uri == artwork) return
     artwork = uri
-    changed()
-  }
-
-  fun updateDirections(value: CarDirections?) {
-    if (value == directions) return
-    directions = value
     changed()
   }
 

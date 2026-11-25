@@ -45,13 +45,8 @@ class LyricsSession : Session() {
         CarLyricsState.setCarConnected(true)
         // The lyrics come from the phone app: start it if it is not running.
         CarPhoneApp.startIfNeeded(carContext)
-        // Google Maps' directions on the car screen while it navigates.
-        CarNavigation.start(carContext)
       }
-      override fun onDestroy(owner: LifecycleOwner) {
-        CarNavigation.stop()
-        CarLyricsState.setCarConnected(false)
-      }
+      override fun onDestroy(owner: LifecycleOwner) = CarLyricsState.setCarConnected(false)
     })
   }
 
