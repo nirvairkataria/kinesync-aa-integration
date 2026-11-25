@@ -78,6 +78,13 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   private class Piece(val unit: Int, val after: Int, val start: Int, val end: Int, val x0: Float, val x1: Float, val baseline: Float) {
     /** Each letter's left edge, then the right edge of the last (for syllables sung letter by letter). */
     var letterX: FloatArray? = null
+    /**
+     * The whole word this syllable belongs to (syllables touching on one layout
+     * line): syllables grow and shrink around the word's centre, not their own,
+     * so the word stays joined instead of gaping between unsung syllables.
+     */
+    var wordX0 = x0
+    var wordX1 = x1
   }
 
   private var blocks: List<Block> = emptyList()
@@ -385,7 +392,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       val m = word.motion
       val cy = piece.baseline - size * 0.35f
       canvas.translate(0f, (m.y.p * size).toFloat())
-      canvas.scale(m.scale.p.toFloat(), m.scale.p.toFloat(), (piece.x0 + piece.x1) / 2f, cy)
+      canvas.scale(m.scale.p.toFloat(), m.scale.p.toFloat(), (piece.wordX0 + piece.wordX1) / 2f, cy)
       if (word.emphasized) {
         val xs = letterX(paint, text, piece)
         val unitFrom = units[piece.unit].from
@@ -480,6 +487,18 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
         pieces.add(Piece(run.unit, run.after, from, end, x0, x1, layout.getLineBaseline(line).toFloat()))
         from = end
       }
+    }
+    // Join syllables that touch (no text between them, same line) into words.
+    var first = 0
+    while (first < pieces.size) {
+      var last = first
+      while (last + 1 < pieces.size && pieces[last].unit >= 0 && pieces[last + 1].unit >= 0 &&
+        pieces[last + 1].start == pieces[last].end && pieces[last + 1].baseline == pieces[last].baseline) last++
+      for (k in first..last) {
+        pieces[k].wordX0 = pieces[first].x0
+        pieces[k].wordX1 = pieces[last].x1
+      }
+      first = last + 1
     }
     return pieces
   }

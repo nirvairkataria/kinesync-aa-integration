@@ -58,15 +58,30 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
   // Android version is ready: it draws onto any Surface, as this one does.
   private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext)).also {
     it.onLineDoubleTapped = ::jumpToLine
-    it.onAreaBurst = { invalidate() }
   }
   private val main = Handler(Looper.getMainLooper())
   /** The play state the play/pause button shows; a change refreshes the buttons. */
   private var shownPlaying: Boolean? = null
+  /**
+   * Refreshing the buttons makes Android Auto send its drawing areas again,
+   * sometimes the split-screen card's in full screen (its bug), which shrank
+   * the text until a tap. So the buttons refresh only once the play state has
+   * held for a moment (it flickers as a song changes), and the surface keeps
+   * its layout through the areas that echo back (templateRefreshed).
+   */
+  private val refreshButtons = Runnable {
+    if (CarLyricsState.playback.playing != shownPlaying) {
+      surface.templateRefreshed()
+      invalidate()
+    }
+  }
   private val onChange: () -> Unit = {
     main.post {
       surface.requestFrame()
-      if (CarLyricsState.playback.playing != shownPlaying) invalidate()
+      if (CarLyricsState.playback.playing != shownPlaying) {
+        main.removeCallbacks(refreshButtons)
+        main.postDelayed(refreshButtons, BUTTONS_SETTLE_MS)
+      }
     }
   }
 
@@ -79,18 +94,15 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
       }
       override fun onStart(owner: LifecycleOwner) = surface.setVisible(true)
       override fun onStop(owner: LifecycleOwner) = surface.setVisible(false)
-      // Tapping the lyrics card in split screen makes the screen full size, but
-      // Android Auto can take seconds to send the new drawing area. Asking for
-      // the template again when the screen comes to the front prompts it.
       override fun onResume(owner: LifecycleOwner) {
         Log.i(TAG, "Screen resumed")
-        invalidate()
         surface.requestFrame()
       }
       override fun onPause(owner: LifecycleOwner) {
         Log.i(TAG, "Screen paused")
       }
       override fun onDestroy(owner: LifecycleOwner) {
+        main.removeCallbacks(refreshButtons)
         CarLyricsState.removeListener(onChange)
         surface.release()
       }
@@ -179,3 +191,6 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
 }
 
 private const val TAG = "KineSyncAndroidAuto"
+
+/** How long the play state must hold before the car's play/pause button is refreshed. */
+private const val BUTTONS_SETTLE_MS = 700L

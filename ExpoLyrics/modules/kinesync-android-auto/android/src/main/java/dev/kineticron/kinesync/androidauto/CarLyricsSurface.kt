@@ -62,11 +62,6 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private var visibleArea: Rect? = null
   private var stableArea: Rect? = null
   private var latestArea: Rect? = null
-  /** When the drawing area last changed, and the full screen's area (the largest seen). */
-  private var areaAt = 0L
-  private var fullArea: Rect? = null
-  /** After a burst of area changes: ask Android Auto to refresh the screen (LyricsScreen invalidates its template). */
-  var onAreaBurst: (() -> Unit)? = null
   private var visible = false
   private var scheduled = false
   private var lastFrameAt = 0L
@@ -80,7 +75,6 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
       visibleArea = null
       stableArea = null
       latestArea = null
-      fullArea = null
     }
     surface = container.surface
     width = container.width
@@ -99,36 +93,24 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
    * the full screen's area then the split-screen card's in the same instant,
    * both when going to split screen and when the card is tapped to go full
    * screen, and in the second case corrects it only about ten seconds later.
-   * After a burst it is asked to refresh the screen (onAreaBurst). The area
-   * is never overridden here: a touch left of the card proves the screen is
-   * full, but using that left Android Auto believing the card's area was in
-   * use, so going back to split screen sent nothing and stayed full.
+   * The area is never overridden from touches (that left Android Auto out of
+   * step), but areas echoed back right after KineSync refreshed its own
+   * template (the play/pause button) are kept out: they are not a layout
+   * change, and the burst could shrink the full screen's layout.
    */
   private fun areaChanged(area: Rect, kind: String) {
-    val now = SystemClock.uptimeMillis()
-    val inBurst = now - areaAt <= AREA_BURST_MS
-    areaAt = now
-    val full = fullArea
-    latestArea = Rect(area)
-    // The full screen: the largest area seen on this surface.
-    if (full == null || area.width().toLong() * area.height() > full.width().toLong() * full.height()) fullArea = Rect(area)
-    Log.i(TAG, "$kind area $area on ${width}x$height")
-    if (inBurst && area != fullArea) {
-      render.removeCallbacks(nudge)
-      render.postDelayed(nudge, NUDGE_MS)
+    if (SystemClock.uptimeMillis() - refreshedAt < REFRESH_ECHO_MS) {
+      Log.i(TAG, "$kind area $area right after a template refresh: kept $latestArea")
+      return
     }
+    latestArea = Rect(area)
+    Log.i(TAG, "$kind area $area on ${width}x$height")
     scheduleFrame()
   }
 
-  private var lastNudgeAt = 0L
-  private val nudge = Runnable {
-    // At most one every few seconds, in case the refresh itself brings another burst.
-    val now = SystemClock.uptimeMillis()
-    if (now - lastNudgeAt < NUDGE_GAP_MS) return@Runnable
-    lastNudgeAt = now
-    Log.i(TAG, "Area burst: asking Android Auto to refresh the screen")
-    main.post { onAreaBurst?.invoke() }
-  }
+  /** When KineSync last refreshed its template (LyricsScreen), from any thread. */
+  @Volatile private var refreshedAt = 0L
+  fun templateRefreshed() { refreshedAt = SystemClock.uptimeMillis() }
 
   // Touch, as Android Auto passes it to a navigation app's screen (a map's pan and taps).
   override fun onScroll(distanceX: Float, distanceY: Float) = onRender {
@@ -221,7 +203,6 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
 
   fun release() = onRender {
     render.removeCallbacks(frame)
-    render.removeCallbacks(nudge)
     scheduled = false
     surface = null
     renderer.release()
@@ -232,9 +213,8 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     const val FRAME_MS = 16L
     /** How long a marked line waits for the tap that jumps to it (the renderer keeps it lit as long). */
     const val CONFIRM_MS = 3000L
-    const val AREA_BURST_MS = 150L
-    const val NUDGE_MS = 300L
-    const val NUDGE_GAP_MS = 3000L
+    /** Areas this soon after KineSync's own template refresh are its echo. */
+    const val REFRESH_ECHO_MS = 1500L
     const val TAG = "KineSyncAndroidAuto"
   }
 
