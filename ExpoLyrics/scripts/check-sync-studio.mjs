@@ -710,11 +710,5 @@ await import('./check-sync-studio-session.mjs');
   assert.match(screenSource, /fixRow != null && project\.lines\[fixRow\] && nowRow <= fixRow \? fixRow : nowRow/);
 }
 
-// A Modal is a window outside the app's gesture-handler root: its gesture-handler
-// buttons (MotionPressable) never get a press without a root of their own.
-for (const file of ['components/sync-studio/sync-studio-screen.tsx', 'components/lyrics/export-format-sheet.tsx']) {
-  const source = (await import('node:fs')).readFileSync(path.join(root, file), 'utf8');
-  assert.doesNotMatch(source, /<Modal\b/, `${file}: Modals are GestureModals, so their buttons work`);
-}
 
 console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs, next-unit underline, preview speed and fix replays.');

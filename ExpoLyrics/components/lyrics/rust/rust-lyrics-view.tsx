@@ -11,6 +11,7 @@ import type { PreviewPlaybackAnchor } from '@/components/lyrics/use-playback-tim
 
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
 import { LANDSCAPE_FONT_SCALE } from '@/constants/player-layout';
+import { useLyricsZoom } from '@/lib/lyrics-zoom';
 import { selectTimedLyricLines, shouldHideTimedRenderer } from '@/lib/lyrics-timing';
 import { getStaticLineText, StaticLyricsView } from './static-lyrics-view';
 
@@ -99,7 +100,9 @@ export const RustLyricsView = memo(function RustLyricsView({ active, previewPosi
   const showTranslation = usePlaybackStore(state => isDemo ? showTranslatedText ?? true : state.showTranslatedText);
   const window = useWindowDimensions();
   const landscape = window.width > window.height;
-  const fontScale = (isDemo ? demoFontScale : undefined) ?? (landscape ? LANDSCAPE_FONT_SCALE : 1);
+  // This fork: the size picked by pinching the lyrics (LyricsPinchZoom), not in the tour's demo.
+  const zoom = useLyricsZoom();
+  const fontScale = ((isDemo ? demoFontScale : undefined) ?? (landscape ? LANDSCAPE_FONT_SCALE : 1)) * (isDemo ? 1 : zoom);
   const revision = useMemo(() => ({ generation: generation(), lyrics, trackId, style, fontScale, landscape, showTranslation, credits, empty }), [lyrics, trackId, style, fontScale, landscape, showTranslation, credits, empty]);
   const payload = useMemo(() => {
     if (showStaticLyrics) return { json: '', error: '' };

@@ -124,6 +124,8 @@ const imports = {
     gesture = createRustLyricsGesture({ ...options, setTimer: () => 1, clearTimer: () => {} }); return gesture;
   } },
   '@/constants/player-layout': { LANDSCAPE_FONT_SCALE: 0.8 },
+  // This fork's pinch zoom (lib/lyrics-zoom.ts): the default size.
+  '@/lib/lyrics-zoom': { useLyricsZoom: () => 1 },
   '@/lib/lyrics-timing': timing.exports,
   '@/lib/lyrics-arrival-trace': { arrivalHandle: () => undefined },
   '@/lib/rust-frame-trace': {},

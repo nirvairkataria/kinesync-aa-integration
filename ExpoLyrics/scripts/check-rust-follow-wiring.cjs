@@ -140,6 +140,8 @@ const imports = {
   '@/lib/rust-lyrics-follow': followModule,
   '@/lib/rust-lyrics-gesture': gestureModule,
   '@/constants/player-layout': { LANDSCAPE_FONT_SCALE: 0.8 },
+  // This fork's pinch zoom (lib/lyrics-zoom.ts): the default size.
+  '@/lib/lyrics-zoom': { useLyricsZoom: () => 1 },
   '@/lib/lyrics-timing': timing.exports,
   '@/lib/lyrics-arrival-trace': { arrivalHandle: () => undefined },
   '@/lib/rust-frame-trace': {},

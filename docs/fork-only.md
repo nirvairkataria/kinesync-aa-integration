@@ -98,6 +98,15 @@ next merge:
   no longer scrolls from its own touch stream
   (`KineSyncRustLyricsView.kt`). The native view did not get the moves on a
   phone, so the lyrics never scrolled. Drop this if upstream fixes it.
+- Pinch zoom on the Rust lyrics, a stand-in until upstream's own text
+  settings: `ExpoLyrics/lib/lyrics-zoom.ts` (the saved size),
+  `ExpoLyrics/components/lyrics/lyrics-pinch-zoom.tsx` (around each lyrics
+  placement in `app/(tabs)/index.tsx`), and one line in
+  `components/lyrics/rust/rust-lyrics-view.tsx` that multiplies the font scale.
+  Remove all three once upstream ships its settings.
+- Modals: every Modal needs a gesture-handler root inside for the app's
+  buttons to work (`components/ui/gesture-modal.tsx`, checked by
+  `scripts/check-modal-touch.mjs`).
 - A few upstream checks were adapted to this fork's features (share screen,
   Android Auto, vault sync, the Chinese translation filter). Each change says
   why in a comment.

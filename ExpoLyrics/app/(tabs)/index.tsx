@@ -119,6 +119,7 @@ import { selectFloatingCardCovering, useFloatingLyrics } from "@/lib/floating-ly
 import { registerPlayerControls } from "@/lib/player-controls";
 import { loadLandscapeWide, setLandscapeWide, useLandscapeWide } from "@/lib/landscape-wide";
 import { LandscapeWideBar } from "@/components/lyrics/landscape-wide-bar";
+import { LyricsPinchZoom } from "@/components/lyrics/lyrics-pinch-zoom";
 import { TOUR_DURATION_MS, TOUR_TRACK, usePlayerTourStore, type PlayerTourStep } from "@/store/player-tour-store";
 import { DEMO_LYRICS } from "@/lib/onboarding-demo-lyrics";
 import { PlayerTourOverlay } from "@/components/onboarding/player-tour-overlay";
@@ -1364,7 +1365,7 @@ export default function HomeScreen() {
           </SafeAreaView>
           {lyricsMounted ? (
             <SafeAreaView edges={_stableEdgesWideLyrics} style={styles.landscapeWideLyrics}>
-              {landscapeLyricsContent}
+              <LyricsPinchZoom enabled={!tour.active && !showEmptyState && !showCarPlaceholder}>{landscapeLyricsContent}</LyricsPinchZoom>
             </SafeAreaView>
           ) : null}
         </View>
@@ -1401,11 +1402,13 @@ export default function HomeScreen() {
               edges={_stableEdges3}
               style={_stableStyle4}
             >
+              <LyricsPinchZoom enabled={!tour.active && !showEmptyState && !showCarPlaceholder}>
               {showEmptyState ? (
                 <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
               ) : showCarPlaceholder ? (
                 <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
               ) : lyricsRenderer}
+              </LyricsPinchZoom>
             </SafeAreaView>
           ) : null}
         </View>
@@ -1621,11 +1624,13 @@ export default function HomeScreen() {
             <Reanimated.View
               style={[styles.lyricsContentInner, lyricsChromeOpacityStyle]}
             >
+              <LyricsPinchZoom enabled={!tour.active && !showEmptyState && !showCarPlaceholder}>
               {showEmptyState ? (
                 <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
               ) : showCarPlaceholder ? (
                 <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
               ) : lyricsRenderer}
+              </LyricsPinchZoom>
             </Reanimated.View>
           </Reanimated.View>
           </View>
