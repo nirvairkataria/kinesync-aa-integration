@@ -2,7 +2,7 @@ import Ionicons from "@react-native-vector-icons/ionicons";
 import { BlurView } from "expo-blur";
 import { Image } from 'expo-image';
 import { memo, useState, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import Reanimated, {
   FadeIn,
   FadeOut,
@@ -38,6 +38,8 @@ type HorizontalPlayerPanelProps = {
   artworkActive?: boolean;
   controlsOverlay: ReactNode;
   utilityRow: ReactNode;
+  /** Shown above the cover's controls: the wide layout (song along the top, lyrics full width). */
+  onWideLayoutPress?: () => void;
 };
 
 export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
@@ -54,6 +56,7 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
   artworkActive = true,
   controlsOverlay,
   utilityRow,
+  onWideLayoutPress,
 }: HorizontalPlayerPanelProps) {
   const [panelHeight, setPanelHeight] = useState<number | null>(null);
   const [metadataHeight, setMetadataHeight] = useState(100);
@@ -89,6 +92,28 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
         ) : (
           <Image source={require('@/assets/images/R.png')} style={styles.artwork} contentFit="cover" />
         )}
+
+        {controlsOverlayVisible && onWideLayoutPress ? (
+          <Reanimated.View
+            entering={FadeIn.duration(220)}
+            exiting={FadeOut.duration(180)}
+            style={styles.wideButtonTop}
+            pointerEvents="box-none"
+          >
+            <BlurView intensity={48} tint="dark" style={styles.wideCapsule}>
+              <NativeTouchable
+                accessibilityRole="button"
+                accessibilityLabel="Wide lyrics: the song along the top, the lyrics across the screen"
+                hitSlop={6}
+                style={({ pressed }) => [styles.wideButton, pressed && styles.iconButtonPressed]}
+                onPress={onWideLayoutPress}
+              >
+                <Ionicons name="expand-outline" size={15} color="#F9FAFC" />
+                <Text style={styles.wideLabel}>Wide lyrics</Text>
+              </NativeTouchable>
+            </BlurView>
+          </Reanimated.View>
+        ) : null}
 
         {controlsOverlayVisible ? (
           <Reanimated.View
@@ -190,6 +215,29 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  wideButtonTop: {
+    position: "absolute",
+    top: 8,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
+  wideCapsule: {
+    borderRadius: 16,
+    overflow: "hidden",
+  },
+  wideButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 32,
+  },
+  wideLabel: {
+    color: "#F9FAFC",
+    fontSize: 13,
+    fontWeight: "600",
   },
   controlsBlurStrip: {
     overflow: "hidden",

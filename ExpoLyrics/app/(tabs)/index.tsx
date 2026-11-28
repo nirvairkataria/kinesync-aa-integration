@@ -117,6 +117,8 @@ import type { LyricLine } from "@/types/bridge";
 import { usePlayerTour } from "@/hooks/use-player-tour";
 import { selectFloatingCardCovering, useFloatingLyrics } from "@/lib/floating-lyrics";
 import { registerPlayerControls } from "@/lib/player-controls";
+import { loadLandscapeWide, setLandscapeWide, useLandscapeWide } from "@/lib/landscape-wide";
+import { LandscapeWideBar } from "@/components/lyrics/landscape-wide-bar";
 import { TOUR_DURATION_MS, TOUR_TRACK, usePlayerTourStore, type PlayerTourStep } from "@/store/player-tour-store";
 import { DEMO_LYRICS } from "@/lib/onboarding-demo-lyrics";
 import { PlayerTourOverlay } from "@/components/onboarding/player-tour-overlay";
@@ -450,6 +452,10 @@ export default function HomeScreen() {
     windowDimensions.height,
   );
   const isLandscapeRef = useRef(isLandscape);
+  // The wide landscape layout (lib/landscape-wide.ts): not during the player tour.
+  const landscapeWide = useLandscapeWide((state) => state.wide);
+  useEffect(loadLandscapeWide, []);
+  const landscapeWideLayout = isLandscape && landscapeWide && !tour.active;
   useEffect(() => {
     if (tour.active && isLandscape && tour.step === 'lyrics') usePlayerTourStore.getState().advance('lyrics');
   }, [tour.active, tour.step, isLandscape]);
@@ -992,6 +998,14 @@ export default function HomeScreen() {
     setScrubPreviewPositionMs(null);
   }, [showControls]);
 
+  const openLandscapeWide = useCallback(() => {
+    setLandscapeArtControlsVisible(false);
+    landscapeArtControlsVisibleRef.current = false;
+    clearControlsIdleTimer();
+    setLandscapeWide(true);
+  }, [clearControlsIdleTimer]);
+  const closeLandscapeWide = useCallback(() => setLandscapeWide(false), []);
+
   const handleLandscapeArtworkPress = useCallback(() => {
     usePlayerTourStore.getState().advance('artwork');
     usePlayerTourStore.getState().advance('lyrics');
@@ -1240,6 +1254,70 @@ export default function HomeScreen() {
     setMenuOpen(true);
   }, []);
 
+  // Landscape: the cover's controls and utility buttons, shared by the usual
+  // layout (cover beside the lyrics) and the wide one (song along the top).
+  const landscapeOverlayControls = isLandscape ? (
+    <PlaybackControlsDock
+      controlsDisabled={!tour.active && nativeUnavailable}
+      previousDisabled={!tour.active && previousDisabled}
+      nextDisabled={!tour.active && nextDisabled}
+      playPauseDisabled={!tour.active && playPauseDisabled}
+      seekDisabled={!tour.active && seekDisabled}
+      previewPlaybackSource={timelinePreviewSource}
+      pendingCommands={pendingCommands}
+      tourStep={tour.active ? tour.step : undefined}
+      previewTranslated={tour.active ? tour.translated : undefined}
+      layout="overlay"
+      isPlaying={controlsPlaying}
+      durationMs={currentTrack?.durationMs ?? 0}
+      onScrubPreview={handleScrubPreview}
+      onPlayPause={handlePlaybackPlayPause}
+      onPlayPauseResync={handlePlaybackResync}
+      onPrevious={handlePlaybackPrevious}
+      onNext={handlePlaybackNext}
+      onSeek={handleSeek}
+      onUserInteraction={handleControlsInteraction}
+      fullscreenAlbumProgress={fullscreenAlbumProgress}
+    />
+  ) : null;
+  const landscapeUtilityControls = isLandscape ? (
+    <PlaybackControlsDock
+      controlsDisabled={!tour.active && nativeUnavailable}
+      previousDisabled={!tour.active && previousDisabled}
+      nextDisabled={!tour.active && nextDisabled}
+      playPauseDisabled={!tour.active && playPauseDisabled}
+      seekDisabled={!tour.active && seekDisabled}
+      previewPlaybackSource={timelinePreviewSource}
+      pendingCommands={pendingCommands}
+      tourStep={tour.active ? tour.step : undefined}
+      previewTranslated={tour.active ? tour.translated : undefined}
+      layout="landscape-utilities"
+      isPlaying={controlsPlaying}
+      durationMs={currentTrack?.durationMs ?? 0}
+      onScrubPreview={handleScrubPreview}
+      showResumeAutoFollow={
+        !autoFollowEnabled && scrubPreviewPositionMs === null
+      }
+      onResumeAutoFollow={handleResumeAutoFollow}
+      onPlayPause={handlePlaybackPlayPause}
+      onPlayPauseResync={handlePlaybackResync}
+      onPrevious={handlePlaybackPrevious}
+      onNext={handlePlaybackNext}
+      onSeek={handleSeek}
+      onRequestTranslate={handleTranslate}
+      onOpenShareMenu={openShareLyrics}
+      translationLoading={translationLoading}
+      onUserInteraction={handleControlsInteraction}
+      fullscreenAlbumProgress={fullscreenAlbumProgress}
+    />
+  ) : null;
+  // The wide layout's lyrics, as the usual landscape layout shows them.
+  const landscapeLyricsContent = showEmptyState ? (
+    <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
+  ) : showCarPlaceholder ? (
+    <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
+  ) : lyricsRenderer;
+
   return (
     <View
       ref={screenRef}
@@ -1267,7 +1345,30 @@ export default function HomeScreen() {
         active={isScreenFocused}
       />
 
-      {isLandscape ? (
+      {landscapeWideLayout ? (
+        <View style={styles.landscapeWideRoot}>
+          <SafeAreaView edges={_stableEdgesWideBar}>
+            <LandscapeWideBar
+              title={currentTrack?.title || "KineSync"}
+              artist={currentTrack?.artist || ""}
+              artworkUrl={resolvedArtworkUrl}
+              animatedArtworkUrl={resolvedAnimatedSquareUrl}
+              artworkActive={isScreenFocused}
+              lyricsTimingMode={lyricsTimingMode}
+              lyricsSource={lyricsSource}
+              onMenuPress={handleOpenMenu}
+              onExitWide={closeLandscapeWide}
+              controls={landscapeOverlayControls}
+              utilities={landscapeUtilityControls}
+            />
+          </SafeAreaView>
+          {lyricsMounted ? (
+            <SafeAreaView edges={_stableEdgesWideLyrics} style={styles.landscapeWideLyrics}>
+              {landscapeLyricsContent}
+            </SafeAreaView>
+          ) : null}
+        </View>
+      ) : isLandscape ? (
         <View style={styles.landscapeRoot}>
           <View style={styles.landscapeLeftPane}>
             <SafeAreaView
@@ -1288,61 +1389,9 @@ export default function HomeScreen() {
                 onMenuPress={handleOpenMenu}
                 onArtworkPress={handleLandscapeArtworkPress}
                 controlsOverlayVisible={landscapeArtControlsVisible}
-                controlsOverlay={
-                  <PlaybackControlsDock
-                    controlsDisabled={!tour.active && nativeUnavailable}
-                    previousDisabled={!tour.active && previousDisabled}
-                    nextDisabled={!tour.active && nextDisabled}
-                    playPauseDisabled={!tour.active && playPauseDisabled}
-                    seekDisabled={!tour.active && seekDisabled}
-                    previewPlaybackSource={timelinePreviewSource}
-                    pendingCommands={pendingCommands}
-                    tourStep={tour.active ? tour.step : undefined}
-                    previewTranslated={tour.active ? tour.translated : undefined}
-                    layout="overlay"
-                    isPlaying={controlsPlaying}
-                    durationMs={currentTrack?.durationMs ?? 0}
-                    onScrubPreview={handleScrubPreview}
-                    onPlayPause={handlePlaybackPlayPause}
-                    onPlayPauseResync={handlePlaybackResync}
-                    onPrevious={handlePlaybackPrevious}
-                    onNext={handlePlaybackNext}
-                    onSeek={handleSeek}
-                    onUserInteraction={handleControlsInteraction}
-                    fullscreenAlbumProgress={fullscreenAlbumProgress}
-                  />
-                }
-                utilityRow={
-                  <PlaybackControlsDock
-                    controlsDisabled={!tour.active && nativeUnavailable}
-                    previousDisabled={!tour.active && previousDisabled}
-                    nextDisabled={!tour.active && nextDisabled}
-                    playPauseDisabled={!tour.active && playPauseDisabled}
-                    seekDisabled={!tour.active && seekDisabled}
-                    previewPlaybackSource={timelinePreviewSource}
-                    pendingCommands={pendingCommands}
-                    tourStep={tour.active ? tour.step : undefined}
-                    previewTranslated={tour.active ? tour.translated : undefined}
-                    layout="landscape-utilities"
-                    isPlaying={controlsPlaying}
-                    durationMs={currentTrack?.durationMs ?? 0}
-                    onScrubPreview={handleScrubPreview}
-                    showResumeAutoFollow={
-                      !autoFollowEnabled && scrubPreviewPositionMs === null
-                    }
-                    onResumeAutoFollow={handleResumeAutoFollow}
-                    onPlayPause={handlePlaybackPlayPause}
-                    onPlayPauseResync={handlePlaybackResync}
-                    onPrevious={handlePlaybackPrevious}
-                    onNext={handlePlaybackNext}
-                    onSeek={handleSeek}
-                    onRequestTranslate={handleTranslate}
-                    onOpenShareMenu={openShareLyrics}
-                    translationLoading={translationLoading}
-                    onUserInteraction={handleControlsInteraction}
-                    fullscreenAlbumProgress={fullscreenAlbumProgress}
-                  />
-                }
+                controlsOverlay={landscapeOverlayControls}
+                utilityRow={landscapeUtilityControls}
+                onWideLayoutPress={tour.active ? undefined : openLandscapeWide}
               />
             </SafeAreaView>
           </View>
@@ -1712,7 +1761,7 @@ export default function HomeScreen() {
 
       <SettingsMenu
         open={menuOpen}
-        landscapeAnchorWidth={isLandscape ? landscapeLeftPaneWidth : undefined}
+        landscapeAnchorWidth={isLandscape && !landscapeWideLayout ? landscapeLeftPaneWidth : undefined}
         onClose={() => setMenuOpen(false)}
         onReconnectBridge={() => {
           setMenuOpen(false);
@@ -1751,6 +1800,15 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: "#0A0B11",
+  },
+  landscapeWideRoot: {
+    flex: 1,
+    zIndex: 4,
+  },
+  landscapeWideLyrics: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: LANDSCAPE_LYRICS_PADDING,
   },
   landscapeRoot: {
     flex: 1,
@@ -1942,6 +2000,8 @@ const _stableStyle2 = [
                 { paddingHorizontal: LANDSCAPE_LEFT_PANE_PADDING },
               ];
 const _stableEdges3 = ["top", "right", "bottom"] as const;
+const _stableEdgesWideBar = ["top", "left", "right"] as const;
+const _stableEdgesWideLyrics = ["left", "right", "bottom"] as const;
 const _stableStyle4 = [
                 styles.landscapeRightPane,
                 { paddingLeft: LANDSCAPE_LYRICS_PADDING },
