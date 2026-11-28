@@ -127,6 +127,8 @@ function pickVaultPersistedMetadata(metadata) {
   const persisted = {};
   if (metadata.attribution) persisted.attribution = JSON.parse(JSON.stringify(metadata.attribution));
   if (metadata.spicyApi) persisted.spicyApi = { ...metadata.spicyApi };
+  if (metadata.fetchOrigin) persisted.fetchOrigin = JSON.parse(JSON.stringify(metadata.fetchOrigin));
+  if (metadata.independentContent) persisted.independentContent = JSON.parse(JSON.stringify(metadata.independentContent));
   if (metadata.instrumental) {
     persisted.instrumental = true;
   }
@@ -145,8 +147,11 @@ function pickVaultPersistedMetadata(metadata) {
       throw new Error("Original TTML document is too large to preserve.");
     }
     persisted.ttml = { content: metadata.ttml.content };
-    // Retain source subtitle choices/provenance alongside the archived XML.
-    for (const key of ["translationTracks", "selectedTranslationTrack", "appliedTranslations", "preservedTranslations"]) {
+    // Retain subtitle selection and background group metadata alongside the archived XML.
+    for (const key of [
+      "translationTracks", "selectedTranslationTrack", "appliedTranslations", "preservedTranslations",
+      "backgroundGroupCounts", "parentheticalBackgroundResolved",
+    ]) {
       if (metadata.ttml[key] !== undefined) persisted.ttml[key] = JSON.parse(JSON.stringify(metadata.ttml[key]));
     }
   }
@@ -160,6 +165,13 @@ function pickVaultPersistedMetadata(metadata) {
 function mergeVaultPersistedMetadata(existingMetadata, incomingMetadata) {
   const incoming = pickVaultPersistedMetadata(incomingMetadata);
   const existing = pickVaultPersistedMetadata(existingMetadata);
+  // Spicy provenance is sticky through relabel and rehydration.
+  const existingSpicy = Boolean(existing.spicyApi) || String(existing.fetchOrigin?.host || "").includes("spicylyrics") || String(existing.fetchOrigin?.source || "").includes("spicy");
+  if (existingSpicy) {
+    incoming.fetchOrigin = { ...(incoming.fetchOrigin || {}), ...existing.fetchOrigin };
+    if (existing.spicyApi && !incoming.spicyApi) incoming.spicyApi = { ...existing.spicyApi };
+    if (existing.ttml && !incoming.ttml) incoming.ttml = { ...existing.ttml };
+  }
   if (incoming.credits?.songwriters?.length) {
     return incoming;
   }
@@ -207,7 +219,10 @@ function compactLyricsForStorage(lyrics) {
       const syllables = (Array.isArray(line?.syllables) ? line.syllables : [])
         .map(compactSyllableForStorage)
         .filter((part) => String(part[2] || "").length > 0);
-      if (!syllables.length) {
+      const backgroundSyllables = (Array.isArray(line?.backgroundSyllables) ? line.backgroundSyllables : [])
+        .map(compactSyllableForStorage)
+        .filter((part) => String(part[2] || "").length > 0);
+      if (!syllables.length && !backgroundSyllables.length) {
         return null;
       }
       const compact = {
@@ -216,6 +231,7 @@ function compactLyricsForStorage(lyrics) {
         y: syllables,
       };
       if (typeof line?.ttmlKey === "string" && line.ttmlKey) compact.k = line.ttmlKey;
+      if (line?.literalBackgroundParentheses === true) compact.lp = 1;
       const translatedText = String(line?.translatedText || "").trim();
       if (translatedText) {
         compact.t = translatedText;
@@ -223,11 +239,6 @@ function compactLyricsForStorage(lyrics) {
       if (line?.backgroundTranslatedText) {
         compact.bt = String(line.backgroundTranslatedText);
       }
-      const backgroundSyllables = (
-        Array.isArray(line?.backgroundSyllables) ? line.backgroundSyllables : []
-      )
-        .map(compactSyllableForStorage)
-        .filter((part) => String(part[2] || "").length > 0);
       if (backgroundSyllables.length) {
         compact.b = backgroundSyllables;
       }
@@ -253,7 +264,10 @@ function expandLyricsFromStorage(payload) {
         const syllables = (Array.isArray(line?.y) ? line.y : [])
           .map(expandSyllableFromStorage)
           .filter(Boolean);
-        if (!syllables.length) {
+        const backgroundSyllables = (Array.isArray(line?.b) ? line.b : [])
+          .map(expandSyllableFromStorage)
+          .filter(Boolean);
+        if (!syllables.length && !backgroundSyllables.length) {
           return null;
         }
         const expanded = {
@@ -262,6 +276,7 @@ function expandLyricsFromStorage(payload) {
           syllables,
         };
         if (typeof line?.k === "string" && line.k) expanded.ttmlKey = line.k;
+        if (line?.lp === 1) expanded.literalBackgroundParentheses = true;
         const translatedText = String(line?.t || "").trim();
         if (translatedText) {
           expanded.translatedText = translatedText;
@@ -269,9 +284,6 @@ function expandLyricsFromStorage(payload) {
         if (line?.bt) {
           expanded.backgroundTranslatedText = String(line.bt);
         }
-        const backgroundSyllables = (Array.isArray(line?.b) ? line.b : [])
-          .map(expandSyllableFromStorage)
-          .filter(Boolean);
         if (backgroundSyllables.length) {
           expanded.backgroundSyllables = backgroundSyllables;
         }
@@ -628,6 +640,19 @@ function createLyricsVaultStore({ userDataPath }) {
       db.prepare("INSERT INTO vault_migrations VALUES (?)").run("spicy-policy-v1");
     });
   } catch (error) { db.close(); throw error; }
+  // Recompute stale export flags after provenance policy changes. A new
+  // migration name is required because spicy-policy-v1 is already applied.
+  try {
+    transaction(() => {
+      if (db.prepare("SELECT 1 FROM vault_migrations WHERE name = ?").get("spicy-export-v2")) return;
+      for (const row of db.prepare("SELECT vault_id, manifest, catalog FROM vault_entries").all()) {
+        const manifest = JSON.parse(row.manifest);
+        const catalog = { ...JSON.parse(row.catalog), exportRestricted: isSpicyCommunityLyrics(manifest) };
+        db.prepare("UPDATE vault_entries SET catalog = ? WHERE vault_id = ?").run(JSON.stringify(catalog), row.vault_id);
+      }
+      db.prepare("INSERT INTO vault_migrations VALUES (?)").run("spicy-export-v2");
+    });
+  } catch (error) { db.close(); throw error; }
   let refreshTimer;
   let refreshRunning = false;
   let closed = false;
@@ -729,7 +754,8 @@ function createLyricsVaultStore({ userDataPath }) {
         includeTranslations: Boolean(includeTranslations), storageVersion: 3,
         savedAt: Number.isFinite(Number(savedAt)) && Number(savedAt) > 0 ? Math.min(Number(savedAt), Date.now()) : Date.now(),
         lineCount: safeLyrics.length,
-        translatedLineCount: safeLyrics.filter(line => String(line.translatedText || "").trim()).length,
+        translatedLineCount: safeLyrics.filter(line => String(line.translatedText || "").trim() ||
+          String(line.backgroundTranslatedText || "").trim()).length,
         ...(Object.keys(persistedMetadata).length ? { metadata: persistedMetadata } : {}),
       };
       transaction(() => put(vaultId, manifest, safeLyrics));

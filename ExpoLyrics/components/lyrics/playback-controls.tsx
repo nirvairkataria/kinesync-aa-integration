@@ -1,3 +1,4 @@
+import { controlsRowIsExposed, controlsStage, controlsTouchIsCovered } from '@/lib/controls-motion';
 import { usePlaybackStore } from '@/store/playback-store';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import {
@@ -9,8 +10,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Pressable, StyleSheet, View, TextInput } from 'react-native';
+import { StyleSheet, View, TextInput, type ViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { NativeTouchable } from '@/components/ui/native-touchable';
 import Reanimated, {
   Easing,
   runOnJS,
@@ -26,9 +28,10 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import { selectionAsync } from 'expo-haptics';
 
-import { usePlaybackTimelineClock, type PreviewPlaybackAnchor } from './use-playback-timeline-clock';
+import { usePlaybackTimelineClock, type PreviewPlaybackSource } from './use-playback-timeline-clock';
 import type { PlayerTourStep } from '@/store/player-tour-store';
 import type { PlaybackMode } from '@/lib/playback-source';
+import type { PlaybackCommandView } from '@/lib/playback-command-queue';
 import { hasLyricsTranslation } from '@/lib/lyrics-timing';
 
 const ReanimatedTextInput = Reanimated.createAnimatedComponent(TextInput);
@@ -62,6 +65,7 @@ type PlaybackControlsProps = {
   nextDisabled?: boolean;
   playPauseDisabled?: boolean;
   seekDisabled?: boolean;
+  pendingCommands?: PlaybackCommandView;
   isPlaying: boolean;
   durationMs: number;
   shareSelectionCount?: number;
@@ -75,7 +79,7 @@ type PlaybackControlsProps = {
   onPlayPauseResync?: () => void;
   onNext: () => void;
   onPrevious: () => void;
-  onSeek: (positionMs: number) => void;
+  onSeek: (positionMs: number, expectedSeekEpoch?: number | null) => void;
   onRequestTranslate?: () => void;
   translationLoading?: boolean;
   autoHidePlaybackControls?: boolean;
@@ -86,14 +90,17 @@ type PlaybackControlsProps = {
   fullscreenActions?: ReactNode;
   controlsModeTransitioning?: boolean;
   fullscreenAlbumProgress: SharedValue<number>;
+  controlsProgress?: SharedValue<number>;
+  controlsCoverage?: SharedValue<{ top: number; bottom: number; originY: number }>;
   layout?: PlaybackControlsLayout;
-  previewPlayback?: PreviewPlaybackAnchor;
+  previewPlaybackSource?: PreviewPlaybackSource;
   tourStep?: PlayerTourStep;
   previewTranslated?: boolean;
 };
 
 type TransportButtonProps = {
   disabled?: boolean;
+  pending?: boolean;
   accessibilityLabel: string;
   onPress: () => void;
   onLongPress?: () => void;
@@ -106,6 +113,7 @@ type TransportButtonProps = {
 
 function TransportButton({
   disabled = false,
+  pending = false,
   accessibilityLabel,
   onPress,
   onLongPress,
@@ -206,11 +214,11 @@ function TransportButton({
   }));
 
   return (
-    <Pressable
+    <NativeTouchable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       disabled={disabled}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, busy: pending }}
       style={{ opacity: disabled ? 0.4 : 1 }}
       onPress={handlePress}
       onLongPress={onLongPress ? handleLongPress : undefined}
@@ -239,9 +247,27 @@ function TransportButton({
           style={[styles.transportButtonHalo, haloStyle]}
         />
         {children}
+        {pending ? <View pointerEvents="none" style={styles.transportPendingDot} /> : null}
       </Reanimated.View>
-    </Pressable>
+    </NativeTouchable>
   );
+}
+
+function useControlsRowAccess(
+  progress: SharedValue<number> | undefined, start: number, end: number,
+  coverage: SharedValue<{ top: number; bottom: number; originY: number }> | undefined,
+) {
+  const layout = useSharedValue({ top: 0, height: 0 });
+  const allowed = useDerivedValue(() => controlsRowIsExposed(
+    progress?.value ?? 1, start, end, layout.value.top, layout.value.height,
+    coverage?.value.top ?? 0, coverage?.value.bottom ?? Infinity,
+  ));
+  const animatedProps = useAnimatedProps<ViewProps>(() => ({
+    pointerEvents: allowed.value ? 'box-none' : 'none',
+    accessibilityElementsHidden: !allowed.value,
+    importantForAccessibility: allowed.value ? 'auto' : 'no-hide-descendants',
+  }));
+  return { layout, allowed, animatedProps };
 }
 
 export const PlaybackControls = memo(function PlaybackControls({
@@ -250,6 +276,7 @@ export const PlaybackControls = memo(function PlaybackControls({
   nextDisabled = false,
   playPauseDisabled = false,
   seekDisabled = false,
+  pendingCommands,
   isPlaying,
   durationMs,
   shareSelectionCount: _shareSelectionCount,
@@ -274,11 +301,19 @@ export const PlaybackControls = memo(function PlaybackControls({
   fullscreenActions,
   controlsModeTransitioning = false,
   fullscreenAlbumProgress,
+  controlsProgress,
+  controlsCoverage,
   layout = 'default',
-  previewPlayback,
+  previewPlaybackSource,
   tourStep,
   previewTranslated,
 }: PlaybackControlsProps) {
+  const timelineRevealStyle = useAnimatedStyle(() => controlsStage(controlsProgress?.value ?? 1, 0, 0.6));
+  const transportRevealStyle = useAnimatedStyle(() => controlsStage(controlsProgress?.value ?? 1, 0.2, 0.8));
+  const utilityRevealStyle = useAnimatedStyle(() => controlsStage(controlsProgress?.value ?? 1, 0.4, 1));
+  const timelineAccess = useControlsRowAccess(controlsProgress, 0, 0.6, controlsCoverage);
+  const transportAccess = useControlsRowAccess(controlsProgress, 0.2, 0.8, controlsCoverage);
+  const utilityAccess = useControlsRowAccess(controlsProgress, 0.4, 1, controlsCoverage);
   const liveTranslated = usePlaybackStore(s => hasLyricsTranslation(s.lyrics));
   const translated = previewTranslated ?? liveTranslated;
   const isOverlay = layout === 'overlay';
@@ -333,7 +368,7 @@ export const PlaybackControls = memo(function PlaybackControls({
   const utilityButtons = (
     <>
       {!isLandscapeUtilities ? (
-        <Pressable
+        <NativeTouchable
           accessibilityRole="button"
           accessibilityLabel={autoHidePlaybackControls ? "Keep playback controls visible" : "Auto hide playback controls"}
           accessibilityState={{ selected: !autoHidePlaybackControls }}
@@ -358,10 +393,10 @@ onPressIn={onUserInteraction}
             />
 
           </View>
-        </Pressable>
+        </NativeTouchable>
       ) : null}
 
-      <Pressable
+      <NativeTouchable
         accessibilityRole="button"
         accessibilityLabel="Auto scroll to current lyric"
         accessibilityState={{ disabled: !showResumeAutoFollow }}
@@ -384,9 +419,9 @@ onPressIn={onUserInteraction}
           size={21}
           color={showResumeAutoFollow ? '#FFFFFF' : 'rgba(255,255,255,0.36)'}
         />
-      </Pressable>
+      </NativeTouchable>
 
-      <Pressable
+      <NativeTouchable
         accessibilityRole="button"
         accessibilityLabel={translationLoading ? "Translating lyrics" : translated ? "Lyrics translated" : "Translate lyrics"}
         accessibilityState={{ selected: translated, busy: translationLoading, disabled: translationLoading }}
@@ -415,10 +450,10 @@ onPressIn={onUserInteraction}
             </View>
           ) : null}
         </View>
-      </Pressable>
+      </NativeTouchable>
 
       {onOpenShareMenu ? (
-        <Pressable
+        <NativeTouchable
           accessibilityRole="button"
           accessibilityLabel="Share lyrics"
           style={({ pressed }) => [styles.utilityButton, pressed && styles.utilityButtonPressed]}
@@ -430,7 +465,7 @@ onPressIn={onUserInteraction}
           onPressOut={onUserInteraction}
           hitSlop={8}>
           <Ionicons name="share-outline" size={18} color="#FFFFFF" />
-        </Pressable>
+        </NativeTouchable>
       ) : null}
     </>
   );
@@ -439,7 +474,7 @@ onPressIn={onUserInteraction}
     return (
       <>
         <View style={styles.landscapeActionSlot}>
-          <Pressable
+          <NativeTouchable
             accessibilityRole="button"
             accessibilityLabel="Auto scroll to current lyric"
             accessibilityState={{ disabled: !showResumeAutoFollow }}
@@ -462,11 +497,11 @@ onPressIn={onUserInteraction}
               size={20}
               color={showResumeAutoFollow ? '#FFFFFF' : 'rgba(255,255,255,0.36)'}
             />
-          </Pressable>
+          </NativeTouchable>
         </View>
 
         <View style={styles.landscapeActionSlot}>
-          <Pressable
+          <NativeTouchable
             accessibilityRole="button"
             accessibilityLabel={translationLoading ? "Translating lyrics" : translated ? "Lyrics translated" : "Translate lyrics"}
             accessibilityState={{ selected: translated, busy: translationLoading, disabled: translationLoading }}
@@ -495,12 +530,12 @@ onPressIn={onUserInteraction}
                 </View>
               ) : null}
             </View>
-          </Pressable>
+          </NativeTouchable>
         </View>
 
         {onOpenShareMenu ? (
           <View style={styles.landscapeActionSlot}>
-            <Pressable
+            <NativeTouchable
               accessibilityRole="button"
               accessibilityLabel="Share lyrics"
               style={({ pressed }) => [styles.landscapeUtilityButton, pressed && styles.utilityButtonPressed]}
@@ -512,7 +547,7 @@ onPressIn={onUserInteraction}
               onPressOut={onUserInteraction}
               hitSlop={8}>
               <Ionicons name="share-outline" size={18} color="#FFFFFF" />
-            </Pressable>
+            </NativeTouchable>
           </View>
         ) : null}
       </>
@@ -521,23 +556,35 @@ onPressIn={onUserInteraction}
 
   return (
     <Reanimated.View
+      pointerEvents="box-none"
       style={[
         styles.card,
         isOverlay && styles.cardOverlay,
       ]}>
+      <Reanimated.View animatedProps={timelineAccess.animatedProps}
+        onLayout={event => { timelineAccess.layout.value = { top: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height }; }}
+        style={[{ gap: isOverlay ? 2 : 10 }, timelineRevealStyle]}>
       <PlaybackTimeline
         controlsDisabled={controlsDisabled || seekDisabled}
-        previewPlayback={previewPlayback}
+        pending={pendingCommands?.seekPending}
+        previewPlaybackSource={previewPlaybackSource}
+        seekEpoch={pendingCommands?.seekEpoch ?? null}
         durationMs={durationMs}
         onScrubPreview={onScrubPreview}
         onSeek={onSeek}
         onUserInteraction={onUserInteraction}
         compact={isOverlay}
+        interactionAllowed={timelineAccess.allowed}
+        interactionCoverage={controlsCoverage}
       />
 
-      <View style={[styles.controlsRow, isOverlay && styles.controlsRowOverlay]}>
+      </Reanimated.View>
+      <Reanimated.View animatedProps={transportAccess.animatedProps}
+        onLayout={event => { transportAccess.layout.value = { top: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height }; }}
+        style={[styles.controlsRow, isOverlay && styles.controlsRowOverlay, transportRevealStyle]}>
         <TransportButton
           disabled={controlsDisabled || previousDisabled}
+          pending={pendingCommands?.previousPending}
           accessibilityLabel="Previous track"
           onPress={onPrevious}
           onUserInteraction={onUserInteraction}
@@ -552,6 +599,7 @@ onPressIn={onUserInteraction}
 
         <TransportButton
           disabled={controlsDisabled || playPauseDisabled}
+          pending={pendingCommands?.playPending}
           accessibilityLabel={isPlaying ? 'Pause playback' : 'Play music'}
           onPress={onPlayPause}
           onLongPress={
@@ -591,6 +639,7 @@ onPressIn={onUserInteraction}
 
         <TransportButton
           disabled={controlsDisabled || nextDisabled}
+          pending={pendingCommands?.nextPending}
           accessibilityLabel="Next track"
           onPress={onNext}
           onUserInteraction={onUserInteraction}
@@ -602,11 +651,12 @@ onPressIn={onUserInteraction}
             color="#FFFFFF"
           />
         </TransportButton>
-      </View>
+      </Reanimated.View>
 
       {!isOverlay ? (
-        <Reanimated.View
-          style={[!fullscreenActions && styles.collapsibleRowClip, styles.bottomSlot, bottomSlotStyle]}>
+        <Reanimated.View animatedProps={utilityAccess.animatedProps}
+          onLayout={event => { utilityAccess.layout.value = { top: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height }; }}
+          style={[!fullscreenActions && styles.collapsibleRowClip, styles.bottomSlot, bottomSlotStyle, utilityRevealStyle]}>
           <Reanimated.View
             pointerEvents={controlsModeTransitioning || fullscreenAlbumMode ? 'none' : 'auto'}
             accessibilityElementsHidden={fullscreenAlbumMode}
@@ -632,28 +682,37 @@ onPressIn={onUserInteraction}
 
 const PlaybackTimeline = memo(function PlaybackTimeline({
   controlsDisabled = false,
+  pending = false,
   durationMs,
   onScrubPreview,
   onSeek,
   onUserInteraction,
+  interactionAllowed,
+  interactionCoverage,
   compact = false,
-  previewPlayback,
+  previewPlaybackSource,
+  seekEpoch,
 }: Pick<
   PlaybackControlsProps,
-  'controlsDisabled' | 'durationMs' | 'onScrubPreview' | 'onSeek' | 'onUserInteraction' | 'previewPlayback'
+  'controlsDisabled' | 'durationMs' | 'onScrubPreview' | 'onSeek' | 'onUserInteraction' | 'previewPlaybackSource'
 > & {
+  pending?: boolean;
+  seekEpoch: number | null;
+  interactionAllowed?: SharedValue<boolean>;
+  interactionCoverage?: SharedValue<{ top: number; bottom: number; originY: number }>;
   compact?: boolean;
 }) {
   const [trackWidth, setTrackWidth] = useState(1);
   const [isScrubbing, setIsScrubbing] = useState(false);
-  const scrubValueRef = useRef(0);
   const scrubProgress = useSharedValue(0);
+  const scrubEpoch = useSharedValue<number | null>(null);
   const trackScaleY = useSharedValue(1);
   const lastScrubJsCallAt = useSharedValue(0);
   const isScrubbingShared = useSharedValue(false);
   const pendingSeekPositionMsShared = useSharedValue<number | null>(null);
   const maxDuration = Math.max(1, durationMs || 1);
-  const playbackPositionShared = usePlaybackTimelineClock(maxDuration, previewPlayback);
+  const { position: playbackPositionShared, sync: syncTimelineClock } =
+    usePlaybackTimelineClock(maxDuration, previewPlaybackSource);
 
   useEffect(() => {
     if (!controlsDisabled) return;
@@ -677,7 +736,6 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
 
   const flushScrubPreview = useCallback(
     (ratio: number) => {
-      scrubValueRef.current = ratio;
       onScrubPreview?.(ratio * maxDuration);
     },
     [maxDuration, onScrubPreview],
@@ -696,22 +754,17 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
   }, [isScrubbing, onUserInteraction]);
 
   const finishScrub = useCallback(
-    (explicitRatio?: number) => {
+    (seekPositionMs: number, startedEpoch: number | null) => {
       if (controlsDisabled) { setIsScrubbing(false); pendingSeekPositionMsShared.value = null; onScrubPreview?.(null); return; }
       onUserInteraction?.();
-      if (explicitRatio !== undefined) {
-        scrubValueRef.current = explicitRatio;
-      }
       setIsScrubbing(false);
-      const seekPositionMs = scrubValueRef.current * maxDuration;
-      onSeek(seekPositionMs);
-      // The host updates the playback anchor synchronously in onSeek. The UI
-      // clock has now accepted it, so release the temporary gesture hold instead
-      // of freezing the thumb for another 1.2s while playback continues.
+      onSeek(seekPositionMs, startedEpoch);
+      // Read the published anchor before releasing the UI-thread hold.
+      syncTimelineClock();
       pendingSeekPositionMsShared.value = null;
       onScrubPreview?.(null);
     },
-    [controlsDisabled, maxDuration, onScrubPreview, onSeek, onUserInteraction, pendingSeekPositionMsShared],
+    [controlsDisabled, onScrubPreview, onSeek, onUserInteraction, pendingSeekPositionMsShared, syncTimelineClock],
   );
 
   const cancelScrub = useCallback(() => {
@@ -724,12 +777,22 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
       Gesture.Pan()
         .enabled(!controlsDisabled)
         .minDistance(0)
+        .onTouchesDown((event, manager) => {
+          if (isScrubbingShared.value) return;
+          if ((interactionAllowed && !interactionAllowed.value) ||
+            event.allTouches.some(touch => !controlsTouchIsCovered(touch.absoluteY, interactionCoverage?.value))) {
+            manager.fail();
+          }
+        })
         .onBegin((event) => {
+          if ((interactionAllowed && !interactionAllowed.value) ||
+            !controlsTouchIsCovered(event.absoluteY, interactionCoverage?.value)) return;
           const ratio = Math.max(
             0,
             Math.min(1, event.x / Math.max(1, trackWidth)),
           );
           isScrubbingShared.value = true;
+          scrubEpoch.value = seekEpoch;
           scrubProgress.value = ratio;
           trackScaleY.value = 1.65;
           lastScrubJsCallAt.value = Date.now();
@@ -738,6 +801,7 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
           runOnJS(flushScrubPreview)(ratio);
         })
         .onUpdate((event) => {
+          if (interactionAllowed && !interactionAllowed.value) return;
           const ratio = Math.max(
             0,
             Math.min(1, event.x / Math.max(1, trackWidth)),
@@ -750,14 +814,16 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
           }
         })
         .onFinalize((event, success) => {
+          if (!isScrubbingShared.value) return;
           trackScaleY.value = withTiming(1, { duration: 160 });
-          if (success) {
+          if (success && (!interactionAllowed || interactionAllowed.value)) {
             // Commit the release coordinate, even when the last JS preview
             // was throttled. Hold here until JS installs the new playback anchor.
             const ratio = Math.max(0, Math.min(1, event.x / Math.max(1, trackWidth)));
-            pendingSeekPositionMsShared.value = ratio * maxDuration;
+            const positionMs = ratio * maxDuration;
+            pendingSeekPositionMsShared.value = positionMs;
             isScrubbingShared.value = false;
-            runOnJS(finishScrub)(ratio);
+            runOnJS(finishScrub)(positionMs, scrubEpoch.value);
           } else {
             isScrubbingShared.value = false;
             runOnJS(cancelScrub)();
@@ -765,6 +831,8 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
         }),
     [
       controlsDisabled,
+      interactionAllowed,
+      interactionCoverage,
       cancelScrub,
       finishScrub,
       flushScrubPreview,
@@ -773,7 +841,9 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
       maxDuration,
       onUserInteraction,
       pendingSeekPositionMsShared,
+      scrubEpoch,
       scrubProgress,
+      seekEpoch,
       trackScaleY,
       trackWidth,
     ],
@@ -806,14 +876,16 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
     <>
       <GestureDetector gesture={scrubGesture}>
         <View
-          accessibilityState={{ disabled: controlsDisabled }}
+          accessible
+          accessibilityLabel="Playback position"
+          accessibilityState={{ disabled: controlsDisabled, busy: pending }}
           style={[styles.timelineTouchTarget, controlsDisabled && { opacity: 0.4 }]}
           onLayout={(event) => {
             setTrackWidth(Math.max(1, event.nativeEvent.layout.width));
           }}>
           <Reanimated.View style={[styles.timelineTrack, animatedTrackStyle]}>
             <Reanimated.View
-              style={[styles.timelineFill, animatedFillStyle]}
+              style={[styles.timelineFill, pending && styles.timelineFillPending, animatedFillStyle]}
             />
           </Reanimated.View>
         </View>
@@ -848,6 +920,8 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
 const styles = StyleSheet.create({
   tourHighlight: { borderWidth: 2, borderColor: '#A8F0CF', backgroundColor: 'rgba(168,240,207,0.12)' },
   card: {
+    // Row transforms must remain visible outside their unchanged layout bounds.
+    overflow: 'visible',
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 14,
@@ -904,6 +978,17 @@ const styles = StyleSheet.create({
     height: 5,
     borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.95)',
+  },
+  timelineFillPending: {
+    opacity: 0.64,
+  },
+  transportPendingDot: {
+    position: 'absolute',
+    bottom: 0,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.72)',
   },
   timeRow: {
     flexDirection: 'row',

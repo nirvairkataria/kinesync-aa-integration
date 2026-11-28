@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -8,7 +9,42 @@ const { resolvePaths, cacheKeys, rustIdentity, buildArgs, config } = require('..
 const repo = path.resolve(__dirname, '../..');
 const cli = path.join(repo, 'scripts/ios-dev-ci/ci.cjs');
 const workflow = fs.readFileSync(path.join(repo, '.github/workflows/ios-development-build.yml'), 'utf8');
+const release = fs.readFileSync(path.join(repo, '.github/workflows/ios-unsigned-ipa.yml'), 'utf8');
 const identity = { xcode: 'Xcode 27.0\nBuild version 27A1', sdk: '27.0', sdkBuild: '27A1', runnerArch: 'ARM64', pod: '1.16.2', ccache: '4.13' };
+test('iOS Release prepares the validated device framework before CocoaPods', () => {
+  const build = release.indexOf('bash scripts/ios-dev-ci/build-rust-device.sh');
+  const validate = release.indexOf('node scripts/ios-dev-ci/rust-device.cjs validate');
+  const prebuild = release.indexOf('expo prebuild --clean --platform ios');
+  assert.ok(build >= 0 && validate > build && prebuild > validate);
+  assert.match(release, /target=\$\(config target\)/);
+  assert.match(release, /rustup toolchain install "\$toolchain" --profile minimal --target "\$target"/);
+});
+test('iOS Release registers Rust lyrics and verifies the packaged app linkage', () => {
+  const { apple } = JSON.parse(fs.readFileSync(path.join(repo,
+    'ExpoLyrics/modules/kinesync-rust-lyrics/expo-module.config.json'), 'utf8'));
+  assert.ok(apple.modules.includes('KineSyncRustLyricsModule'));
+  assert.ok(!apple.debugOnly, 'Rust lyrics must be registered in Release');
+
+  const build = release.indexOf('- name: Build Release and locate .app');
+  const verify = release.indexOf('- name: Verify Release Rust lyrics registration and linkage');
+  const packaging = release.indexOf('- name: Package IPA');
+  assert.ok(build >= 0 && verify > build && packaging > verify);
+  const proof = release.slice(verify, packaging);
+  assert.match(proof, /\.ci_built_app/);
+  assert.match(proof, /ExpoModulesProvider\.swift/);
+  assert.match(proof, /branches\.every[\s\S]*KineSyncRustLyricsModule/);
+  assert.match(proof, /\['nm', [^\n]*image\]/);
+  assert.match(proof, /Swift or Objective-C identity/);
+  assert.match(proof, /for \(const symbol of releaseSymbols\)/);
+  const { symbols, releaseSymbols } = require('../ios-dev-ci/rust-device.cjs');
+  const debugOnlySymbols = ['kr_copy_layout_json', 'kr_copy_error'];
+  assert.ok(debugOnlySymbols.every(symbol => symbols.includes(symbol)));
+  assert.deepEqual(releaseSymbols, symbols.filter(symbol => !debugOnlySymbols.includes(symbol)));
+  assert.match(proof, /\['otool', [^\n]*'-l', loader\]/);
+  assert.match(proof, /verifyLoads\(image\)/);
+  assert.match(proof, /throw new Error\(`Missing dylib dependency/);
+  assert.match(release, /- name: Upload IPA artifact[\s\S]*?ExpoLyrics\/ios-release-evidence\//);
+});
 function temp(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-dev-ci-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -23,7 +59,7 @@ function fixture(root) {
     'ExpoLyrics/app.config.js', 'ExpoLyrics/plugins/native.js', 'ExpoLyrics/modules/example/ios/Shim.swift',
     'ExpoLyrics/ios/Podfile', 'ExpoLyrics/ios/Podfile.properties.json', 'ExpoLyrics/ios/Podfile.lock',
     'native/lyrics-renderer/Cargo.toml', 'native/lyrics-renderer/Cargo.lock', 'native/lyrics-renderer/src/lib.rs',
-    'native/lyrics-renderer/src/blur.wgsl', 'native/lyrics-renderer/include/KineSyncLyrics.h',
+    'native/lyrics-renderer/src/blur.wgsl', 'native/lyrics-renderer/vendor/vello_shaders/shader/fine.wgsl', 'native/lyrics-renderer/include/KineSyncLyrics.h',
     'scripts/ios-dev-ci/rust-device.cjs', 'scripts/ios-dev-ci/build-rust-device.sh', 'scripts/ios-dev-ci/ci.cjs',
     '.github/workflows/ios-development-build.yml', 'DesktopBridge/test/fixtures/lrc-red/ZZA0P2622376.ttml']) put(root, file);
 }
@@ -51,7 +87,7 @@ test('Rust prebuilt is source-exact, and independent of JS or Swift shims', t =>
   put(root, 'native/lyrics-renderer/target/out', 'build output');
   put(root, 'native/lyrics-renderer/evidence/report.json', 'evidence');
   assert.equal(rustIdentity(root, identity), initial);
-  for (const file of ['native/lyrics-renderer/src/lib.rs', 'native/lyrics-renderer/src/blur.wgsl', 'native/lyrics-renderer/include/KineSyncLyrics.h', 'native/lyrics-renderer/Cargo.lock', 'native/lyrics-renderer/Cargo.toml', 'scripts/ios-dev-ci/rust-device.cjs', 'scripts/ios-dev-ci/build-rust-device.sh',
+  for (const file of ['native/lyrics-renderer/src/lib.rs', 'native/lyrics-renderer/src/blur.wgsl', 'native/lyrics-renderer/vendor/vello_shaders/shader/fine.wgsl', 'native/lyrics-renderer/include/KineSyncLyrics.h', 'native/lyrics-renderer/Cargo.lock', 'native/lyrics-renderer/Cargo.toml', 'scripts/ios-dev-ci/rust-device.cjs', 'scripts/ios-dev-ci/build-rust-device.sh',
     'scripts/ios-dev-ci/ci.cjs', '.github/workflows/ios-development-build.yml', 'DesktopBridge/test/fixtures/lrc-red/ZZA0P2622376.ttml']) {
     put(root, file, 'changed'); assert.notEqual(rustIdentity(root, identity), initial, file); put(root, file);
   }
@@ -312,7 +348,19 @@ test('native lifecycle source harness flushes inactive updates and bounds paused
     assert.equal(state.dirty, true); assert.deepEqual(calls, ['dirty', 'refresh', 'lifecycle']);
   }
   const tick = body('tick'), retry = body('scheduleRetry'), mark = body('markDirty'), lifecycle = body('lifecycle');
-  assert.match(tick, /owner\.draw\(targetMs: display\.targetTimestamp \* 1000, resumeStepMs: resumeStepMs\) \{ \[weak self\] result, renderedGeneration, settling, nextCue/);
+  assert.match(tick, /owner\.draw\(targetMs: display\.targetTimestamp \* 1000, resumeStepMs: resumeStepMs, request: request\) \{ \[weak self\] result, renderedGeneration, settling, nextCue/);
+  assert.match(tick, /#if DEBUG\s+let request = recordTrace\(display, start, \.request\)\s+#else\s+let request: FrameRequest\? = nil\s+#endif/);
+  assert.match(swift, /#if DEBUG\s+private struct FrameRequest: Sendable \{[^}]+\}\s+private struct TraceCapture: Sendable \{[^}]+\}\s+#else\s+private typealias FrameRequest = Void\s+#endif/);
+  assert.match(swift, /#if DEBUG\s+Prop\("traceSession"\)[^\n]+\s+Prop\("tracePanelVisible"\)/);
+  assert.match(swift, /#if DEBUG\s+if let request, let capture = self\.traceCapture, capture\.token == request\.token,\s+capture\.generation == self\.currentGeneration \{\s+result = kr_frame_trace_render\(self\.handle, frameTarget, sampled, resumeStepMs, request\.id, request\.segment\)\s+\} else \{\s+result = kr_render\(self\.handle, frameTarget, sampled, resumeStepMs\)\s+\}\s+#else\s+result = kr_render\(self\.handle, frameTarget, sampled, resumeStepMs\)\s+#endif/);
+  assert.match(body('syncTraceTimer'), /if tracePanelVisible, frameTrace != nil[\s\S]*?traceTimer\?\.invalidate\(\)/);
+  assert.match(swift, /#if DEBUG\s+Events\("onStatus", "onFrameTrace", "onFrameTraceReset"\)\s+#else\s+Events\("onStatus"\)/);
+  const attach = swift.slice(swift.indexOf('  override func didMoveToWindow()'), swift.indexOf('  override func layoutSubviews()'));
+  assert.match(attach, /if window == nil \{[\s\S]*?owner\?\.dispose\(\); owner = nil[\s\S]*?syncFrameTrace\(\)/);
+  const syncTrace = body('syncFrameTrace');
+  assert.match(syncTrace, /owner\.setFrameTrace\(capture\)\s+emitTraceReset\(capture, token: capture\.token, active: true\)/);
+  assert.match(syncTrace, /frameTrace = nil\s+owner\?\.setFrameTrace\(nil\)\s+CallbackTrace\.nextToken &\+= 1\s+emitTraceReset\(previous\.capture, token: CallbackTrace\.nextToken, active: false\)/);
+  assert.doesNotMatch(body('emitTraceReset'), /tracePanelVisible|tracePulse/);
   assert.match(tick, /self\.frameRevision == requestedRevision, renderedGeneration == self\.generation/);
   assert.match(tick, /if result == 2 \{\s*self\.scheduleRetry/);
   assert.match(tick, /else if result == 1[\s\S]*?self\.retryBlocked = true/);
@@ -359,8 +407,8 @@ else if(process.argv.includes('nm')) console.log(process.env.TEST_NM || '');
   put(app, 'Final', 'final Mach-O mock');
   const map = path.join(root, 'App-LinkMap.txt'); put(root, 'App-LinkMap.txt', 'liblyrics_renderer.a _kr_render');
   put(ios, 'Pods/Target Support Files/Pods-App/ExpoModulesProvider.swift', 'KineSyncRustLyricsModule.self');
-  put(evidence, 'rust-js-path.jsbundle', 'KineSyncRustLyrics Try Rust renderer');
-  put(evidence, 'rust-js-path.map', JSON.stringify({ version: 3, sources: ['app/(tabs)/index.tsx', 'components/lyrics/rust/rust-lyrics-view.tsx'], names: [], mappings: '' }));
+  put(evidence, 'rust-js-path.jsbundle', 'KineSyncRustLyrics Lyrics renderer unavailable.');
+  put(evidence, 'rust-js-path.map', JSON.stringify({ version: 3, sources: ['app/(tabs)/index.tsx', 'components/onboarding/renderer-preview.tsx', 'store/playback-store.ts', 'components/lyrics/rust/rust-lyrics-view.tsx'], names: [], mappings: '' }));
   // The archive exists and its metadata passes, but the actual app lacks Rust.
   process.env.TEST_NM = '0000 T _unrelated';
   assert.throws(() => prove({ app, executable: 'Final', linkMap: map, ios, evidence }), /Final app Mach-O/);
@@ -372,8 +420,8 @@ else if(process.argv.includes('nm')) console.log(process.env.TEST_NM || '');
   const indexed = maps => ({ version: 3, sections: maps.map((map, line) => ({ offset: { line, column: 0 }, map })) });
   // Metro's indexed output has no top-level sources and can contain empty sections.
   for (const sourcemap of [
-    indexed([flat([]), flat(['app/(tabs)/index.tsx']), flat(['components/lyrics/rust/rust-lyrics-view.tsx'])]),
-    indexed([flat([]), indexed([flat(['app/(tabs)/index.tsx']), flat(['components/lyrics/rust/rust-lyrics-view.tsx'])])]),
+    indexed([flat([]), flat(['app/(tabs)/index.tsx', 'components/onboarding/renderer-preview.tsx', 'store/playback-store.ts', 'components/lyrics/rust/rust-lyrics-view.tsx'])]),
+    indexed([flat([]), indexed([flat(['app/(tabs)/index.tsx', 'components/onboarding/renderer-preview.tsx', 'store/playback-store.ts', 'components/lyrics/rust/rust-lyrics-view.tsx'])])]),
   ]) {
     put(evidence, 'rust-js-path.map', JSON.stringify(sourcemap));
     assert.equal(Object.keys(prove({ app, executable: 'Final', linkMap: map, ios, evidence }).symbols).length, symbols.length);
@@ -386,11 +434,22 @@ else if(process.argv.includes('nm')) console.log(process.env.TEST_NM || '');
   assert.equal(fs.readFileSync(path.join(evidence, 'app-rust-LinkMap.txt'), 'utf8'), fs.readFileSync(map, 'utf8'));
   assert.match(fs.readFileSync(path.join(evidence, 'ExpoModulesProvider-0.swift'), 'utf8'), /KineSyncRustLyricsModule/);
   assert.ok(!fs.existsSync(path.join(evidence, 'rust-link-proof.json')));
+  // Removing any wiring marker must fail the proof.
+  put(evidence, 'rust-js-path.map', JSON.stringify(flat(['app/(tabs)/index.tsx', 'components/lyrics/rust/rust-lyrics-view.tsx'])));
+  assert.throws(() => prove({ app, executable: 'Final', linkMap: map, ios, evidence }), /Compiled development JS/);
+  put(evidence, 'rust-js-path.map', JSON.stringify(flat(['app/(tabs)/index.tsx', 'components/onboarding/renderer-preview.tsx', 'store/playback-store.ts', 'components/lyrics/rust/rust-lyrics-view.tsx'])));
+  put(evidence, 'rust-js-path.jsbundle', 'KineSyncRustLyrics');
+  assert.throws(() => prove({ app, executable: 'Final', linkMap: map, ios, evidence }), /Compiled development JS/);
+  put(evidence, 'rust-js-path.jsbundle', 'KineSyncRustLyrics Lyrics renderer unavailable.');
   put(evidence, 'rust-js-path.map', '{invalid JSON');
   assert.throws(() => prove({ app, executable: 'Final', linkMap: map, ios, evidence }), SyntaxError);
-  put(evidence, 'rust-js-path.map', JSON.stringify(flat(['app/(tabs)/index.tsx', 'components/lyrics/rust/rust-lyrics-view.tsx'])));
-  put(evidence, 'rust-js-path.jsbundle', 'no renderer selection');
+  put(evidence, 'rust-js-path.map', JSON.stringify(flat(['app/(tabs)/index.tsx', 'components/onboarding/renderer-preview.tsx', 'store/playback-store.ts', 'components/lyrics/rust/rust-lyrics-view.tsx'])));
+  put(evidence, 'rust-js-path.jsbundle', 'Lyrics renderer unavailable.');
   assert.throws(() => prove({ app, executable: 'Final', linkMap: map, ios, evidence }), /Compiled development JS/);
+  put(evidence, 'rust-js-path.jsbundle', 'KineSyncRustLyrics Lyrics renderer unavailable.');
+  put(evidence, 'rust-js-path.map', JSON.stringify(flat(['app/(tabs)/index.tsx', 'components/onboarding/renderer-preview.tsx',
+    'components/lyrics/rust/rust-lyrics-view.tsx', 'components/lyrics/amll-webview-bundle.ts'])));
+  assert.throws(() => prove({ app, executable: 'Final', linkMap: map, ios, evidence }), /Rust-only player/);
 });
 
 for (const shell of new Set([process.env.BASH32 || '/bin/bash', '/bin/bash'])) {
@@ -398,11 +457,13 @@ for (const shell of new Set([process.env.BASH32 || '/bin/bash', '/bin/bash'])) {
     const version = execFileSync(shell, ['--version'], { encoding: 'utf8' }).split('\n')[0];
     t.diagnostic(version);
     if (shell === process.env.BASH32) assert.match(version, /version 3\.2\./, 'BASH32 must name a real Bash 3.2 interpreter');
-    for (const features of [[], ['metal-surface', 'metrics/trace']]) {
+    for (const [kind, features] of [['release', []], ['development', ['metal-surface', 'metrics/trace', 'dev-frame-trace', 'dev-render-metrics']]]) {
       const root = temp(t), workspace = path.join(root, 'workspace with spaces'), bin = path.join(root, 'tools');
       fs.mkdirSync(workspace); fs.mkdirSync(bin);
-      const buildConfig = structuredClone(config); buildConfig.rust.features = features;
+      const buildConfig = structuredClone(config);
+      buildConfig.rust.features = features.filter(feature => !config.developmentRustFeatures.includes(feature));
       put(workspace, 'scripts/ios-dev-ci/config.json', JSON.stringify(buildConfig));
+      put(workspace, 'scripts/ios-dev-ci/rust-device.cjs', fs.readFileSync(path.join(repo, 'scripts/ios-dev-ci/rust-device.cjs')));
       put(workspace, 'native/lyrics-renderer/include/KineSyncLyrics.h', '/* fixture ABI header */');
       const tool = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path');
@@ -411,9 +472,13 @@ fs.appendFileSync(process.env.TOOL_LOG, JSON.stringify({name,args,sdk:process.en
 const check = (value) => { if (!value) throw new Error('Unexpected '+name+' invocation: '+JSON.stringify(args)); };
 if (name === 'node') {
  if (args[0] === '-p') {
-  const rust = JSON.parse(fs.readFileSync('scripts/ios-dev-ci/config.json')).rust;
-  const field = args[1].match(/\\.rust\\.(toolchain|target|profile|features)/)?.[1];
-  check(field); console.log(field === 'features' ? rust.features.join(',') : rust[field]);
+  if (args[1].includes('.effectiveRust()')) {
+   console.log(require(path.resolve('scripts/ios-dev-ci/rust-device.cjs')).effectiveRust().features.join(','));
+  } else {
+   const rust = JSON.parse(fs.readFileSync('scripts/ios-dev-ci/config.json')).rust;
+   const field = args[1].match(/\\.rust\\.(toolchain|target|profile)/)?.[1];
+   check(field); console.log(rust[field]);
+  }
  } else {
   check(args[0] === 'scripts/ios-dev-ci/rust-device.cjs' && args[1] === 'seal');
   check(fs.existsSync(path.join(process.env.RUST_PREBUILT_DIR,'KineSyncLyrics.xcframework')));
@@ -441,7 +506,7 @@ if (name === 'node') {
 `;
       for (const name of ['cargo', 'node', 'xcrun', 'xcodebuild']) fs.writeFileSync(path.join(bin, name), tool, { mode: 0o755 });
       const evidence = path.join(root, 'evidence'); fs.mkdirSync(evidence);
-      const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, GITHUB_WORKSPACE: workspace,
+      const env = { ...process.env, KINESYNC_IOS_BUILD_KIND: kind, PATH: bin + path.delimiter + process.env.PATH, GITHUB_WORKSPACE: workspace,
         CI_EVIDENCE_DIR: evidence, RUST_PREBUILT_DIR: path.join(root, 'prebuilt with spaces'),
         RUST_DEVICE_KEY: 'fixture-key', CARGO_TARGET_DIR: path.join(root, 'target with spaces'),
         RUNNER_TEMP: path.join(root, 'runner temp'), TOOL_LOG: path.join(root, 'tools.jsonl') };
@@ -503,7 +568,7 @@ else {
   put(framework, 'Info.plist', JSON.stringify({ AvailableLibraries: [{ LibraryIdentifier: 'ios-arm64', LibraryPath: 'liblyrics_renderer.a', HeadersPath: 'Headers', SupportedPlatform: 'ios', SupportedArchitectures: ['arm64'] }] }));
   const evidence = path.join(root, 'evidence'); fs.mkdirSync(evidence);
   const destination = path.join(root, 'workspace/ExpoLyrics/modules/kinesync-rust-lyrics/ios/Frameworks');
-  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, TEST_SYSROOT: sysroot,
+  const env = { ...process.env, KINESYNC_IOS_BUILD_KIND: 'release', PATH: bin + path.delimiter + process.env.PATH, TEST_SYSROOT: sysroot,
     TEST_NM: symbols.map(symbol => `0000 T _${symbol}`).join('\n'),
     CI_EVIDENCE_DIR: evidence, RUST_PREBUILT_DIR: root, RUST_DEVICE_KEY: 'key', GITHUB_WORKSPACE: path.join(root, 'workspace') };
   const run = (command, overrides = {}) => spawnSync(process.execPath, [path.join(repo, 'scripts/ios-dev-ci/rust-device.cjs'), command], { env: { ...env, ...overrides }, encoding: 'utf8' });
@@ -519,8 +584,25 @@ else {
     assert.equal(fs.readFileSync(path.join(evidence, 'rust-static-nm.txt'), 'utf8'), env.TEST_NM);
   }
   assert.ok(fs.existsSync(path.join(destination, config.rust.framework)));
+  const manifest = () => JSON.parse(fs.readFileSync(path.join(root, 'manifest.json')));
+  assert.deepEqual(manifest().rust.features, []);
+  const traceMarker = '\n0000 T _kr_frame_trace_build_marker';
+  const metricsMarker = '\n0000 T _kr_render_metrics_build_marker';
+  const dev = { KINESYNC_IOS_BUILD_KIND: 'development',
+    TEST_NM: env.TEST_NM + traceMarker + metricsMarker };
+  assert.match(run('validate', dev).stderr, /source\/config identity mismatch/);
+  assert.match(run('seal', { TEST_NM: dev.TEST_NM }).stderr, /trace feature mismatch/);
+  assert.match(run('seal', { ...dev, TEST_NM: env.TEST_NM }).stderr, /trace feature mismatch/);
+  assert.match(run('seal', { TEST_NM: env.TEST_NM + metricsMarker }).stderr, /metrics feature mismatch/);
+  assert.match(run('seal', { ...dev, TEST_NM: env.TEST_NM + traceMarker }).stderr, /metrics feature mismatch/);
+  const sealed = run('seal', dev);
+  assert.equal(sealed.status, 0, sealed.stderr);
+  assert.deepEqual(manifest().rust.features, ['dev-frame-trace', 'dev-render-metrics']);
+  assert.match(run('validate').stderr, /source\/config identity mismatch/);
+  const validated = run('validate', dev);
+  assert.equal(validated.status, 0, validated.stderr);
   fs.unlinkSync(reader);
-  const absent = run('validate'); assert.notEqual(absent.status, 0); assert.match(absent.stderr, /ENOENT/);
+  const absent = run('validate', dev); assert.notEqual(absent.status, 0); assert.match(absent.stderr, /ENOENT/);
 });
 
 test('SourceMap v3 source collection accepts flat and nested Metro sections and fails closed on malformed maps', () => {
@@ -546,7 +628,10 @@ test('SourceMap v3 source collection accepts flat and nested Metro sections and 
 });
 
 test('native frame source contract uses display targets, one draw and asynchronous retirement', () => {
-  const swift = fs.readFileSync(path.join(repo, 'ExpoLyrics/modules/kinesync-rust-lyrics/ios/KineSyncRustLyricsModule.swift'), 'utf8');
+  // Normalize Windows CRLF once so body slicing and closing-brace extraction
+  // operate on the same LF layout as the reviewed checkout.
+  const swift = fs.readFileSync(path.join(repo, 'ExpoLyrics/modules/kinesync-rust-lyrics/ios/KineSyncRustLyricsModule.swift'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const predicate = swift.match(/guard (dirty \|\| animating) else/)[1];
   const needsFrame = new Function('dirty', 'animating', `return ${predicate}`);
   // ABI 9: playback alone no longer arms continuous drawing. Settled playback
@@ -554,15 +639,17 @@ test('native frame source contract uses display targets, one draw and asynchrono
   assert.equal(needsFrame(false, false), false);
   assert.equal(needsFrame(false, true), true);
   assert.equal(needsFrame(true, false), true);
-  assert.ok(swift.indexOf('if busy { busyCallbacks') < swift.indexOf('owner.draw(targetMs:'));
-  assert.match(swift, /busy = true; dirty = false; submitted &\+= 1/);
+  const busy = swift.search(/if busy \{\s+#if DEBUG\s+_ = recordTrace\(display, start, \.busy\)\s+#endif\s+return\s+\}/);
+  const draw = swift.indexOf('owner.draw(targetMs:');
+  assert.ok(busy >= 0 && draw > busy);
+  assert.match(swift, /busy = true; dirty = false\s+let epoch = session\s+let requestedRevision = frameRevision/);
   assert.match(swift, /result = kr_render\(self.handle, frameTarget, sampled, resumeStepMs\)/);
   assert.match(swift, /let sampled = CACurrentMediaTime\(\) \* 1000/);
   assert.match(swift, /preferredFrameRateRange = CAFrameRateRange/);
   assert.match(swift, /min\(120, window\?\.screen.maximumFramesPerSecond \?\? 60\)/);
   assert.ok(!swift.includes('queue.sync'));
   assert.match(swift, /private static let worker = DispatchQueue/);
-  assert.match(swift, /guard elapsed >= 1 else \{ return \}/);
+  assert.match(swift, /if kr_metrics\(self\.handle, &m\) < 0 \{ self\.failure\(\); return \}\s+animating = m\.animating != 0\s+nextCue = m\.next_cue_native_ms/);
   assert.match(swift, /queue.async \{\s*if self.handle != 0 \{ _ = kr_destroy/);
   // Execute the actual coalescing body with only Swift syntax/queue primitives
   // translated. 10,000 input bursts must occupy one pending worker task.
@@ -582,10 +669,23 @@ test('native frame source contract uses display targets, one draw and asynchrono
   assert.equal(pending.pendingSnap, true); // coalescing must retain an explicit seek's snap intent
   pending.retired = true; offer(pending, { generation: 10000 }, null);
   assert.equal(pending.pendingUpdate.generation, 9999);
-  for (const name of ['callbackTotal', 'submitted', 'idle', 'busy', 'inactive', 'noDrawable', 'missedObservedIntervalsEstimate', 'deliveredCallbackHz', 'presentCallRate']) assert.ok(swift.includes(`metrics["${name}"]`), name);
+  assert.doesNotMatch(swift, /onMetrics|lastMetrics|windowCallbacks|"state": "metrics"/);
+  assert.match(swift, /guard foreground, tracePanelVisible, let owner, let trace = frameTrace[\s\S]*?now - trace\.lastSummaryDeliveryMs >= 500 else \{ return \}/);
+  assert.match(swift, /guard self\.foreground, self\.tracePanelVisible, self\.traceSummaryRevision == summaryRevision/);
   const gpu = fs.readFileSync(path.join(repo, 'native/lyrics-renderer/src/gpu.rs'), 'utf8');
-  assert.match(gpu, /render_frame\(scene, band, true, false, appearance, glow\)/);
-  assert.match(gpu, /let timestamps = self.timestamps.as_ref\(\).filter\(\|_\| profile\)/);
+  assert.match(gpu, /render_frame_with_overlay\(scene, overlay, band, blur, false, appearance, glow\)/);
+  const metricsOnly = String.raw`#\[cfg\(any\(test, feature = "dev-render-metrics"\)\)\]\s+`;
+  assert.match(gpu, new RegExp(metricsOnly + String.raw`timestamps: Option<Timestamps>,`));
+  assert.match(gpu, new RegExp(metricsOnly + String.raw`let \(adapter_name, capabilities, required_features\) = \{\s+let adapter_name = [^\n]+;\s+println!\([^\n]+\);\s+let wanted = Features::TIMESTAMP_QUERY \| Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;`));
+  assert.match(gpu, /#\[cfg\(not\(any\(test, feature = "dev-render-metrics"\)\)\)\]\s+let \(adapter_name, capabilities, required_features\) = \(String::new\(\), 3, Features::empty\(\)\);/);
+  assert.match(gpu, /\.request_device\(&DeviceDescriptor \{\s+label: Some\("lyrics-renderer"\),\s+required_features,/);
+  assert.match(gpu, new RegExp(metricsOnly + String.raw`let timestamps = \(!required_features\.is_empty\(\) && surface\.is_none\(\)\)\.then\(\|\| Timestamps \{\s+queries: device\.create_query_set\(`));
+  assert.match(gpu, new RegExp(metricsOnly + String.raw`let timestamps = self\.timestamps\.as_ref\(\)\.filter\(\|_\| wait_for_completion\);`));
+  const gatedTimestampWrite = String.raw`if let Some\(ts\) = timestamps \{[^}]*?encoder\.write_timestamp\(&ts\.queries, [01]\);`;
+  const timestampWrites = gpu.match(/\.write_timestamp\(/g) ?? [];
+  assert.equal(timestampWrites.length, 2);
+  assert.equal(gpu.match(new RegExp(metricsOnly + gatedTimestampWrite, 'g'))?.length, timestampWrites.length);
+  assert.match(gpu, new RegExp(metricsOnly + String.raw`let gpu_interval_ms = if let Some\(ts\) = timestamps \{\s+let data = read_buffer\(&self\.device, &ts\.readback\)\?;`));
   assert.match(gpu, /device.poll\(PollType::Poll\)/);
   assert.match(gpu, /on_submitted_work_done/);
   assert.match(swift, /frameTarget = max\(targetMs, sampled\)/);
@@ -619,18 +719,62 @@ test('visual anchor clock preserves rate/pause/resume and snaps scrub/track/disc
   assert.equal(a.positionMs, 1000); assert.equal(a.snap, true);
 });
 
-test('Rust lyric surface extends under the complete dock and keeps the dock gradient', () => {
+test('Rust lyric surface keeps a full-size viewport, soft moving edge and real dock background', () => {
   const player = fs.readFileSync(path.join(repo, 'ExpoLyrics/app/(tabs)/index.tsx'), 'utf8');
-  // Skia parity: the surface is no longer measured against the controls dock.
-  assert.match(player, /top: insets\.top \+ TOP_BAR_CONTENT_HEIGHT \+ LYRICS_WRAP_MARGIN_TOP,\s*bottom: 0,\s*overflow: "hidden" as const,/);
+  // The renderer viewport stays pinned to the full lyric area. No moving height
+  // and no dock-measured surface returns, so the native view never resizes.
+  assert.match(player, /style=\{\[styles\.lyricsWrap, lyricsViewportStyle\]\}/);
+  assert.ok(!player.includes('foregroundClipStyle'));
   assert.ok(!player.includes('rustLyricsViewport'));
   assert.ok(!player.includes('setRustDockBounds'));
   assert.ok(!player.includes('rustDockBounds'));
-  // The bottom gradient is a renderer-agnostic dock fade, not a Skia-only branch.
-  assert.match(player, /\{\/\* ponytail: LinearGradient replaces BlurView[\s\S]*?<Reanimated\.View\s+pointerEvents="none"/);
+  assert.doesNotMatch(player, /bottom: 0,\s*overflow: "hidden" as const/);
+  // The moving edge is an alpha mask. The opaque band and the transparent
+  // gradient fade meet at the dock edge so glyphs never end on a hard cut.
+  // Android's native TextureView requires hardware composition.
+  assert.match(player, /<MaskedView\b[^<>]*\bandroidRenderingMode="hardware"\s+maskElement=/);
+  assert.doesNotMatch(player, /\bandroidRenderingMode\s*=\s*\{?\s*["']software["']/);
+  assert.match(player, /const lyricsEdgeMaskSolidStyle = useAnimatedStyle\(\(\) => \{[\s\S]*?LYRICS_EDGE_FADE_HEIGHT \* Math\.max\(0, Math\.min\(1, controlsOpacity\.value\)\)[\s\S]*?height: Math\.max\(0, edge - fade\)/);
+  assert.match(player, /const lyricsEdgeMaskFadeStyle = useAnimatedStyle\(\(\) => \{[\s\S]*?transform: \[\{ translateY: Math\.max\(0, edge - fade\) \}\],[\s\S]*?height: fade/);
+  // The fade scales with controlsOpacity, so the hidden end state is fully opaque.
+  assert.match(player, /LYRICS_EDGE_FADE_HEIGHT \* Math\.max\(0, Math\.min\(1, controlsOpacity\.value\)\)/);
+  assert.match(player, /colors=\{_stableMaskColors9\}/);
+  assert.match(player, /_stableMaskColors9 = \["rgba\(0,0,0,1\)", "rgba\(0,0,0,0\)"\]/);
+  assert.match(player, /LYRICS_EDGE_FADE_HEIGHT,/);
+  // The real animated artwork background remains mounted behind the lyrics.
+  assert.equal((player.match(/<ArtworkBackground\s/g) || []).length, 1);
+  assert.match(player, /<ArtworkBackground[\s\S]*?uri=\{resolvedArtworkUrl\}[\s\S]*?playing=\{isPlaying && !showEmptyState\}/);
+  // The mask fades lyrics into the real dynamic background without a black
+  // overlay. Keep the moving dock boundary independent of the row stagger.
+  assert.doesNotMatch(player, /lyricsBottomBlurWrap|lyricsBottomBlurOpacityStyle|styles\.lyricsBottomBlur|_stableColors7/);
+  assert.doesNotMatch(player, /rgba\(0,0,0,0\.85\)/);
+  assert.match(player, /const fillTouchStyle = useAnimatedStyle\(\(\) => \(\{\s*top: screenHeight - Math\.max\(0, screenHeight - dockTop\.value\) \* controlsOpacity\.value/);
+  assert.match(player, /style=\{\[styles\.fillTouchBlocker, fillTouchStyle\]\}/);
   assert.ok(!player.includes('!(__DEV__ && rustRenderer && !tour.active) && <Reanimated.View'));
   const view = fs.readFileSync(path.join(repo, 'ExpoLyrics/components/lyrics/rust/rust-lyrics-view.tsx'), 'utf8');
-  assert.ok(view.indexOf('<ScrollView') < view.indexOf('<NativeView'));
+  const overlay = fs.readFileSync(path.join(repo, 'ExpoLyrics/components/lyrics/rust/rust-fps-overlay.tsx'), 'utf8');
+  assert.match(view, /<NativeView\b[\s\S]*?\{\.\.\.frameProps\} \/> : null\}\s*<\/View>\s*\{overlay\}/,
+    'The overlay remains a sibling outside the native gesture wrapper');
+  assert.match(view, /const \{ frameProps, overlay \}: Diagnostics = __DEV__ \? useRendererDiagnostics\(\{[\s\S]*?\}\) : \{\};/,
+    'Release must skip the diagnostics hook and supply no overlay or native trace props');
+  const diagnostics = view.match(/const useRendererDiagnostics:[^\n]+ = __DEV__\s*\? function useDebugDiagnostics\(([\s\S]*?)^  : \(\) => \(\{\}\);/m)?.[1];
+  assert.ok(diagnostics, 'The diagnostics implementation and its dependencies must live in a development-only branch');
+  assert.match(diagnostics, /const \{ RustFpsOverlay \} = require\('\.\/rust-fps-overlay'\)/);
+  assert.match(diagnostics, /require\('@\/lib\/rust-frame-trace'\)/);
+  assert.match(diagnostics, /overlay: showRustDebugOverlay && !unavailable \? <RustFpsOverlay/);
+  assert.doesNotMatch(view, /^import\s+(?!type\b)[^\n]+from ['"][^'"]*(?:rust-fps-overlay|rust-frame-trace)['"]/m);
+  for (const module of ["require('./rust-fps-overlay')", "require('@/lib/rust-frame-trace')"]) {
+    assert.equal(view.split(module).length, 2, `${module} must appear only inside the guarded implementation`);
+  }
+  assert.doesNotMatch(view, /<ScrollView|fpsStrip/);
+  assert.match(overlay, /<View pointerEvents="box-none" style=\{\[styles\.position,[^\n]+\]\} onLayout=\{measureBounds\}/);
+  assert.match(overlay, /position: \{ position: 'absolute'/);
+  assert.doesNotMatch(overlay, /<ScrollView|Show FPS/);
+  assert.match(overlay, /const scalarText = <Text[^>]*numberOfLines=\{1\} adjustsFontSizeToFit/);
+  assert.match(overlay, /showScalar \? <View pointerEvents="none">\{scalarText\}/);
+  assert.match(overlay, /inlineScalar && <View pointerEvents="none" style=\{styles\.inlineScalar\}>\{scalarText\}/);
+  assert.match(overlay, /page === 1 && showTable && stats/);
+  assert.match(overlay, /if \(update\.kind === 'reset'\) setSample\(null\)/);
   assert.match(view, /root: \{ flex: 1, minHeight: 0, overflow: 'hidden' \}/);
   assert.ok(!view.includes("position: 'absolute'"));
   assert.ok(!view.includes('GPU Vello+blur'));
@@ -661,25 +805,28 @@ with zipfile.ZipFile(sys.argv[1],'w') as z:
   assert.match(header, /uint32_t capabilities, animating/);
 });
 
-test('ABI 9 C layout and both native-client guards reject incompatible clients', () => {
+test('ABI 11 C layout and both native-client guards reject incompatible clients', () => {
   const view = fs.readFileSync(path.join(repo, 'ExpoLyrics/components/lyrics/rust/rust-lyrics-view.tsx'), 'utf8');
   const condition = view.match(/if \((!api \|\| api.abiVersion\(\) !== \d+)\)/)[1];
   const rejects = new Function('api', `return ${condition}`);
   assert.equal(rejects(null), true);
-  for (const version of [0, 1, 2, 3, 4, 5, 6, 7, 8]) assert.equal(rejects({ abiVersion: () => version }), true);
-  assert.equal(rejects({ abiVersion: () => 9 }), false);
+  for (const version of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) assert.equal(rejects({ abiVersion: () => version }), true);
+  assert.equal(rejects({ abiVersion: () => 11 }), false);
   const swift = fs.readFileSync(path.join(repo, 'ExpoLyrics/modules/kinesync-rust-lyrics/ios/KineSyncRustLyricsModule.swift'), 'utf8');
-  assert.match(swift, /guard kr_abi_version\(\) == 9 else/);
+  assert.match(swift, /guard kr_abi_version\(\) == 11 else/);
   assert.match(swift, /AsyncFunction\("scrollBy"\)/);
   assert.match(swift, /AsyncFunction\("hitTest"\)/);
   assert.match(swift, /kr_scroll_by\(self\.handle, dy\)/);
   assert.match(swift, /UIPanGestureRecognizer\(target: self/);
   assert.match(swift, /pan\.velocity\(in: self\)\.y/);
-  assert.match(swift, /kr_fling\(self\.handle, velocity\)/);
-  assert.match(swift, /kr_hit_test\(self\.handle, y\)/);
+  assert.match(swift, /kr_fling\(self\.handle, velocity, nativeMs\)/);
+  assert.match(swift, /kr_hit_test\(self\.handle, x, y\)/);
+  const androidOwner = fs.readFileSync(path.join(repo, 'ExpoLyrics/modules/kinesync-rust-lyrics/android/src/main/java/dev/kineticron/rustlyrics/RustOwner.kt'), 'utf8');
+  assert.match(androidOwner, /RustBridge.abiVersion\(\) != 11/);
+  assert.match(androidOwner, /RustBridge.hitTest\(handle, x, y\)/);
   const result = spawnSync('cc', ['-std=c11', '-x', 'c', '-fsyntax-only', '-I', path.join(repo, 'native/lyrics-renderer/include'), '-'], {
     encoding: 'utf8', input: `#include "KineSyncLyrics.h"
-_Static_assert(sizeof(KRMetrics) == 168, "ABI 9 metrics size");
+_Static_assert(sizeof(KRMetrics) == 168, "ABI 11 metrics size");
 _Static_assert(offsetof(KRMetrics, capabilities) == 80, "capability offset");
 _Static_assert(offsetof(KRMetrics, acquire_ms) == 88, "acquire offset");
 _Static_assert(offsetof(KRMetrics, completed) == 120, "completion offset");
@@ -691,8 +838,8 @@ int32_t (*fonts_signature)(uint64_t, const uint8_t *, size_t, const uint8_t *, s
 size_t (*layout_signature)(uint64_t, uint8_t *, size_t) = kr_copy_layout_json;
 int32_t (*follow_signature)(uint64_t, bool) = kr_set_following;
 int32_t (*scroll_signature)(uint64_t, double) = kr_scroll_by;
-int32_t (*fling_signature)(uint64_t, double) = kr_fling;
-int32_t (*hit_signature)(uint64_t, double) = kr_hit_test;
+int32_t (*fling_signature)(uint64_t, double, double) = kr_fling;
+int32_t (*hit_signature)(uint64_t, double, double) = kr_hit_test;
 ` });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!swift.includes('presentedFps'));
@@ -707,8 +854,26 @@ test('local pod font resources match CocoaPods descendant inventory and resolve 
   const declaration = spec.match(/s\.resource_bundles\s*=\s*\{\s*'KineSyncLyricsFonts'\s*=>\s*\[([^\]]+)\]/);
   assert.ok(declaration, 'expected an explicit font resource bundle');
   const resources = [...declaration[1].matchAll(/'([^']+)'/g)].map(match => match[1]);
-  const names = ['SF-Pro-Display-Regular.otf', 'SF-Pro-Display-Bold.otf'];
-  assert.deepEqual(resources, names.map(name => 'Fonts/' + name));
+  const fonts = [
+    // The two SF faces remain relative symlinks to the tracked app assets.
+    { name: 'SF-Pro-Display-Regular.otf', symlink: true },
+    { name: 'SF-Pro-Display-Bold.otf', symlink: true },
+    // The bundled CJK fallback and its license are new regular files in the pod.
+    {
+      name: 'NotoSansCJKsc-Regular.otf',
+      symlink: false,
+      bytes: 16_437_364,
+      sha256: '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b',
+    },
+    {
+      name: 'NotoSansCJKsc-Bold.otf',
+      symlink: false,
+      bytes: 17_002_248,
+      sha256: 'b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a',
+    },
+    { name: 'NotoSansCJK-LICENSE.txt', symlink: false, license: true },
+  ];
+  assert.deepEqual(resources, fonts.map(font => 'Fonts/' + font.name));
   // CocoaPods 1.16.2 Sandbox::PathList enumerates descendants first, then
   // matches patterns against that inventory (not unrestricted Dir.glob).
   // File symlinks are entries; symlink directories need not be traversed.
@@ -726,22 +891,41 @@ test('local pod font resources match CocoaPods descendant inventory and resolve 
   // relative to the local pod, not the process cwd or the rescue host path.
   const checkout = path.join(temp(t), 'checkout with spaces');
   for (const [i, resource] of resources.entries()) {
-    const name = names[i];
+    const font = fonts[i];
     assert.ok(inventory.has(resource), `CocoaPods cannot select ${resource}`);
-    const original = '../../../assets/fonts/' + name;
-    assert.ok(fs.existsSync(path.resolve(pod, original)), 'original asset exists');
-    assert.ok(!inventory.has(original), 'original escaping pattern matches nothing');
-    const link = path.join(pod, resource);
-    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'reuse assets without copying binaries');
-    const target = fs.readlinkSync(link);
-    assert.ok(!path.isAbsolute(target));
-    const asset = path.join(repo, 'ExpoLyrics/assets/fonts', name);
-    assert.equal(fs.realpathSync(link), fs.realpathSync(asset));
-    put(checkout, 'ExpoLyrics/assets/fonts/' + name, fs.readFileSync(asset));
-    const relocated = path.join(checkout, relativePod, resource);
-    fs.mkdirSync(path.dirname(relocated), { recursive: true });
-    fs.symlinkSync(target, relocated);
-    assert.deepEqual(fs.readFileSync(relocated), fs.readFileSync(asset));
+    const file = path.join(pod, resource);
+    if (font.symlink) {
+      const original = '../../../assets/fonts/' + font.name;
+      assert.ok(fs.existsSync(path.resolve(pod, original)), 'original asset exists');
+      assert.ok(!inventory.has(original), 'original escaping pattern matches nothing');
+      assert.ok(fs.lstatSync(file).isSymbolicLink(), 'reuse assets without copying binaries');
+      const target = fs.readlinkSync(file);
+      assert.ok(!path.isAbsolute(target));
+      const asset = path.join(repo, 'ExpoLyrics/assets/fonts', font.name);
+      assert.equal(fs.realpathSync(file), fs.realpathSync(asset));
+      put(checkout, 'ExpoLyrics/assets/fonts/' + font.name, fs.readFileSync(asset));
+      const relocated = path.join(checkout, relativePod, resource);
+      fs.mkdirSync(path.dirname(relocated), { recursive: true });
+      fs.symlinkSync(target, relocated);
+      assert.deepEqual(fs.readFileSync(relocated), fs.readFileSync(asset));
+    } else {
+      // New bundled files must stay inside the pod as regular tracked files.
+      assert.ok(path.dirname(resource) === 'Fonts', `${resource} must stay in the pod Fonts directory`);
+      assert.ok(fs.lstatSync(file).isFile(), `${resource} must be a regular file`);
+      assert.ok(!fs.lstatSync(file).isSymbolicLink(), `${resource} must not be a symlink`);
+      const bytes = fs.readFileSync(file);
+      if (font.sha256) {
+        assert.equal(bytes.length, font.bytes, `${resource} byte size`);
+        assert.equal(
+          crypto.createHash('sha256').update(bytes).digest('hex'),
+          font.sha256,
+          `${resource} digest`
+        );
+        assert.equal(bytes.subarray(0, 4).toString('latin1'), 'OTTO', `${resource} CFF signature`);
+      } else {
+        assert.match(bytes.toString('utf8'), /SIL OPEN FONT LICENSE Version 1\.1/);
+      }
+    }
   }
 });
 
@@ -768,4 +952,25 @@ test('device Rust uses release optimization without changing host dev profile', 
   assert.match(source, /CARGO_PROFILE_RELEASE_LTO/);
   assert.match(source, /CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS/);
   assert.doesNotMatch(source, /CARGO_PROFILE_DEV_OPT_LEVEL/);
+});
+
+test('only iOS development selects trace and its source, artifact and Cargo keys differ', t => {
+  const { effectiveRust } = require('../ios-dev-ci/rust-device.cjs');
+  assert.deepEqual(config.rust.features, []);
+  assert.deepEqual(effectiveRust(config, 'release').features, []);
+  assert.deepEqual(effectiveRust(config, 'development').features, ['dev-frame-trace', 'dev-render-metrics']);
+  assert.throws(() => effectiveRust(config, 'debug'), /Invalid KINESYNC_IOS_BUILD_KIND/);
+  for (const feature of ['dev-frame-trace', 'dev-render-metrics']) {
+    const bad = structuredClone(config);
+    bad.rust.features.push(feature);
+    assert.throws(() => effectiveRust(bad, 'release'), /development-only/);
+  }
+  assert.match(workflow, /KINESYNC_IOS_BUILD_KIND: development/);
+  assert.match(release, /KINESYNC_IOS_BUILD_KIND: release/);
+  assert.doesNotMatch(release, /KINESYNC_IOS_BUILD_KIND: development/);
+  const root = temp(t);
+  put(root, 'ExpoLyrics/ios/Podfile.lock');
+  const releaseKeys = cacheKeys(root, identity, 'test', 'branch', config, 'release');
+  const devKeys = cacheKeys(root, identity, 'test', 'branch', config, 'development');
+  for (const key of ['prebuilt', 'rust', 'rustShared', 'derived']) assert.notEqual(releaseKeys[key], devKeys[key], key);
 });

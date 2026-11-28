@@ -55,7 +55,7 @@
     },
     {
       "path": "ExpoLyrics/components/lyrics/native/spicy-text-policy.ts",
-      "sha256": "05de028cca928236af5ea0d60b2f634e34796dd1d173a14a50a920d886722805"
+      "sha256": "22fe4210b8f19dae3aea4c2e802310db5a1237b5f65e37483d838117fd9bf77c"
     },
     {
       "path": "ExpoLyrics/components/lyrics/native/native-lyrics-model.ts",
@@ -63,11 +63,11 @@
     },
     {
       "path": "ExpoLyrics/lib/rust-lyrics-protocol.js",
-      "sha256": "6d97ead0f252f99636e845804ded99987c378f816eeff3385961d8b58ae93b38"
+      "sha256": "a6001f23234e3a415550f5694cc21b31c29929663a6ded6bce5dfa26b685190d"
     },
     {
       "path": "ExpoLyrics/lib/rust-lyrics-preparation.ts",
-      "sha256": "160c990dd7a9003a010f077130c5ade5f76a01b078eaeef35505a4020137d175"
+      "sha256": "e79b26cd38e7fffbcd8d909a4e96388d95b2c5f0f273002af01774295349ebea"
     },
     {
       "path": "DesktopBridge/src/lyricsLineSegmentation.js",
@@ -75,15 +75,19 @@
     },
     {
       "path": "DesktopBridge/src/lyricsTtmlTranslations.js",
-      "sha256": "0540d689d308b7ad627b0e6e93c2ede81ab8f9dc9ab16954a19bc832f6921ad4"
+      "sha256": "1888c7da215d0b0e8a0e7f90d49e8cdc2d22a4dcc008e81d3eb8ac30634b3c13"
     },
     {
       "path": "ExpoLyrics/lib/lyrics-ttml-import.js",
-      "sha256": "a4857179591313f35ec6742f138d4e1eeab49271439a025ece0f2c16ccb97459"
+      "sha256": "283f8b4edc4e6d89524c05698584c318253c7f4f09047127a35e6b991c14c626"
     },
     {
       "path": "DesktopBridge/test/fixtures/lrc-red/ZZA0P2622376.ttml",
       "sha256": "040d3d229bc0289c29bbbbab661e863414279b6e1e62b3a39f6a754bcfc4827e"
+    },
+    {
+      "path": "ExpoLyrics/package-lock.json",
+      "sha256": "d5419ff1f35fb62abae2c58974372fbf25ff004dff67ef21b7f8366df640042e"
     }
   ],
   "packets": [

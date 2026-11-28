@@ -31,6 +31,7 @@ async function getOnboardingCompleted(): Promise<boolean> {
     const value = await AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY);
     return value === 'true';
   } catch {
+    if (__DEV__) console.warn('[BridgeProvider] Could not read onboarding completion');
     return false;
   }
 }
@@ -63,32 +64,35 @@ function inferDefaultBridgeUrl() {
     return `ws://${host}:3001`;
   }
 
-  const Constants = require('expo-constants').default;
-  const constantsAny = Constants as unknown as Record<string, unknown>;
-  const expoGoConfig = (constantsAny.expoGoConfig || {}) as Record<
-    string,
-    unknown
-  >;
-  const manifest = (constantsAny.manifest || {}) as Record<string, unknown>;
+  if (__DEV__) {
+    const Constants = require('expo-constants').default;
+    const constantsAny = Constants as unknown as Record<string, unknown>;
+    const expoGoConfig = (constantsAny.expoGoConfig || {}) as Record<
+      string,
+      unknown
+    >;
+    const manifest = (constantsAny.manifest || {}) as Record<string, unknown>;
 
-  const candidates = [
-    extractHost(expoGoConfig.debuggerHost),
-    extractHost(manifest.debuggerHost),
-    extractHost(Constants.expoConfig?.hostUri),
-    extractHost(constantsAny?.linkingUri),
-  ].filter(Boolean);
+    const candidates = [
+      extractHost(expoGoConfig.debuggerHost),
+      extractHost(manifest.debuggerHost),
+      extractHost(Constants.expoConfig?.hostUri),
+      extractHost(constantsAny?.linkingUri),
+    ].filter(Boolean);
 
-  const preferredPrivateHost = candidates.find((host) => isPrivateIpv4(host));
-  const host =
-    preferredPrivateHost ||
-    candidates.find(
-      (candidate) => candidate === 'localhost' || candidate === '127.0.0.1',
-    ) ||
-    '';
-  if (!host) {
-    return '';
+    const preferredPrivateHost = candidates.find((host) => isPrivateIpv4(host));
+    const host =
+      preferredPrivateHost ||
+      candidates.find(
+        (candidate) => candidate === 'localhost' || candidate === '127.0.0.1',
+      ) ||
+      '';
+    if (!host) {
+      return '';
+    }
+    return `ws://${host}:3001`;
   }
-  return `ws://${host}:3001`;
+  return '';
 }
 
 export function BridgeProvider({ children }: PropsWithChildren) {
@@ -98,7 +102,6 @@ export function BridgeProvider({ children }: PropsWithChildren) {
   useEffect(startAndroidAutoSync, []);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
-  const [initialized, setInitialized] = useState(false);
 
   // Keep setup portrait-only, including the handoff from onboarding to the tour.
   useEffect(() => {
@@ -118,17 +121,6 @@ export function BridgeProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    // Initialize store with persisted settings
-    (async () => {
-      try {
-        await initPlaybackStoreDefaults();
-        // Store defaults are already loaded into the store via initPlaybackStoreDefaults
-      } catch (error) {
-        console.warn('[BridgeProvider] Failed to load persisted settings:', error);
-      }
-      setInitialized(true);
-    })();
-
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         const playbackState = usePlaybackStore.getState();
@@ -148,25 +140,34 @@ export function BridgeProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-    if (!initialized) return;
+    let active = true;
+    void (async () => {
+      try {
+        await initPlaybackStoreDefaults();
+      } catch {
+        if (__DEV__ && active) console.warn('[BridgeProvider] Failed to load persisted playback settings');
+      }
+      if (!active) return;
 
-    // Explicit benchmark builds use the same production renderer and looping
-    // tour fixture without a network/login dependency. Normal builds omit it.
-    const performanceScenario = process.env.EXPO_PUBLIC_PERFORMANCE_SCENARIO;
-    if (performanceScenario === 'tour-amll' || performanceScenario === 'tour-spicy') {
-      usePlaybackStore.getState().setLyricsStyle(performanceScenario === 'tour-amll' ? 'amll' : 'spicy');
-      usePlayerTourStore.getState().requestStart();
-      setShowOnboarding(false);
-      setOnboardingChecked(true);
-      return;
-    }
+      // Keep the benchmark path available even if optional defaults fail.
+      const performanceScenario = process.env.EXPO_PUBLIC_PERFORMANCE_SCENARIO;
+      if (performanceScenario === 'tour-amll' || performanceScenario === 'tour-spicy') {
+        usePlaybackStore.getState().setLyricsStyle(performanceScenario === 'tour-amll' ? 'amll' : 'spicy');
+        usePlayerTourStore.getState().requestStart();
+        setShowOnboarding(false);
+        setOnboardingChecked(true);
+        return;
+      }
 
-    // Check if onboarding was completed before, then connect only when desktop mode is configured.
-    (async () => {
+      let stage = 'reading bridge settings';
       try {
         const completed = await getOnboardingCompleted();
+        if (!active) return;
         const bridgeSettings = await getBridgeSettings();
+        if (!active) return;
+
         let state = usePlaybackStore.getState();
+        stage = 'resolving the default bridge URL';
         const defaultBridgeUrl = inferDefaultBridgeUrl();
 
         if (
@@ -175,31 +176,35 @@ export function BridgeProvider({ children }: PropsWithChildren) {
           !bridgeSettings.serverUrl &&
           state.serverUrl === defaultBridgeUrl
         ) {
+          stage = 'clearing the legacy bridge configuration';
           state.setServerUrl("");
           state.setHandshakeKey("");
           await saveBridgeSettings({
             serverUrl: "",
             handshakeKey: "",
             onboardingCompleted: true,
-          });
+          }, { isCurrent: () => active });
+          if (!active) return;
           state = usePlaybackStore.getState();
         }
 
         if (!completed && (!state.serverUrl || state.serverUrl === defaultBridgeUrl)) {
           setShowOnboarding(true);
         }
-
         if (bridgeSettings.playbackMode === 'desktop' && state.serverUrl) {
+          stage = 'connecting to the desktop bridge';
           bridgeClient.connect();
         }
-      } catch (error) {
-        console.warn('[BridgeProvider] Failed to restore setup:', error);
+      } catch {
+        if (!active) return;
+        if (__DEV__) console.warn(`[BridgeProvider] Setup restore failed while ${stage}`);
         setShowOnboarding(true);
       } finally {
-        setOnboardingChecked(true);
+        if (active) setOnboardingChecked(true);
       }
     })();
-  }, [initialized]);
+    return () => { active = false; };
+  }, []);
 
   const handleOnboardingDismiss = async () => {
     await setOnboardingCompleted(true);
@@ -213,7 +218,7 @@ export function BridgeProvider({ children }: PropsWithChildren) {
       <View style={_stableStyle1} aria-hidden={showOnboarding} accessibilityElementsHidden={showOnboarding} importantForAccessibility={showOnboarding ? 'no-hide-descendants' : 'auto'}>
         {children}
       </View>
-      {showOnboarding && (
+      {onboardingChecked && showOnboarding && (
         <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
           <Onboarding onDismiss={handleOnboardingDismiss} />
         </View>

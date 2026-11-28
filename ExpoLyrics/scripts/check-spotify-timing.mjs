@@ -27,14 +27,14 @@ let fetchResponse = async () => ({ ok: true, status: 200, arrayBuffer: async () 
 class Socket {
   static OPEN = 1;
   readyState = 1;
-  constructor() { sockets.push(this); }
+  constructor(url) { this.url = url; sockets.push(this); }
   send() {}
   close() { this.readyState = 3; this.onclose?.(); }
   event(value) { this.onmessage?.({ data: JSON.stringify(value) }); }
 }
 const module = { exports: {} };
 runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: createRequire(import.meta.url),
-  process: { env: { NODE_ENV: 'test' } }, console, Buffer, TextDecoder, TextEncoder, URL, AbortController,
+  __DEV__: true, process: { env: { NODE_ENV: 'test' } }, console, Buffer, TextDecoder, TextEncoder, URL, AbortController,
   Date: class extends Date { static now() { return wall; } }, performance: { now: () => mono },
   WebSocket: Socket, fetch: (...args) => fetchResponse(...args),
   setTimeout: fn => { timers.set(++timerId, fn); return timerId; }, setInterval: fn => { timers.set(++timerId, fn); return timerId; },
@@ -58,14 +58,59 @@ function reset() {
 function publish(sample) { const packet = api.detectorPacket(sample); store.getState().ingestPacket(packet, 'mobile'); return packet; }
 function position() { const s = store.getState(); return s.anchorPositionMs + (s.isPlaying ? Math.max(0, mono - s.anchorMonotonicMs) : 0); }
 async function connect(sample) {
-  const detector = new api.SpotifyDetector({ sample, ready() {}, status() {}, sessionNeeded() {}, authenticated() {} });
-  const capture = value => detector.capture(JSON.stringify(value), 'https://open.spotify.com');
-  capture({ type: 'credentials', authenticated: true, token: 'synthetic-test-credential', expiresAt: wall + 3_600_000 });
-  capture({ type: 'observerEndpoint', url: 'https://spclient.spotify.com/connect-state/v1/devices/synthetic-observer' });
-  capture({ type: 'socket', url: 'wss://dealer.spotify.com/' }); detector.setEnabled(true);
-  const socket = sockets.at(-1);
-  socket.event({ headers: { 'Spotify-Connection-Id': 'synthetic-connection' } }); await flush();
-  return { detector, socket };
+  let pendingBootstrap, captureId, bootstrapRequests = 0;
+  const detector = new api.SpotifyDetector({ sample, ready() {}, status() {}, authenticated() {},
+    sessionNeeded(id) {
+      bootstrapRequests++;
+      assert.equal(pendingBootstrap, undefined, 'only one browser bootstrap is pending');
+      pendingBootstrap = captureId = id;
+    },
+  });
+  const capture = value => detector.capture(JSON.stringify(value), 'https://open.spotify.com', captureId);
+  const connection = {
+    detector, socket: null,
+    async register(id) {
+      assert(pendingBootstrap, 'the browser must be asked to bootstrap before registration');
+      if (connection.socket?.readyState === 1 && connection.socket === detector.socket) {
+        assert(detector.health.observerConfirmed, 'healthy observer remains verified through renewal');
+      } else assert.equal(detector.health.phase, 'renewingSession');
+      const token = `synthetic-test-credential-${pendingBootstrap}`;
+      const clientToken = `synthetic-client-${pendingBootstrap}`;
+      pendingBootstrap = undefined;
+      const previousSockets = sockets.length;
+      assert(capture({ type: 'credentials', authenticated: true, token, clientToken, expiresAt: wall + 3_600_000 }));
+      assert.equal(sockets.length, previousSockets, 'fresh credentials require fresh routes');
+      assert(capture({ type: 'observerEndpoint', url: 'https://spclient.spotify.com/connect-state/v1/devices/synthetic-observer' }));
+      assert(capture({ type: 'socket', url: 'wss://dealer.spotify.com/' }));
+      assert.equal(sockets.length, previousSockets + 1);
+      this.socket = sockets.at(-1);
+      assert.equal(new URL(this.socket.url).searchParams.get('access_token'), token);
+      this.socket.event({ headers: { 'Spotify-Connection-Id': id } });
+      await flush();
+    },
+    async resumeCached(id) {
+      const retiredSocket = this.socket;
+      const previousSockets = sockets.length;
+      const previousBootstraps = bootstrapRequests;
+      assert.equal(retiredSocket.readyState, 3, 'suspension retires the old socket');
+      detector.setEnabled(true);
+      assert.equal(sockets.length, previousSockets + 1);
+      this.socket = sockets.at(-1);
+      assert(this.socket.url === retiredSocket.url, 'replacement reuses the verified Dealer route and credentials');
+      assert.equal(detector.health.observerConfirmed, false);
+      assert.equal(detector.health.controlsEnabled, false);
+      this.socket.event({ headers: { 'Spotify-Connection-Id': id } });
+      await flush();
+      assert.equal(detector.health.phase, 'registering');
+      assert(detector.registered, 'replacement completed observer registration');
+      assert.equal(detector.health.observerConfirmed, false, 'empty registration waits for playback observation');
+      assert.equal(detector.health.controlsEnabled, false);
+      assert.equal(bootstrapRequests, previousBootstraps, 'foreground reconnect skips browser bootstrap');
+    },
+  };
+  detector.setEnabled(true);
+  await connection.register('synthetic-connection');
+  return connection;
 }
 
 // Diagnostics must not change projection, store corrections or wire packet shape.
@@ -168,9 +213,14 @@ assert.notEqual(accepted.at(-1).timingProvenance.device, first.timingProvenance.
 assert.notEqual(accepted.at(-1).timingProvenance.session, first.timingProvenance.session);
 at(1200); const buffering = raw(3500, wall, true); buffering.player_state.is_buffering = true;
 live.socket.event({ payloads: [buffering] }); at(1300); assert.equal(position(), 3500, 'buffering never extrapolates');
-live.detector.setEnabled(false); at(2000); live.detector.setEnabled(true);
+live.detector.setEnabled(false); at(2000);
+await live.resumeCached('foreground-reconnected');
 assert.equal(accepted.at(-1).timingProvenance.receipt.wallMs, epoch + 1200);
-assert.equal(receipt.wallMs, epoch + 50); live.detector.clear();
+assert.equal(receipt.wallMs, epoch + 50);
+live.socket.event({ payloads: [{ player_state: { is_paused: true } }] });
+assert(live.detector.health.observerConfirmed);
+assert.equal(live.detector.health.target, 'absent');
+live.detector.clear();
 // Wall jump changes new wall-projected packets, not an already monotonic store.
 const beforeJump = position(); wall += 60000; assert.equal(position(), beforeJump);
 
@@ -200,15 +250,17 @@ for (const diagnostics of [false, true]) {
   send(1000, 'device-C', 'session-D', 12000); assert.equal(seen.length, 6);
   send(999, 'device-C', 'session-D', 12000); assert.equal(seen.length, 6);
   const oldSocket = live.socket;
-  live.detector.setEnabled(false); live.detector.setEnabled(true);
-  live.socket = sockets.at(-1); live.socket.event({ headers: { 'Spotify-Connection-Id': 'reconnected' } }); await flush();
+  live.detector.setEnabled(false);
+  await live.resumeCached('reconnected');
   const count = seen.length;
   oldSocket.event({ payloads: [raw(10000, epoch + 100000)] }); assert.equal(seen.length, count, 'old generation callback ignored');
   send(999, 'device-C', 'session-D', 12000); assert.equal(seen.length, count, 'reconnect retains same-source watermark');
+  assert.equal(live.detector.health.observerConfirmed, false, 'stale state cannot confirm the replacement');
   send(1000, 'device-C', 'session-D', 12000); assert.equal(seen.length, count + 1, 'new connection confirms equal state once');
+  assert(live.detector.health.controlsEnabled);
   send(1000, 'device-C', 'session-D', 12000); assert.equal(seen.length, count + 1);
-  live.detector.refresh(); live.socket = sockets.at(-1);
-  live.socket.event({ headers: { 'Spotify-Connection-Id': 'refreshed' } }); await flush();
+  live.detector.refresh();
+  await live.register('refreshed');
   send(500, 'device-C', 'session-D'); assert.equal(seen.length, count + 2, 'explicit refresh clears source fence');
   live.detector.clear();
   const unknown = []; live = await connect(s => unknown.push(s));
@@ -426,8 +478,8 @@ for (const diagnostics of [false, true]) for (const capture of bootstraps.cases)
     while (next < events.length && events[next].at <= row.wallMs) {
       const event = events[next++]; at(event.at);
       if (event.refresh) {
-        live.detector.refresh(); live.socket = sockets.at(-1);
-        live.socket.event({ headers: { 'Spotify-Connection-Id': 'bootstrap-refreshed' } }); await flush();
+        live.detector.refresh();
+        await live.register('bootstrap-refreshed');
       } else if (event.metadata) {
         resolveMetadata({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify({
           gid: '00000000000000000000000000000001', name: 'Synthetic', artist: [{ name: 'Synthetic' }], album: { name: 'Synthetic' },

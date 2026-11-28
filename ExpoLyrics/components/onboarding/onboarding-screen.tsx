@@ -14,13 +14,12 @@ import {
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { GestureHandlerRootView, ScrollView as GestureScrollView } from "react-native-gesture-handler";
 import Reanimated, {
   Extrapolation,
   interpolate,
@@ -34,7 +33,7 @@ import Reanimated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SpotifyLoginWebView } from '@/components/spotify-login-webview';
+import { SpotifyLoginModal } from '@/components/spotify-login-modal';
 
 import { bridgeClient } from "@/lib/bridge-client";
 import {
@@ -56,6 +55,8 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { MotionPressable as Pressable } from "@/components/ui/motion-pressable";
 import { Design } from "@/constants/design";
 
+const AnimatedGestureScrollView = Reanimated.createAnimatedComponent(GestureScrollView);
+
 function inferDefaultBridgeUrl() {
   const configuredBridgeUrl =
     process.env.EXPO_PUBLIC_BRIDGE_WS_URL?.trim() || ""; // Set EXPO_PUBLIC_BRIDGE_WS_URL or configure in Bridge Settings
@@ -74,32 +75,35 @@ function inferDefaultBridgeUrl() {
     return `ws://${host}:3001`;
   }
 
-  const Constants = require("expo-constants").default;
-  const constantsAny = Constants as unknown as Record<string, unknown>;
-  const expoGoConfig = (constantsAny.expoGoConfig || {}) as Record<
-    string,
-    unknown
-  >;
-  const manifest = (constantsAny.manifest || {}) as Record<string, unknown>;
+  if (__DEV__) {
+    const Constants = require("expo-constants").default;
+    const constantsAny = Constants as unknown as Record<string, unknown>;
+    const expoGoConfig = (constantsAny.expoGoConfig || {}) as Record<
+      string,
+      unknown
+    >;
+    const manifest = (constantsAny.manifest || {}) as Record<string, unknown>;
 
-  const candidates = [
-    extractHost(expoGoConfig.debuggerHost),
-    extractHost(manifest.debuggerHost),
-    extractHost(Constants.expoConfig?.hostUri),
-    extractHost(constantsAny?.linkingUri),
-  ].filter(Boolean);
+    const candidates = [
+      extractHost(expoGoConfig.debuggerHost),
+      extractHost(manifest.debuggerHost),
+      extractHost(Constants.expoConfig?.hostUri),
+      extractHost(constantsAny?.linkingUri),
+    ].filter(Boolean);
 
-  const preferredPrivateHost = candidates.find((host) => isPrivateIpv4(host));
-  const host =
-    preferredPrivateHost ||
-    candidates.find(
-      (candidate) => candidate === "localhost" || candidate === "127.0.0.1",
-    ) ||
-    "";
-  if (!host) {
-    return "";
+    const preferredPrivateHost = candidates.find((host) => isPrivateIpv4(host));
+    const host =
+      preferredPrivateHost ||
+      candidates.find(
+        (candidate) => candidate === "localhost" || candidate === "127.0.0.1",
+      ) ||
+      "";
+    if (!host) {
+      return "";
+    }
+    return `ws://${host}:3001`;
   }
-  return `ws://${host}:3001`;
+  return '';
 }
 
 type IoniconName = ComponentProps<typeof Ionicons>["name"];
@@ -190,7 +194,7 @@ function StepPage({
   }, [index, itemWidth]);
 
   return (
-    <ScrollView
+    <GestureScrollView
       style={{ width: itemWidth }}
       aria-hidden={!active}
       accessibilityElementsHidden={!active}
@@ -210,7 +214,7 @@ function StepPage({
       <Reanimated.View style={[styles.pageInner, landscape && styles.pageInnerLandscape, animatedStyle]}>
         {children}
       </Reanimated.View>
-    </ScrollView>
+    </GestureScrollView>
   );
 }
 
@@ -347,17 +351,13 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
               closeScanner();
               bridgeClient.reconnectNow();
             })
-            .catch((error) => {
+            .catch(() => {
               // A rejected QR write is no longer an accepted completion input,
               // even if Finish closed the scanner while waiting for it.
               if (pendingQrSave.current?.promise === promise) pendingQrSave.current = null;
               if (run !== setupGeneration.current || !scannerSession.isCurrent(scanRun)) return;
               scanHandled.current = false;
-              setScanError(
-                error instanceof Error
-                  ? error.message
-                  : "Could not save bridge settings.",
-              );
+              setScanError("Couldn’t save bridge settings. Try scanning again.");
             });
           return;
         }
@@ -434,8 +434,8 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
       if (phone) bridgeClient.disconnect();
       else bridgeClient.reconnectNow();
       onDismiss();
-    } catch (error) {
-      if (run === setupGeneration.current) Alert.alert("Could not save setup", error instanceof Error ? error.message : "Please try again.");
+    } catch {
+      if (run === setupGeneration.current) Alert.alert("Couldn’t save setup", "Please try again.");
     } finally {
       if (run === setupGeneration.current) setupSaving.current = false;
     }
@@ -484,7 +484,7 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
       <View style={styles.container}>
         <SetupBackground />
 
-        <Reanimated.ScrollView
+        <AnimatedGestureScrollView
           ref={scrollRef}
           horizontal
           pagingEnabled
@@ -693,7 +693,7 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
               </View>
             </StepPage>
           ))}
-        </Reanimated.ScrollView>
+        </AnimatedGestureScrollView>
 
         <View style={[styles.footer, { paddingBottom: insets.bottom + (landscape ? 10 : 16), paddingLeft: insets.left + 22, paddingRight: insets.right + 22 }]}>
           <LinearGradient
@@ -724,40 +724,24 @@ function OnboardingScreen({ onDismiss }: { onDismiss: () => void }) {
         </View>
 
         {/* Spotify sign-in — cookies are shared with the background player */}
-        <Modal
-          animationType="slide"
+        <SpotifyLoginModal
           visible={loginOpen}
-          onRequestClose={() => setLoginOpen(false)}
-        >
-          <GestureHandlerRootView style={styles.loginModalRoot}>
-            <View style={[styles.loginHeader, { paddingTop: insets.top + 10 }]}>
-              <Text style={styles.loginTitle}>Sign in to Spotify</Text>
-              <Pressable
-                hitSlop={10}
-                onPress={() => setLoginOpen(false)}
-                style={styles.closeButton}
-              >
-                <Ionicons name="close" size={20} color="#F8F8FE" />
-              </Pressable>
-            </View>
-            <SpotifyLoginWebView
-              onMessage={({ nativeEvent }) => {
-                if (!isTrustedSpotifyWebViewMessageUrl(nativeEvent.url || ""))
-                  return;
-                const event = parseBrowserEvent(nativeEvent.data);
-                if (event?.type === "spotifyToken" && event.token) {
-                  void saveMobileLyricsSettings({
-                    spotifyWebToken: event.token,
-                    spotifyWebTokenExpiresAt: Number(event.expiresAt || 0),
-                  });
-                }
-                if (event?.type === "signedIn" && event.signedIn) {
-                  completeSpotifySignIn();
-                }
-              }}
-            />
-          </GestureHandlerRootView>
-        </Modal>
+          onClose={() => setLoginOpen(false)}
+          onMessage={({ nativeEvent }) => {
+            if (!isTrustedSpotifyWebViewMessageUrl(nativeEvent.url || ""))
+              return;
+            const event = parseBrowserEvent(nativeEvent.data);
+            if (event?.type === "spotifyToken" && event.token) {
+              void saveMobileLyricsSettings({
+                spotifyWebToken: event.token,
+                spotifyWebTokenExpiresAt: Number(event.expiresAt || 0),
+              });
+            }
+            if (event?.type === "signedIn" && event.signedIn) {
+              completeSpotifySignIn();
+            }
+          }}
+        />
 
         {/* QR Code Scanner Modal */}
         <Modal
@@ -1109,17 +1093,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     marginTop: 2,
   },
-  closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.09)",
-  },
-  closeButtonPressed: {
-    opacity: 0.75,
-  },
   settingsScroll: {
     paddingHorizontal: 14,
     paddingBottom: 10,
@@ -1216,22 +1189,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     fontWeight: "500",
-  },
-  loginModalRoot: {
-    flex: 1,
-    backgroundColor: "#090A11",
-  },
-  loginHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 18,
-    paddingBottom: 12,
-  },
-  loginTitle: {
-    color: "#FFFFFF",
-    fontSize: 17,
-    fontWeight: "800",
   },
   scannerModalRoot: {
     flex: 1,

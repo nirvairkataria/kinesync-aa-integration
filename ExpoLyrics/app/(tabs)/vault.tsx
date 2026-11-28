@@ -5,6 +5,7 @@ import { BlurView } from 'expo-blur';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
+import { ScrollView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { PromotionalBackdrop } from '@/components/ui/promotional-backdrop';
@@ -13,11 +14,13 @@ import { DesktopVaultCatalog } from '@/components/lyrics/desktop-vault-catalog';
 import { useVaultSyncStatus } from '@/lib/vault-sync';
 import { Design } from '@/constants/design';
 import { useVaultIncomingShare } from '@/hooks/use-vault-incoming-share';
-import { deleteMobileVaultEntry, readVaultCatalog, getMobileVaultEntry, renameMobileVaultEntry, saveMobileVaultLyrics, type MobileVaultSummary } from '@/lib/mobile-lyrics-vault';
-import { chooseLyricsFolder, exportVaultToFolder, forgetLyricsFolder, getLyricsFolderName, importTtmlFiles, readTtmlDocument, syncLyricsFolder, titleFromFileName, type ImportSummary } from '@/lib/vault-files';
+import { deleteMobileVaultEntry, readVaultCatalog, getMobileVaultEntry, renameMobileVaultEntry, saveMobileVaultLyrics, type MobileVaultEntry, type MobileVaultSummary } from '@/lib/mobile-lyrics-vault';
+import { fetchLrcRedExportLyricsForTrack } from '@/lib/mobile-lyrics-client';
+import { LyricsDialogAction, LyricsDialogTitle, LyricsGlassDialog, dialogStyles } from '@/components/lyrics/lyrics-glass-dialog';
+import { assertLyricsExportAllowed, isSpicyLyricsResponse } from '@/lib/lyrics-policy';
+import { VaultInputError, chooseLyricsFolder, exportVaultToFolder, forgetLyricsFolder, getLyricsFolderName, importTtmlFiles, readTtmlDocument, syncLyricsFolder, titleFromFileName, type ImportSummary } from '@/lib/vault-files';
 import { exportLyricsFile } from '@/lib/lyrics-file-export';
 import { ExportFormatSheet } from '@/components/lyrics/export-format-sheet';
-import { assertLyricsExportAllowed } from '@/lib/lyrics-policy';
 import { usePlaybackStore } from '@/store/playback-store';
 import type { LyricLine, LyricsMetadata } from '@/types/bridge';
 
@@ -46,13 +49,18 @@ export default function VaultScreen() {
   /** The song whose TTML / LRC export sheet is open. */
   const [exportFor, setExportFor] = useState<string | null>(null);
   const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [restrictedExport, setRestrictedExport] = useState<{ entry: MobileVaultSummary; full: MobileVaultEntry } | null>(null);
+  const [restrictedConfirm, setRestrictedConfirm] = useState(false);
+  const [lrcRedMessage, setLrcRedMessage] = useState('');
+  const [lrcRedBusy, setLrcRedBusy] = useState(false);
   const handled = useRef('');
+  const restrictedRequest = useRef(0);
   const { resolvedSharedPayloads, clearSharedPayloads, error } = useVaultIncomingShare();
   const canSaveCurrent = usePlaybackStore(s => Boolean(s.currentTrack && s.lyrics.length));
   const [folderName, setFolderName] = useState<string | null>(null);
   const reload = useCallback(async () => {
     try { setEntries(await readVaultCatalog()); }
-    catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+    catch { setMessage('Couldn’t load your saved lyrics. Try again.'); }
   }, []);
   // Songs that arrive by vault sync while the vault is open show at once.
   const syncedVersion = useVaultSyncStatus().version;
@@ -90,14 +98,14 @@ export default function VaultScreen() {
   }, [clearSharedPayloads, reload]);
 
   useEffect(() => {
-    if (error) setMessage(error.message);
+    if (error) setMessage('Couldn’t open the shared file. Share a local .ttml file and try again.');
     const payload = resolvedSharedPayloads[0];
     if (!payload?.contentUri) { handled.current = ""; return; }
     if (handled.current === payload.contentUri) return;
     handled.current = payload.contentUri;
     setBusy(true);
     void prepareImport(payload.contentUri, payload.originalName || '', true)
-      .catch(e => setMessage(e instanceof Error ? e.message : String(e)))
+      .catch(e => setMessage(e instanceof VaultInputError ? e.message : 'Couldn’t import this file. Try again.'))
       .finally(() => setBusy(false));
   }, [resolvedSharedPayloads, prepareImport, error]);
 
@@ -105,7 +113,7 @@ export default function VaultScreen() {
     if (busy) return;
     setBusy(true); setMessage('');
     try { await operation(); await reload(); }
-    catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+    catch (e) { setMessage(e instanceof VaultInputError ? e.message : 'Couldn’t update the vault. Try again.'); }
     finally { setBusy(false); }
   }, [busy, reload]);
   const closeEditor = () => {
@@ -128,16 +136,67 @@ export default function VaultScreen() {
         </View>
         <View style={styles.songActions}>
           <Button accessibilityLabel={`Edit ${entry.track.title}`} disabled={busy || Boolean(draft)} style={[styles.songAction, (busy || Boolean(draft)) && styles.disabled]} onPress={() => { setEditing(entry.vaultId); setTitle(entry.track.title); setArtist(entry.track.artist); }}><Ionicons name="create-outline" size={17} color={Design.text} /><Text style={styles.actionText}>Edit</Text></Button>
-          <Button accessibilityLabel={entry.exportRestricted ? 'Spicy Lyrics export unavailable' : `Export ${entry.track.title}`} disabled={busy || entry.exportRestricted} style={[styles.songAction, (busy || entry.exportRestricted) && styles.disabled]} onPress={() => setExportFor(entry.vaultId)}><Ionicons name="share-outline" size={17} color={Design.text} /><Text style={styles.actionText}>Export</Text></Button>
+          <Button accessibilityLabel={entry.exportRestricted ? `Export ${entry.track.title} from lrc.red` : `Export ${entry.track.title}`} disabled={busy} style={[styles.songAction, busy && styles.disabled]} onPress={() => void run(async () => {
+            const full = await getMobileVaultEntry(entry.vaultId);
+            if (!full) throw new VaultInputError("These lyrics are no longer available. Refresh your vault.");
+            if (isSpicyLyricsResponse(full)) {
+              setLrcRedMessage('');
+              setRestrictedConfirm(false);
+              setRestrictedExport({ entry, full });
+              return;
+            }
+            assertLyricsExportAllowed(full);
+            setExportFor(entry.vaultId);
+          })}><Ionicons name="share-outline" size={17} color={Design.text} /><Text style={styles.actionText}>Export</Text></Button>
           <Button accessibilityLabel={`Delete ${entry.track.title}`} disabled={busy} style={[styles.songAction, busy && styles.disabled]} onPress={() => Alert.alert('Delete saved lyrics?', `${entry.track.title} will be removed from this device.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => void run(async () => { await deleteMobileVaultEntry(entry.vaultId); }) }])}><Ionicons name="trash-outline" size={17} color="#FF93A4" /><Text style={_stableStyle3}>Delete</Text></Button>
         </View>
       </View>, [busy, draft, run]);
+
+  const closeRestrictedExport = () => {
+    restrictedRequest.current += 1;
+    setRestrictedExport(null);
+    setRestrictedConfirm(false);
+    setLrcRedMessage('');
+    setLrcRedBusy(false);
+  };
+  const exportIndependentLrcRed = async () => {
+    const bound = restrictedExport;
+    if (!bound || lrcRedBusy) return;
+    const requestId = ++restrictedRequest.current;
+    setLrcRedBusy(true);
+    setLrcRedMessage('');
+    try {
+      const isrc = String(bound.full.metadata?.fetchOrigin?.isrc || '').trim();
+      const independent = await fetchLrcRedExportLyricsForTrack(bound.full.track, isrc);
+      if (requestId !== restrictedRequest.current) return;
+      if (!independent?.lyrics?.length) {
+        setLrcRedMessage("lrc.red doesn't have this song");
+        return;
+      }
+      const latest = await getMobileVaultEntry(bound.entry.vaultId);
+      const sameTrack = latest && latest.track.title === bound.full.track.title &&
+        latest.track.artist === bound.full.track.artist &&
+        Number(latest.track.durationMs || 0) === Number(bound.full.track.durationMs || 0) &&
+        String(latest.track.spotifyTrackId || '') === String(bound.full.track.spotifyTrackId || '') &&
+        String(latest.metadata?.fetchOrigin?.isrc || '') === String(bound.full.metadata?.fetchOrigin?.isrc || '');
+      if (!sameTrack) throw new VaultInputError('The saved song changed before export. Try again.');
+      if (requestId !== restrictedRequest.current) return;
+      // Saved (Android) or shared, as the vault's other exports are.
+      await exportLyricsFile({ lyrics: independent.lyrics, ...bound.full.track, source: independent.source, metadata: independent.metadata }, { kind: 'ttml' });
+      if (requestId === restrictedRequest.current) closeRestrictedExport();
+    } catch (error) {
+      if (requestId === restrictedRequest.current) setLrcRedMessage(error instanceof VaultInputError ? error.message : 'Couldn’t export lyrics from lrc.red. Try again.');
+    } finally {
+      if (requestId === restrictedRequest.current) setLrcRedBusy(false);
+    }
+  };
 
   return <View style={styles.screen}>
     <PromotionalBackdrop />
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView style={styles.safeArea} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <FlashList data={filteredEntries} renderItem={renderEntry} keyExtractor={vaultKey}
+        renderScrollComponent={ScrollView}
         drawDistance={420}
         contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         ItemSeparatorComponent={VaultSeparator}
@@ -163,7 +222,7 @@ export default function VaultScreen() {
           <Text style={styles.sectionLabel}>ADD TO YOUR VAULT</Text>
           <View style={styles.addActions}>
         <Button accessibilityLabel="Import TTML lyrics file" disabled={busy} style={[styles.primaryButton, busy && styles.disabled]} onPress={() => void run(async () => {
-          if (Platform.OS === 'web') throw new Error('File import is available in the mobile app.');
+          if (Platform.OS === 'web') throw new VaultInputError('File import is available in the mobile app.');
           const result = await File.pickFileAsync({ mimeTypes: ['*/*'], multipleFiles: true });
           if (result.canceled || !result.result.length) return;
           // One file can still ask for its song name and artist. Several are imported straight away.
@@ -233,7 +292,7 @@ export default function VaultScreen() {
         </View>
         <View style={styles.actions}>
           <Button disabled={busy} style={[styles.primaryButton, styles.editorButton, busy && styles.disabled]} onPress={() => void run(async () => {
-            if (!title.trim() || !artist.trim()) throw new Error('Enter a song name and artist.');
+            if (!title.trim() || !artist.trim()) throw new VaultInputError('Enter a song name and artist.');
             if (editing) await renameMobileVaultEntry(editing, title, artist);
             else if (draft) await saveMobileVaultLyrics({ track: { id: `import-${Date.now()}`, title: title.trim(), artist: artist.trim(), album: draft.album, spotifyTrackId: draft.spotifyTrackId, durationMs: draft.durationMs }, lyrics: draft.lyrics, metadata: draft.metadata, originalSource: 'ttml-import' });
             closeEditor(); setMessage('Saved to local vault.');
@@ -261,6 +320,20 @@ export default function VaultScreen() {
         <Text style={styles.emptyText}>{entries.length ? 'Try a different song name or artist.' : 'Import a lyrics file or save your current song to start your collection.'}</Text>
       </View>} />
       </KeyboardAvoidingView>
+      <LyricsGlassDialog visible={Boolean(restrictedExport) && !restrictedConfirm} onClose={closeRestrictedExport} closeLabel="Close Spicy lyrics export notice">
+        <LyricsDialogTitle>Spicy lyrics</LyricsDialogTitle>
+        <Text style={dialogStyles.description}>Spicy lyrics cannot be exported.</Text>
+        <LyricsDialogAction label="Export from lrc.red instead" onPress={() => setRestrictedConfirm(true)} />
+        <LyricsDialogAction label="Cancel" onPress={closeRestrictedExport} />
+      </LyricsGlassDialog>
+      <LyricsGlassDialog visible={Boolean(restrictedExport) && restrictedConfirm} onClose={closeRestrictedExport} closeLabel="Cancel lrc.red export">
+        <LyricsDialogTitle>Export from lrc.red</LyricsDialogTitle>
+        <Text style={dialogStyles.description}>This export comes from lrc.red, NOT Spicy Lyrics.</Text>
+        <Text style={dialogStyles.description}>The file is lrc.red&apos;s version and may differ from the lyrics on screen.</Text>
+        {!!lrcRedMessage && <Text accessibilityRole="alert" style={dialogStyles.description}>{lrcRedMessage}</Text>}
+        <LyricsDialogAction label={lrcRedBusy ? 'Fetching lrc.red...' : 'Export lrc.red lyrics'} disabled={lrcRedBusy} onPress={() => void exportIndependentLrcRed()} />
+        <LyricsDialogAction label="Cancel" onPress={closeRestrictedExport} />
+      </LyricsGlassDialog>
     </SafeAreaView>
     <ExportFormatSheet visible={exportFor != null} busy={busy} onClose={() => setExportFor(null)}
       onExport={(format) => {
@@ -268,7 +341,7 @@ export default function VaultScreen() {
         setExportFor(null);
         if (vaultId) void run(async () => {
           const full = await getMobileVaultEntry(vaultId);
-          if (!full) throw new Error("These lyrics are no longer available. Refresh your vault.");
+          if (!full) throw new VaultInputError("These lyrics are no longer available. Refresh your vault.");
           assertLyricsExportAllowed(full);
           await exportLyricsFile({ lyrics: full.lyrics, ...full.track, source: full.originalSource, metadata: full.metadata }, format);
         });

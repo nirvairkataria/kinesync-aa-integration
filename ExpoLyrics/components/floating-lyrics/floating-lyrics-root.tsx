@@ -1,7 +1,8 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { NavigationContainerRefContext, NavigationContext } from 'expo-router/react-navigation';
 import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { NativeTouchable } from '@/components/ui/native-touchable';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { ArtworkBackground } from '@/components/lyrics/artwork-background';
@@ -42,7 +43,7 @@ export function FloatingLyricsRoot() {
         <ArtworkBackground uri={artwork} playing={playing} active />
         {heading ? <Text style={styles.heading} numberOfLines={1}>{heading}</Text> : null}
         <View style={styles.lyrics}>
-          <Lyrics active tapToSeekEnabled onLinePress={playerControls.seekToLine} pinchEnabled={false} showTranslatedText={showTranslatedText} fontScale={fontScale} />
+          <Lyrics active tapToSeekEnabled onLinePress={playerControls.seekToLine} showTranslatedText={showTranslatedText} fontScale={fontScale} />
         </View>
         <FloatingControls />
       </GestureHandlerRootView>
@@ -57,15 +58,15 @@ function FloatingControls() {
   if (!shown) return null;
   return (
     <View style={styles.controls}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Previous" hitSlop={8} onPress={playerControls.previous} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
+      <NativeTouchable accessibilityRole="button" accessibilityLabel="Previous" hitSlop={8} onPress={playerControls.previous} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
         <Ionicons name="play-skip-back" size={20} color={Design.text} />
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={8} onPress={playerControls.togglePlayPause} style={({ pressed }) => [styles.control, styles.play, pressed && styles.pressed]}>
+      </NativeTouchable>
+      <NativeTouchable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={8} onPress={playerControls.togglePlayPause} style={({ pressed }) => [styles.control, styles.play, pressed && styles.pressed]}>
         <Ionicons name={playing ? 'pause' : 'play'} size={22} color={Design.accentInk} />
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Next" hitSlop={8} onPress={playerControls.next} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
+      </NativeTouchable>
+      <NativeTouchable accessibilityRole="button" accessibilityLabel="Next" hitSlop={8} onPress={playerControls.next} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
         <Ionicons name="play-skip-forward" size={20} color={Design.text} />
-      </Pressable>
+      </NativeTouchable>
     </View>
   );
 }

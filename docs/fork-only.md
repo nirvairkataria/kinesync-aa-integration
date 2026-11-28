@@ -66,3 +66,28 @@ app. Leave it out of pull requests to Kineticron/KineSync:
 `docs/local-android-build.md` build the dev APK on a Windows PC without GitHub
 Actions minutes. `scripts/android-auto-dhu.cmd` opens Android Auto's Desktop Head Unit on
 the PC. `scripts/publish-update.ps1` and `.cmd` publish an Expo update from the PC. Fork-only tooling, leave out of pull requests.
+
+## Merged with upstream's Rust renderer (v1.3.0)
+
+Upstream draws the app's lyrics only with Rust now and removed the WebView
+renderers. This fork follows it, with these differences to keep in mind on the
+next merge:
+
+- The Desktop Bridge lyrics view is still built from the WebView renderer
+  pages. Their sources live in `ExpoLyrics/scripts/desktop-lyrics-view/` (the
+  pages and their prebuilt bundles), outside the app, and
+  `ExpoLyrics/scripts/build-desktop-lyrics-view.mjs` builds the view from
+  them.
+- The floating lyrics card and Sync Studio still use the native React Native
+  renderer (`components/lyrics/native/`). It is upstream's version plus two
+  props for Sync Studio, `overrideLyrics` and `clockAnchor`.
+- Following the Spotify app: `lib/spotify-app.ts` sets a playback route
+  override in upstream's `lib/optimistic-playback.ts`, and
+  `SpotifyAppTracker` is the player's playback source (its ref), so the
+  player's own handlers stay as upstream has them.
+- A few upstream checks were adapted to this fork's features (share screen,
+  Android Auto, vault sync, the Chinese translation filter). Each change says
+  why in a comment.
+- Builds: `android-test-apk.yml`, `android-development-build.yml` and
+  `scripts/build-android-dev.ps1` build the Rust renderer for arm64-v8a
+  before Gradle, as upstream's `android-apk.yml` does.

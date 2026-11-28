@@ -43,6 +43,7 @@ const stubs = {
   '@/store/playback-store': 'export const usePlaybackStore = globalThis.__store;',
   '@/lib/lyrics-sync': 'export const refreshLyricsForCurrentTrack = (...args) => globalThis.__calls.push(["refresh", ...args]);',
   '@/lib/mobile-lyrics-client': 'export const resolveSpotifyCatalogMatch = (track) => globalThis.__catalog(track);',
+  '@/lib/optimistic-playback': 'export const setPlaybackRouteOverride = (route) => { globalThis.__route = route; };',
 };
 const bundled = await build({
   entryPoints: [path.join(root, 'lib/spotify-app.ts')],
@@ -163,6 +164,14 @@ lib.spotifyAppControls.skipPrevious();
 lib.spotifyAppControls.seekTo(-5);
 lib.spotifyAppControls.seekTo(42_000);
 assert.deepEqual(commands, [['toggle'], ['next'], ['previous'], ['seek', 0], ['seek', 42000]]);
+// The player's commands (upstream's command layer) go to the app while it is followed.
+const route = globalThis.__route;
+commands.length = 0;
+assert.equal(route.submit({ type: 'seek', positionMs: 1000 }), true);
+route.submit({ type: 'play', playing: false });
+route.submit({ type: 'next' });
+route.submit('toggle');
+assert.deepEqual(commands, [['seek', 1000], ['pause'], ['next'], ['toggle']], 'the player routes to the Spotify app');
 
 stop();
 

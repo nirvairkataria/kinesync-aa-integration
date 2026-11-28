@@ -1,10 +1,12 @@
-import { beginArrival, linkArrival, arrivalEvent, arrivalSpan } from "./lyrics-arrival-trace";
 // Generated mobile bundle from DesktopBridge/src/lyrics/parts.
 // Keep source behavior aligned with the Desktop Bridge parts.
 import { Buffer } from "buffer";
 import * as pako from "pako";
 import CryptoJS from "crypto-js";
 import { parseTtmlToLyrics as parseLrcRedTtml, parseTtmlTimeExpression as parseLrcRedTime, extractTtmlMetadata as extractLrcRedTtmlMetadata } from "./lyrics-ttml-import";
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const arrivalDiagnostics = typeof __DEV__ !== "undefined" && __DEV__ ? require("./lyrics-arrival-trace") : null;
 
 const process = { env: {} };
 const isBrowserRuntime =
@@ -1407,7 +1409,7 @@ function collectVersionHints(input) {
 }
 
 function collectFeaturedArtistHints(input) {
-  const raw = String(input || "");
+  const raw = require("../../DesktopBridge/src/lyricsRecordingIdentity").translatedTitleBase(input);
   const hints = [];
   const seen = new Set();
   const addHint = (value) => {
@@ -1483,6 +1485,9 @@ function applySpotifyCatalogOverlay(playbackTrack, catalog) {
     return { ...playbackTrack };
   }
   const overlay = { ...playbackTrack };
+  // Catalog identity is authoritative only for this exact Spotify recording.
+  const sameRecording = String(playbackTrack.spotifyTrackId || "") === String(catalog.id || "") && Boolean(catalog.id);
+  if (sameRecording && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(String(catalog.isrc || ""))) overlay.isrc = catalog.isrc;
   const catalogDurationMs = Number(catalog.durationMs || 0);
   if (catalogDurationMs > 0) {
     overlay.durationMs = catalogDurationMs;
@@ -2352,6 +2357,13 @@ function spicyFeaturedVariantLyricsMismatch(
  * or credits reference a different feat lineup (e.g. mashup with Dashaun Wesley).
  */
 function featuredVariantLyricsMismatch(track, lyrics, options = {}) {
+  const { compareAuthoritativeIdentity } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const authoritative = compareAuthoritativeIdentity(
+    track,
+    options?.candidateIdentity || options?.fetchOrigin || {},
+  );
+  if (authoritative === true) return false;
+  if (authoritative === false) return true;
   if (String(options?.source || "").toLowerCase() === "spicy") {
     return spicyFeaturedVariantLyricsMismatch(
       track,
@@ -5550,13 +5562,13 @@ const NETEASE_BASE_URLS = [
 ];
 const NETEASE_DIRECT_API_URL = "https://interface.music.163.com";
 const SPICY_LYRICS_API_URL = "https://api.spicylyrics.org";
-const SPICY_DEBUG_ENABLED = ["1", "true", "yes", "on"].includes(
+const SPICY_DEBUG_ENABLED = typeof __DEV__ !== "undefined" && __DEV__ && ["1", "true", "yes", "on"].includes(
   String(process.env.SPICY_DEBUG || "")
     .trim()
     .toLowerCase(),
 );
 
-function spicyDebugLog(message, meta = undefined) {
+const spicyDebugLog = typeof __DEV__ !== "undefined" && __DEV__ ? function spicyDebugLog(message, meta = undefined) {
   if (!SPICY_DEBUG_ENABLED) {
     return;
   }
@@ -5565,7 +5577,7 @@ function spicyDebugLog(message, meta = undefined) {
     return;
   }
   console.log(`[spicy-debug] ${message}`, meta);
-}
+} : null;
 
 const SPOTIFY_PARTNER_API_URL =
   "https://api-partner.spotify.com/pathfinder/v1/query";
@@ -5990,12 +6002,12 @@ async function fetchText(url, { headers = {}, timeoutMs = 8_000, arrivalTrace } 
       }),
       signal: controller.signal,
     });
-    if (arrivalTrace) arrivalEvent(arrivalTrace, 0, 'response-rn-continuation');
+    if (typeof __DEV__ !== 'undefined' && __DEV__ && arrivalTrace) arrivalDiagnostics?.arrivalEvent(arrivalTrace, 0, 'response-rn-continuation');
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
-    return arrivalTrace ? response.text().then(body => {
-      arrivalEvent(arrivalTrace, 0, 'body-rn-continuation');
+    return typeof __DEV__ !== 'undefined' && __DEV__ && arrivalTrace ? response.text().then(body => {
+      arrivalDiagnostics?.arrivalEvent(arrivalTrace, 0, 'body-rn-continuation');
       return body;
     }) : response.text();
   } finally {
@@ -6337,7 +6349,17 @@ async function fetchSpicyLyricsByTrackId(trackId, publishableKey) {
     if (payload.Body.id && payload.Body.id !== trackId) {
       throw new Error("Spicy Lyrics returned lyrics for a different track.");
     }
-    return payload.Body;
+    return {
+      ...payload.Body,
+      kinesyncSpicyOrigin: {
+        provider: "Spicy Lyrics",
+        source: "spicy-lyrics-api",
+        host: "api.spicylyrics.org",
+        url: `${SPICY_LYRICS_API_URL}/v1/lyrics/${trackId}`,
+        spotifyTrackId: trackId,
+        isrc: String(payload.Body?.ids?.isrc || "").trim(),
+      },
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -6570,6 +6592,7 @@ async function resolveSpotifyCatalogTrackById(spotifyTrackId, accessToken) {
     artist: formatSpotifyWebApiTrackArtists(webTrack),
     album: String(webTrack?.album?.name || "").trim(),
     durationMs: Number(webTrack?.duration_ms || 0),
+    isrc: String(webTrack?.external_ids?.isrc || "").replace(/[-\s]/g, "").toUpperCase(),
   };
   spotifyCatalogByIdCache.set(safeId, {
     cachedAt: Date.now(),
@@ -6950,6 +6973,10 @@ function filterLikelyQqRankedCandidates(
   getSongArtist,
   getSongInterval,
 ) {
+  const { recordingIdentityMatches } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const strict = ranked.filter(candidate => recordingIdentityMatches(track,
+    getSongTitle(candidate.song), getSongArtist(candidate.song), getQqCandidateDurationMs(getSongInterval, candidate.song)));
+  if (strict.length) return strict;
   return filterLikelySameTrackCandidates(track, ranked, {
     getTitle: (candidate) => getSongTitle(candidate.song),
     getArtist: (candidate) => getSongArtist(candidate.song),
@@ -6980,11 +7007,14 @@ function extractLegacySearchSongs(xmlText) {
       content.match(/<singername>([\s\S]*?)<\/singername>/)?.[1] || "";
     const albumRaw =
       content.match(/<albumname>([\s\S]*?)<\/albumname>/)?.[1] || "";
+    const intervalRaw =
+      content.match(/<interval>([\s\S]*?)<\/interval>/)?.[1] || "";
     songs.push({
       songid: songId,
       songname: normalizeLegacyXmlText(nameRaw),
       singername: normalizeLegacyXmlText(singerRaw),
       albumname: normalizeLegacyXmlText(albumRaw),
+      interval: Number(intervalRaw || 0),
     });
   }
   return songs;
@@ -7006,11 +7036,96 @@ function extractLegacyLyricFields(xmlText) {
   ].filter(Boolean);
 }
 
-async function fetchFromQQLegacyDownload(track) {
+async function fetchQQText(url, { headers, timeoutMs }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json,text/plain,*/*",
+        "User-Agent": "KineSyncDesktopBridge/1.0",
+        ...headers,
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    // Keep the abort timer active while the XML or lyric body is read.
+    return await response.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function createQQRequestOperation() {
+  const requests = new Map();
+  const waiting = [];
+  let active = 0;
+  let lastRequestError = null;
+  const sortedEntries = object => Object.entries(object || {}).sort(([a], [b]) => a.localeCompare(b));
+
+  function request(kind, endpoint, options = {}, body) {
+    const params = Object.fromEntries(sortedEntries(options.params));
+    const headers = sortedEntries(options.headers).map(([name, value]) => [name.toLowerCase(), value]);
+    const url = buildUrlWithParams(endpoint, params);
+    const key = JSON.stringify([kind, url, headers, body]);
+    if (requests.has(key)) return requests.get(key);
+    const timeoutMs = Math.min(options.timeoutMs ?? 8_000, 5_000);
+    const transport = { headers: options.headers, timeoutMs };
+
+    const pending = new Promise((resolve, reject) => {
+      const start = async () => {
+        active++;
+        try {
+          const result = kind === "post" ? await fetchJsonPost(url, body, transport)
+            : kind === "text" ? await fetchQQText(url, transport)
+              : await fetchJson(endpoint, { ...transport, params });
+          resolve(result);
+        } catch (error) {
+          // Keep failures for this operation. A later track or refresh retries.
+          if (!/^HTTP 404\b/.test(String(error?.message || ""))) lastRequestError = error;
+          reject(error);
+        } finally {
+          active--;
+          waiting.shift()?.();
+        }
+      };
+      if (active < 6) void start();
+      else waiting.push(start);
+    });
+    requests.set(key, pending);
+    return pending;
+  }
+  async function any(kind, endpoints, options, body) {
+    const start = endpoint => request(kind, endpoint, options, body)
+      .then(value => ({ value }), error => ({ error }));
+    // Keep the primary Musicu response authoritative and avoid contacting its
+    // alternate host on successful searches and downloads.
+    const pending = kind === "post" ? endpoints : endpoints.map(start);
+    let lastError;
+    for (const endpoint of pending) {
+      const result = await (kind === "post" ? start(endpoint) : endpoint);
+      if (!result.error) return result.value;
+      lastError = result.error;
+    }
+    throw lastError || new Error("All QQ endpoints failed");
+  }
+  return {
+    get lastRequestError() { return lastRequestError; },
+    json: (endpoint, options) => request("json", endpoint, options),
+    text: (endpoint, options) => request("text", endpoint, options),
+    anyJson: (endpoints, options) => any("json", endpoints, options),
+    anyText: (endpoints, options) => any("text", endpoints, options),
+    anyPost: (endpoints, body, options) => any("post", endpoints, options, body),
+    mirror: (path, options) => any("json", JSOSOSO_BASE_URLS.map(base => `${base}${path}`), options),
+  };
+}
+
+async function fetchFromQQLegacyDownload(track, operation = createQQRequestOperation()) {
   const rankedSongs = [];
-  for (const query of buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS)) {
+  await Promise.all(buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS).map(async query => {
     try {
-      const searchXml = await fetchTextFromAnyEndpoint(
+      const searchXml = await operation.anyText(
         QQ_LEGACY_SEARCH_ENDPOINTS,
         {
           params: {
@@ -7031,7 +7146,7 @@ async function fetchFromQQLegacyDownload(track) {
     } catch {
       // Try next query variant.
     }
-  }
+  }));
 
   const seenSongIds = new Set();
   const ranked = rankedSongs
@@ -7056,15 +7171,12 @@ async function fetchFromQQLegacyDownload(track) {
   let best = null;
   let bestScore = -1;
 
-  const likelyLegacyCandidates = filterLikelySameTrackCandidates(
+  const likelyLegacyCandidates = filterLikelyQqRankedCandidates(
     track,
     ranked,
-    {
-      getTitle: (candidate) => candidate.song.songname || "",
-      getArtist: (candidate) => candidate.song.singername || "",
-      getDurationMs: () => 0,
-      getScore: (candidate) => candidate.score,
-    },
+    (song) => song.songname || "",
+    (song) => song.singername || "",
+    (song) => Number(song.interval || 0),
   )
     .map((candidate) => ({
       ...candidate,
@@ -7076,24 +7188,18 @@ async function fetchFromQQLegacyDownload(track) {
 
   let bestLegacySelection = null;
 
-  for (const candidate of likelyLegacyCandidates) {
-    if (!candidate.song.songid) {
-      continue;
-    }
+  const downloads = likelyLegacyCandidates.map(candidate =>
+    operation.anyText(QQ_LEGACY_DOWNLOAD_ENDPOINTS, {
+      params: {
+        version: "15", miniversion: "82", lrctype: "4",
+        musicid: String(candidate.song.songid),
+      },
+      timeoutMs: 12_000,
+      headers: { Referer: "https://y.qq.com/", Origin: "https://y.qq.com" },
+    }).catch(() => ""));
+  for (const [index, candidate] of likelyLegacyCandidates.entries()) {
     try {
-      const xml = await fetchTextFromAnyEndpoint(QQ_LEGACY_DOWNLOAD_ENDPOINTS, {
-        params: {
-          version: "15",
-          miniversion: "82",
-          lrctype: "4",
-          musicid: String(candidate.song.songid),
-        },
-        timeoutMs: 12_000,
-        headers: {
-          Referer: "https://y.qq.com/",
-          Origin: "https://y.qq.com",
-        },
-      });
+      const xml = await downloads[index];
       const fields = extractLegacyLyricFields(xml);
       for (const encryptedHex of fields) {
         const karaokeBody = decodeQQKaraokePayload(encryptedHex);
@@ -7134,7 +7240,7 @@ async function fetchFromQQLegacyDownload(track) {
   return best;
 }
 
-async function fetchQQDesktopSearchSongs(query) {
+async function fetchQQDesktopSearchSongs(query, operation = createQQRequestOperation()) {
   const body = {
     comm: {
       cv: 4747474,
@@ -7157,7 +7263,7 @@ async function fetchQQDesktopSearchSongs(query) {
     },
   };
 
-  const payload = await fetchJsonPostFromAnyEndpoint(
+  const payload = await operation.anyPost(
     QQ_MUSICU_ENDPOINTS,
     body,
     {
@@ -7192,12 +7298,12 @@ function createQQDirectSongAccessors() {
   return { getSongMid, getSongId, getSongTitle, getSongArtist, getSongInterval };
 }
 
-async function collectQQSongsFromDesktopSearch(queryVariants, requests = new Map()) {
+async function collectQQSongsFromDesktopSearch(queryVariants, requests = new Map(), operation = createQQRequestOperation()) {
   const desktopSongs = [];
   await Promise.all(
     queryVariants.map(async (query) => {
       try {
-        if (!requests.has(query)) requests.set(query, fetchQQDesktopSearchSongs(query));
+        if (!requests.has(query)) requests.set(query, fetchQQDesktopSearchSongs(query, operation));
         desktopSongs.push(...(await requests.get(query)));
       } catch {
         // Try next query variant.
@@ -7207,12 +7313,12 @@ async function collectQQSongsFromDesktopSearch(queryVariants, requests = new Map
   return desktopSongs;
 }
 
-async function collectQQSongsFromLegacyClientSearch(queryVariants) {
+async function collectQQSongsFromLegacyClientSearch(queryVariants, operation = createQQRequestOperation()) {
   const legacySongs = [];
   await Promise.all(
     queryVariants.map(async (query) => {
       try {
-        const searchData = await fetchJsonFromAnyEndpoint(QQ_SEARCH_ENDPOINTS, {
+        const searchData = await operation.anyJson(QQ_SEARCH_ENDPOINTS, {
           params: { p: 1, n: 60, w: query, format: "json" },
           timeoutMs: 8_000,
           headers: {
@@ -7334,16 +7440,31 @@ async function mapWithConcurrency(items, limit, mapper) {
   return results;
 }
 
-async function searchQQDirectSongPool(track) {
+function rankVerifiedQQSongs(track, songs, accessors, verifyRecording) {
+  const verified = reconcileRecordingAliasRows(songs, accessors.getSongMid,
+    song => verifyRecording(song, accessors));
+  return rankQQDirectSearchSongs(track, verified, accessors);
+}
+
+async function searchQQFeaturedDesktopSongPool(track, operation, verifyRecording) {
+  const accessors = createQQDirectSongAccessors();
+  const queries = buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS);
+  const songs = await collectQQSongsFromDesktopSearch(queries, new Map(), operation);
+  return { ranked: rankVerifiedQQSongs(track, songs, accessors, verifyRecording), accessors };
+}
+
+async function searchQQDirectSongPool(track, verifyRecording = null, operation = createQQRequestOperation()) {
   const accessors = createQQDirectSongAccessors();
   const allQueryVariants = buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS);
   const desktopRequests = new Map();
   // Search variants and the legacy supplement are independent. Start the same
   // bounded query set once, while retaining the original supplement decision.
-  const desktopSearch = collectQQSongsFromDesktopSearch(allQueryVariants, desktopRequests);
-  const legacySearch = collectQQSongsFromLegacyClientSearch(allQueryVariants);
+  const desktopSearch = collectQQSongsFromDesktopSearch(allQueryVariants, desktopRequests, operation);
+  const legacySearch = collectQQSongsFromLegacyClientSearch(allQueryVariants, operation);
   let songs;
-  if (trackNeedsFeaturedVariantVerification(track)) {
+  if (verifyRecording || trackNeedsFeaturedVariantVerification(track)) {
+    // Verified aliases require the union of both catalogs. A legacy row can
+    // invalidate a Musicu MID even when its own lyric payload is unusable.
     const [desktopSongs, legacySongs] = await Promise.all([desktopSearch, legacySearch]);
     songs = [...desktopSongs, ...legacySongs];
   } else {
@@ -7354,12 +7475,15 @@ async function searchQQDirectSongPool(track) {
       songs = [...desktopSongs, ...legacySongs];
     }
   }
-  return { ranked: rankQQDirectSearchSongs(track, songs, accessors), accessors };
+  const ranked = verifyRecording
+    ? rankVerifiedQQSongs(track, songs, accessors, verifyRecording)
+    : rankQQDirectSearchSongs(track, songs, accessors);
+  return { ranked, accessors };
 }
 
-async function resolveQQLegacyDownloadFallback(track) {
+async function resolveQQLegacyDownloadFallback(track, operation = createQQRequestOperation()) {
   try {
-    return await fetchFromQQLegacyDownload(track);
+    return await fetchFromQQLegacyDownload(track, operation);
   } catch {
     return null;
   }
@@ -7481,7 +7605,7 @@ function shouldEarlyExitQQDirectCandidate(
   );
 }
 
-async function probeQQDirectCandidate(track, candidate, accessors) {
+async function probeQQDirectCandidate(track, candidate, accessors, operation = createQQRequestOperation()) {
   const { getSongMid, getSongId, getSongTitle, getSongArtist, getSongInterval } =
     accessors;
   const songMid = getSongMid(candidate.song);
@@ -7508,7 +7632,7 @@ async function probeQQDirectCandidate(track, candidate, accessors) {
   };
 
   try {
-    const musicuData = await fetchJsonPostFromAnyEndpoint(
+    const musicuData = await operation.anyPost(
       QQ_MUSICU_ENDPOINTS,
       {
         comm: {
@@ -7565,7 +7689,7 @@ async function probeQQDirectCandidate(track, candidate, accessors) {
 
   if (!probe.karaokeResult && candidate.score >= MATCH_CONFIDENCE_SCORE) {
     try {
-      const lyricData = await fetchJsonFromAnyEndpoint(QQ_LYRIC_ENDPOINTS, {
+      const lyricData = await operation.anyJson(QQ_LYRIC_ENDPOINTS, {
         params: {
           format: "json",
           nobase64: 1,
@@ -7599,6 +7723,7 @@ async function fetchQQDirectCandidateLyricsParallel(
   likelyDirectCandidates,
   accessors,
   seededKaraokeResult = null,
+  operation = createQQRequestOperation(),
 ) {
   const state = createQQDirectAggregateState(track, seededKaraokeResult);
   const candidatesToProbe = likelyDirectCandidates.slice(
@@ -7642,7 +7767,7 @@ async function fetchQQDirectCandidateLyricsParallel(
   if (topCandidateIsClearWinner) {
     considerProbe(
       topCandidate,
-      await probeQQDirectCandidate(track, topCandidate, accessors),
+      await probeQQDirectCandidate(track, topCandidate, accessors, operation),
     );
   }
 
@@ -7661,7 +7786,7 @@ async function fetchQQDirectCandidateLyricsParallel(
       if (shared.earlyExit) {
         return;
       }
-      const probe = await probeQQDirectCandidate(track, candidate, accessors);
+      const probe = await probeQQDirectCandidate(track, candidate, accessors, operation);
       considerProbe(candidate, probe);
     },
   );
@@ -7681,14 +7806,23 @@ function resolveQQDirectAggregatedResults(track, state) {
   return bestResult || null;
 }
 
-async function fetchFromQQDirect(track) {
-  const { ranked, accessors } = await searchQQDirectSongPool(track);
+async function fetchFromQQDirect(track, operation, desktopOnly = false) {
+  const verify = desktopOnly ? (song, accessors) => {
+    const title = accessors.getSongTitle(song);
+    const artist = accessors.getSongArtist(song);
+    const durationMs = getQqCandidateDurationMs(accessors.getSongInterval, song);
+    const artists = Array.isArray(song.singer)
+      ? song.singer.map(singer => String(singer?.name || "").trim()).filter(Boolean)
+      : recordingAliasArtistNames(artist);
+    const { titleKey } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+    if (titleKey(track.title) !== titleKey(title) ||
+        !recordingAliasCandidateMatches(track, song, title, artists, durationMs)) return null;
+    return recordingAliasRowEvidence(song, song, title, artists, durationMs);
+  } : null;
+  const { ranked, accessors } = verify
+    ? await searchQQFeaturedDesktopSongPool(track, operation, verify)
+    : await searchQQDirectSongPool(track, null, operation);
   const { getSongTitle, getSongArtist, getSongInterval } = accessors;
-
-  if (!ranked.length) {
-    const seededKaraokeResult = await resolveQQLegacyDownloadFallback(track);
-    return seededKaraokeResult?.lyrics?.length ? seededKaraokeResult : null;
-  }
 
   const likelyDirectCandidates = filterLikelyQqRankedCandidates(
     track,
@@ -7705,68 +7839,32 @@ async function fetchFromQQDirect(track) {
     .sort((left, right) => compareCandidateMatchQuality(track, left, right))
     .slice(0, MAX_QQ_DIRECT_CANDIDATES);
 
-  const desktopSearchReady = likelyDirectCandidates.length > 0;
-  let seededKaraokeResult = null;
-  let seededKaraokeCoverageScore = -1;
-
-  if (!desktopSearchReady) {
-    seededKaraokeResult = await resolveQQLegacyDownloadFallback(track);
-    if (seededKaraokeResult?.lyrics?.length) {
-      seededKaraokeCoverageScore = scoreLyricsCoverage(
-        seededKaraokeResult.lyrics,
-        track.durationMs,
-      );
-      if (
-        getLyricsCoverageRatio(seededKaraokeResult.lyrics, track.durationMs) >=
-        EARLY_RETURN_COVERAGE_RATIO
-      ) {
-        return seededKaraokeResult;
-      }
-    } else {
-      seededKaraokeResult = null;
-    }
-  }
-
   const parallelFetch = await fetchQQDirectCandidateLyricsParallel(
-    track,
-    likelyDirectCandidates,
-    accessors,
-    seededKaraokeResult,
+    track, likelyDirectCandidates, accessors, null, operation,
   );
   if (parallelFetch.earlyExit) {
     return parallelFetch.earlyExit;
   }
-  const bestResult = resolveQQDirectAggregatedResults(track, parallelFetch.state);
-
-  if (!bestResult?.lyrics?.length) {
-    const legacyFallback = await resolveQQLegacyDownloadFallback(track);
-    if (legacyFallback?.lyrics?.length) {
-      return legacyFallback;
-    }
-  }
-
-  return bestResult || null;
+  return desktopOnly ? null : resolveQQDirectAggregatedResults(track, parallelFetch.state);
 }
 
-async function fetchFromQQOpenApiMirrorFallback(track) {
-  const songs = [];
-  for (const query of buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS)) {
-    try {
-      const searchData = await fetchJsonFromAnyEndpoint(QQ_SEARCH_ENDPOINTS, {
-        params: { p: 1, n: 60, w: query, format: "json" },
-        timeoutMs: 10_000,
-        headers: {
-          Referer: "https://y.qq.com/",
-          Origin: "https://y.qq.com",
-        },
-      });
-      const searchSongs =
-        searchData?.data?.song?.list || searchData?.data?.list || [];
-      songs.push(...(Array.isArray(searchSongs) ? searchSongs : []));
-    } catch {
-      // Try next query variant.
+async function findQQFallbackLyrics(candidates, probe) {
+  const pool = createRankedProbePool(candidates, QQ_DIRECT_CANDIDATE_PARALLELISM, probe);
+  try {
+    for (let index = 0; index < candidates.length; index++) {
+      const result = await pool.read(index);
+      if (result) return result;
     }
+    return null;
+  } finally {
+    pool.stop();
   }
+}
+
+async function fetchFromQQOpenApiMirrorFallback(track, operation = createQQRequestOperation()) {
+  const songs = await collectQQSongsFromLegacyClientSearch(
+    buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS), operation,
+  );
 
   if (!songs.length) {
     return null;
@@ -7823,7 +7921,7 @@ async function fetchFromQQOpenApiMirrorFallback(track) {
     getSongInterval,
   ).slice(0, 8);
 
-  for (const candidate of likelyFallbackCandidates) {
+  const result = await findQQFallbackLyrics(likelyFallbackCandidates, async candidate => {
     const songMid = getSongMid(candidate.song);
     const title = getSongTitle(candidate.song);
     const artist = getSongArtist(candidate.song);
@@ -7831,11 +7929,11 @@ async function fetchFromQQOpenApiMirrorFallback(track) {
     const candidateDurationMs =
       interval > 0 && interval < 1_000 ? interval * 1000 : interval;
     if (!songMid || candidate.score < MATCH_ACCEPTANCE_THRESHOLD) {
-      continue;
+      return null;
     }
 
     try {
-      const lyricData = await fetchJsonFromAnyEndpoint(QQ_LYRIC_ENDPOINTS, {
+      const lyricData = await operation.anyJson(QQ_LYRIC_ENDPOINTS, {
         params: {
           format: "json",
           nobase64: 1,
@@ -7857,33 +7955,30 @@ async function fetchFromQQOpenApiMirrorFallback(track) {
     } catch {
       // Try next candidate.
     }
-  }
+    return null;
+  });
 
-  return null;
+  return result;
 }
 
-async function fetchFromQQMirror(track) {
+async function fetchFromQQMirror(track, operation = createQQRequestOperation()) {
   const query = `${normalizeText(track.title)} ${normalizeText(track.artist)}`;
   let searchData = null;
   let lastSearchError = null;
-  for (const searchPath of ["/search/quick", "/search"]) {
-    try {
-      searchData = await fetchJsososoWithFallback(
-        searchPath,
-        {
-          params: { key: query },
-          timeoutMs: 12_000,
-        },
-        { attempts: 3, backoffMs: 500 },
-      );
+  const searches = ["/search/quick", "/search"].map(path =>
+    operation.mirror(path, { params: { key: query }, timeoutMs: 12_000 })
+      .then(data => ({ data }), error => ({ error })));
+  for (const search of searches) {
+    const { data, error } = await search;
+    if (!error) {
+      searchData = data;
       break;
-    } catch (error) {
-      lastSearchError = error;
     }
+    lastSearchError = error;
   }
   if (!searchData) {
     // JSOSOSO public mirrors are often unstable; fall back to direct QQ open APIs.
-    const openApiFallback = await fetchFromQQOpenApiMirrorFallback(track);
+    const openApiFallback = await fetchFromQQOpenApiMirrorFallback(track, operation);
     if (openApiFallback) {
       return openApiFallback;
     }
@@ -7936,7 +8031,7 @@ async function fetchFromQQMirror(track) {
     getScore: (candidate) => candidate.score,
   }).slice(0, 6);
 
-  for (const candidate of likelyMirrorCandidates) {
+  const result = await findQQFallbackLyrics(likelyMirrorCandidates, async candidate => {
     const candidateId =
       candidate.song?.id ||
       candidate.song?.songid ||
@@ -7964,10 +8059,10 @@ async function fetchFromQQMirror(track) {
     const candidateDurationMs =
       rawDuration > 0 && rawDuration < 1_000 ? rawDuration * 1000 : rawDuration;
     if (!songmid || candidate.score < MATCH_ACCEPTANCE_THRESHOLD) {
-      continue;
+      return null;
     }
     try {
-      const lyricData = await fetchJsososoWithFallback(
+      const lyricData = await operation.mirror(
         "/lyric",
         {
           params: {
@@ -7977,7 +8072,6 @@ async function fetchFromQQMirror(track) {
           },
           timeoutMs: 12_000,
         },
-        { attempts: 2, backoffMs: 450 },
       );
       const lyricText = extractJsososoLyricText(lyricData);
       const lyrics = parseLrc(lyricText);
@@ -7987,9 +8081,11 @@ async function fetchFromQQMirror(track) {
     } catch {
       // Try next candidate.
     }
-  }
+    return null;
+  });
 
-  const openApiFallback = await fetchFromQQOpenApiMirrorFallback(track);
+  if (result) return result;
+  const openApiFallback = await fetchFromQQOpenApiMirrorFallback(track, operation);
   if (openApiFallback) {
     return openApiFallback;
   }
@@ -7997,63 +8093,56 @@ async function fetchFromQQMirror(track) {
   return null;
 }
 
-async function fetchFromQQMeting(track) {
+async function fetchFromQQMeting(track, operation = createQQRequestOperation()) {
   const query = `${track.title} ${track.artist}`.trim();
   const searchParamVariants = [{ id: query }, { s: query }];
   let candidates = [];
   let lastError = null;
 
-  for (const endpoint of METING_SEARCH_ENDPOINTS) {
-    for (const variant of searchParamVariants) {
-      try {
-        const data = await fetchJson(endpoint, {
-          params: {
-            server: "tencent",
-            type: "search",
-            ...variant,
-          },
-          timeoutMs: 8_000,
-        });
-        const nextCandidates = Array.isArray(data) ? data : [];
-        if (!nextCandidates.length) {
-          continue;
-        }
-        if (nextCandidates.length >= 5) {
-          const maxSimilarity = nextCandidates.reduce(
-            (max, item) =>
-              Math.max(
-                max,
-                scoreCandidate(track, item?.title || "", item?.author || ""),
-              ),
-            -Infinity,
-          );
-          const topTitle = String(nextCandidates[0]?.title || "")
-            .toLowerCase()
-            .trim();
-          const topAuthor = String(nextCandidates[0]?.author || "")
-            .toLowerCase()
-            .trim();
-          const appearsStaticDefault =
-            topTitle === "hello" && topAuthor === "adele";
-          if (
-            appearsStaticDefault &&
-            maxSimilarity < MATCH_ACCEPTANCE_THRESHOLD - 1
-          ) {
-            lastError = new Error(
-              "Meting endpoint returned unrelated static results (stale catalog)",
-            );
-            continue;
-          }
-        }
-        candidates = nextCandidates;
-        break;
-      } catch (error) {
-        lastError = error;
+  const searches = METING_SEARCH_ENDPOINTS.flatMap(endpoint => searchParamVariants.map(variant =>
+    operation.json(endpoint, {
+      params: { server: "tencent", type: "search", ...variant },
+      timeoutMs: 8_000,
+    }).then(data => ({ data }), error => ({ error }))));
+  for (const search of searches) {
+    const { data, error } = await search;
+    if (error) {
+      lastError = error;
+      continue;
+    }
+    const nextCandidates = Array.isArray(data) ? data : [];
+    if (!nextCandidates.length) {
+      continue;
+    }
+    if (nextCandidates.length >= 5) {
+      const maxSimilarity = nextCandidates.reduce(
+        (max, item) =>
+          Math.max(
+            max,
+            scoreCandidate(track, item?.title || "", item?.author || ""),
+          ),
+        -Infinity,
+      );
+      const topTitle = String(nextCandidates[0]?.title || "")
+        .toLowerCase()
+        .trim();
+      const topAuthor = String(nextCandidates[0]?.author || "")
+        .toLowerCase()
+        .trim();
+      const appearsStaticDefault =
+        topTitle === "hello" && topAuthor === "adele";
+      if (
+        appearsStaticDefault &&
+        maxSimilarity < MATCH_ACCEPTANCE_THRESHOLD - 1
+      ) {
+        lastError = new Error(
+          "Meting endpoint returned unrelated static results (stale catalog)",
+        );
+        continue;
       }
     }
-    if (candidates.length) {
-      break;
-    }
+    candidates = nextCandidates;
+    break;
   }
 
   if (!candidates.length) {
@@ -8079,12 +8168,12 @@ async function fetchFromQQMeting(track) {
     getScore: (candidate) => candidate.score,
   }).slice(0, 6);
 
-  for (const candidate of likelyMetingCandidates) {
+  const result = await findQQFallbackLyrics(likelyMetingCandidates, async candidate => {
     if (candidate.score < MATCH_ACCEPTANCE_THRESHOLD || !candidate.item?.lrc) {
-      continue;
+      return null;
     }
     try {
-      const lyricText = await fetchText(candidate.item.lrc, {
+      const lyricText = await operation.text(candidate.item.lrc, {
         timeoutMs: 8_000,
       });
       if (
@@ -8094,7 +8183,7 @@ async function fetchFromQQMeting(track) {
           lyricText,
         )
       ) {
-        continue;
+        return null;
       }
       const lyrics = parseLrc(lyricText);
       if (lyrics.length) {
@@ -8103,6 +8192,33 @@ async function fetchFromQQMeting(track) {
     } catch {
       // Try next candidate.
     }
+    return null;
+  });
+  return result;
+}
+
+async function fetchQQRecordingAliasLyrics(track, options, operation) {
+  const { foldCatalogText, stripFeaturing } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  track = await resolveLyricsTrackMetadata(track, ["isrc", ...lyricsTextMatchFields], options);
+  const aliases = await resolveVerifiedRecordingAliases(track);
+  for (const alias of aliases) {
+    // Only the search and scoring title changes. Verify credits and version
+    // against the original recording before allowing any lyric probe.
+    const queryTrack = { ...track, title: alias.title };
+    const { ranked, accessors } = await searchQQDirectSongPool(queryTrack, (song, accessors) => {
+      const { getSongTitle, getSongArtist, getSongInterval } = accessors;
+      const title = getSongTitle(song);
+      const artists = Array.isArray(song.singer)
+        ? song.singer.map(singer => String(singer?.name || "").trim()).filter(Boolean)
+        : recordingAliasArtistNames(getSongArtist(song));
+      const durationMs = getQqCandidateDurationMs(getSongInterval, song);
+      if (foldCatalogText(stripFeaturing(title)) !== foldCatalogText(alias.title) ||
+          !recordingAliasCandidateMatches(track, song, title, artists, durationMs)) return null;
+      return recordingAliasRowEvidence(song, song, title, artists, durationMs);
+    }, operation);
+    const { earlyExit, state } = await fetchQQDirectCandidateLyricsParallel(queryTrack, ranked.slice(0, MAX_QQ_DIRECT_CANDIDATES), accessors, null, operation);
+    const result = earlyExit || resolveQQDirectAggregatedResults(queryTrack, state);
+    if (result?.lyrics?.length) return result;
   }
   return null;
 }
@@ -8110,18 +8226,28 @@ async function fetchFromQQMeting(track) {
 // QQ's Musicu endpoint, public search endpoint, and public mirrors each have
 // intermittent catalog gaps. Keep the desktop-compatible direct flow first,
 // then try the existing compatible fallbacks before reporting no match.
-async function fetchFromQQ(track) {
-  const fetchers = [fetchFromQQDirect, fetchFromQQMirror, fetchFromQQMeting];
-  for (const fetcher of fetchers) {
-    try {
-      const result = await fetcher(track);
-      if (result?.lyrics?.length) {
-        return result;
-      }
-    } catch {
-      // A provider failure should not prevent the other QQ-compatible paths.
-    }
+async function fetchFromQQ(track, { spotifyAccessToken = "" } = {}) {
+  track = await resolveLyricsTrackMetadata(track, lyricsTextMatchFields, { spotifyAccessToken });
+  if (!track.title?.trim() || !track.artist?.trim()) return null;
+  const operation = createQQRequestOperation();
+  if (trackNeedsFeaturedVariantVerification(track)) {
+    const direct = await fetchFromQQDirect(track, operation, true).catch(() => null);
+    if (direct?.lyrics?.length) return direct;
   }
+  const direct = await fetchFromQQDirect(track, operation).catch(() => null);
+  if (direct?.lyrics?.length) return direct;
+  const alias = await fetchQQRecordingAliasLyrics(track, { spotifyAccessToken }, operation).catch(() => null);
+  if (alias?.lyrics?.length) return alias;
+
+  // These routes are independent. Preserve route preference while the bounded
+  // request queue shares duplicate catalog and lyric requests across them.
+  const fallbacks = [resolveQQLegacyDownloadFallback, fetchFromQQMirror, fetchFromQQMeting]
+    .map(fetcher => fetcher(track, operation).catch(() => null));
+  for (const fallback of fallbacks) {
+    const result = await fallback;
+    if (result?.lyrics?.length) return result;
+  }
+  if (operation.lastRequestError) throw operation.lastRequestError;
   return null;
 }
 
@@ -8152,7 +8278,9 @@ async function previewQQDirectSearchCandidates(track) {
 // This file is evaluated by ../index.js in a shared compatibility context.
 // Keep behavior changes deliberate; most code here was moved verbatim from src/lyricsService.js.
 
-async function fetchFromNetease(track) {
+async function fetchFromNetease(track, { spotifyAccessToken = "" } = {}) {
+  track = await resolveLyricsTrackMetadata(track, lyricsTextMatchFields, { spotifyAccessToken });
+  if (!track.title?.trim() || !track.artist?.trim()) return null;
   const queryVariants = buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS);
   const rawSongs = [];
   await Promise.all(queryVariants.map(async query => {
@@ -8250,7 +8378,7 @@ async function resolveQqReferenceFingerprint(track) {
   }
 }
 
-function createSpicyFetchProfiler() {
+const createSpicyFetchProfiler = typeof __DEV__ !== "undefined" && __DEV__ ? function createSpicyFetchProfiler() {
   const enabled = ["1", "true", "yes", "on"].includes(
     String(process.env.SPICY_PROFILE || "").trim().toLowerCase(),
   );
@@ -8286,13 +8414,21 @@ function createSpicyFetchProfiler() {
       return summary;
     },
   };
+} : null;
+
+function createSpicyNoMatch(stage) {
+  const error = createSourceStageNoMatchError("spicy", stage);
+  error.sourceFailureKind = "permanent-no-match";
+  error.sourceFailureSource = "spicy-lyrics";
+  return error;
 }
 
 async function fetchFromSpicyLyrics(
   track,
   { spicyLyricsPublishableKey = process.env.SPICY_LYRICS_PUBLISHABLE_KEY || "" } = {},
 ) {
-  const profile = createSpicyFetchProfiler();
+  track = await resolveLyricsTrackMetadata(track, ["spotifyTrackId"]);
+  const profile = typeof __DEV__ !== "undefined" && __DEV__ ? createSpicyFetchProfiler?.() : null;
   const publishableKey = spicyLyricsPublishableKey;
 
   const directSpotifyId = String(track?.spotifyTrackId || "").trim();
@@ -8300,20 +8436,20 @@ async function fetchFromSpicyLyrics(
   let idResolvePath = directSpotifyId ? "direct-spotify-track-id" : "unknown";
   if (directSpotifyId) {
     spotifyTrackIds = [directSpotifyId];
-    profile.mark("2-spotify-id-resolve", {
+    if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark("2-spotify-id-resolve", {
       path: idResolvePath,
       candidateCount: spotifyTrackIds.length,
     });
   } else {
-    profile.mark("2-spotify-id-resolve", {
+    if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark("2-spotify-id-resolve", {
       path: "missing-spotify-track-id",
       candidateCount: 0,
     });
-    profile.finish({ ok: false, failedStep: "2-spotify-id-resolve" });
-    throw createSourceStageNoMatchError("spicy", "spotify-track-lookup");
+    if (typeof __DEV__ !== "undefined" && __DEV__) profile?.finish({ ok: false, failedStep: "2-spotify-id-resolve" });
+    throw createSpicyNoMatch("spotify-track-lookup");
   }
 
-  spicyDebugLog("Spicy source candidate Spotify IDs", {
+  if (typeof __DEV__ !== "undefined" && __DEV__) spicyDebugLog?.("Spicy source candidate Spotify IDs", {
     directSpotifyId,
     spotifyTrackIds,
   });
@@ -8341,27 +8477,24 @@ async function fetchFromSpicyLyrics(
       continue;
     }
     if (!spicyLyricsData) {
-      lastNoMatchError = createSourceStageNoMatchError("spicy", "backend");
+      lastNoMatchError = createSpicyNoMatch("backend");
       continue;
     }
 
-    const parseStartedAt = Date.now();
+    const parseStartedAt = typeof __DEV__ !== "undefined" && __DEV__ ? Date.now() : 0;
     const sourceLabel = getSpicySourceLabel(
       spicyLyricsData,
       track?.durationMs || 0,
     );
 
     const lyrics = parseSpicyLyrics(spicyLyricsData, track?.durationMs || 0);
-    profile.mark(`4-parse-lyrics#${candidateIndex + 1}`, {
+    if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark(`4-parse-lyrics#${candidateIndex + 1}`, {
       spotifyTrackId,
       lineCount: lyrics.length,
       elapsedMs: Date.now() - parseStartedAt,
     });
     if (!lyrics.length) {
-      lastNoMatchError = createSourceStageNoMatchError(
-        "spicy",
-        "payload-parse",
-      );
+      lastHardError = createSourceStageError("spicy", "payload-parse", new Error("No parseable lyrics"));
       continue;
     }
     const songwriters = extractSpicySongwriters(spicyLyricsData);
@@ -8370,20 +8503,38 @@ async function fetchFromSpicyLyrics(
       track,
       spicyMetadata.titles,
     );
-    const variantStartedAt = Date.now();
+    const { compareAuthoritativeIdentity } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+    const spicyIdentity = {
+      isrc: String(spicyLyricsData?.ids?.isrc || "").trim(),
+      spotifyTrackId,
+    };
+    const identityComparison = compareAuthoritativeIdentity(track, spicyIdentity);
+    const identityMatched = identityComparison === true;
+    if (identityComparison === false) {
+      if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
+        spotifyTrackId,
+        declaredTitleMatch,
+        mismatch: true,
+        identityConflict: true,
+      });
+      lastNoMatchError = createSpicyNoMatch("identity-conflict");
+      continue;
+    }
+    const variantStartedAt = typeof __DEV__ !== "undefined" && __DEV__ ? Date.now() : 0;
     if (
       featuredVariantLyricsMismatch(track, lyrics, {
         source: "spicy",
         spicyDeclaredTitles: spicyMetadata.titles,
+        candidateIdentity: spicyIdentity,
       })
     ) {
-      profile.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
+      if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
         spotifyTrackId,
         declaredTitleMatch,
         mismatch: true,
         elapsedMs: Date.now() - variantStartedAt,
       });
-      spicyDebugLog("Spicy source rejected feat/variant lyrics mismatch", {
+      if (typeof __DEV__ !== "undefined" && __DEV__) spicyDebugLog?.("Spicy source rejected feat/variant lyrics mismatch", {
         spotifyTrackId,
         title: String(track?.title || ""),
         spicyVariantTitles: spicyMetadata.titles,
@@ -8392,13 +8543,10 @@ async function fetchFromSpicyLyrics(
           160,
         ),
       });
-      lastNoMatchError = createSourceStageNoMatchError(
-        "spicy",
-        "featured-variant-mismatch",
-      );
+      lastNoMatchError = createSpicyNoMatch("featured-variant-mismatch");
       continue;
     }
-    profile.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
+    if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
       spotifyTrackId,
       declaredTitleMatch,
       mismatch: false,
@@ -8406,12 +8554,13 @@ async function fetchFromSpicyLyrics(
     });
     let qqReferenceFingerprint = "";
     if (
+      !identityMatched &&
       shouldUseQqFingerprintForSpicyVariantCheck(track) &&
       declaredTitleMatch !== true
     ) {
-      const qqStartedAt = Date.now();
+      const qqStartedAt = typeof __DEV__ !== "undefined" && __DEV__ ? Date.now() : 0;
       qqReferenceFingerprint = await getQqReferenceFingerprintLazy();
-      profile.mark(`6-qq-fingerprint#${candidateIndex + 1}`, {
+      if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark(`6-qq-fingerprint#${candidateIndex + 1}`, {
         spotifyTrackId,
         ran: true,
         hasFingerprint: Boolean(qqReferenceFingerprint),
@@ -8424,7 +8573,7 @@ async function fetchFromSpicyLyrics(
           buildLyricsContentFingerprint(lyrics, track),
         )
       ) {
-        spicyDebugLog("Spicy source rejected QQ fingerprint mismatch", {
+        if (typeof __DEV__ !== "undefined" && __DEV__) spicyDebugLog?.("Spicy source rejected QQ fingerprint mismatch", {
           spotifyTrackId,
           title: String(track?.title || ""),
           qqReferenceFingerprintPreview: String(qqReferenceFingerprint || "").slice(
@@ -8436,14 +8585,11 @@ async function fetchFromSpicyLyrics(
             track,
           ).slice(0, 160),
         });
-        lastNoMatchError = createSourceStageNoMatchError(
-          "spicy",
-          "featured-variant-mismatch",
-        );
+        lastNoMatchError = createSpicyNoMatch("featured-variant-mismatch");
         continue;
       }
     } else {
-      profile.mark(`6-qq-fingerprint#${candidateIndex + 1}`, {
+      if (typeof __DEV__ !== "undefined" && __DEV__) profile?.mark(`6-qq-fingerprint#${candidateIndex + 1}`, {
         spotifyTrackId,
         ran: false,
         skippedReason:
@@ -8454,10 +8600,19 @@ async function fetchFromSpicyLyrics(
     }
 
     const fetchedAt = Date.now();
+    const spicyOrigin = spicyLyricsData.kinesyncSpicyOrigin || {
+      provider: "Spicy Lyrics",
+      source: "spicy-lyrics-api",
+      host: "api.spicylyrics.org",
+      url: `${SPICY_LYRICS_API_URL}/v1/lyrics/${spotifyTrackId}`,
+      spotifyTrackId,
+      isrc: String(spicyLyricsData?.ids?.isrc || "").trim(),
+    };
     const candidate = {
       lyrics,
       source: sourceLabel,
       metadata: {
+        fetchOrigin: { ...spicyOrigin },
         spicyApi: { fetchedAt, expiresAt: fetchedAt + 30 * 24 * 60 * 60 * 1000 },
         ...(songwriters.length ? { credits: { songwriters } } : {}),
         ...(spicyMetadata.attribution
@@ -8474,7 +8629,7 @@ async function fetchFromSpicyLyrics(
     if (!Object.keys(candidate.metadata).length) {
       candidate.metadata = undefined;
     }
-    spicyDebugLog("Spicy source parsed candidate", {
+    if (typeof __DEV__ !== "undefined" && __DEV__) spicyDebugLog?.("Spicy source parsed candidate", {
       spotifyTrackId,
       source: candidate.source,
       lineCount: Array.isArray(candidate.lyrics) ? candidate.lyrics.length : 0,
@@ -8504,7 +8659,7 @@ async function fetchFromSpicyLyrics(
   }
 
   if (bestResult?.lyrics?.length) {
-    profile.finish({
+    if (typeof __DEV__ !== "undefined" && __DEV__) profile?.finish({
       ok: true,
       source: bestResult.source,
       lineCount: bestResult.lyrics.length,
@@ -8513,7 +8668,7 @@ async function fetchFromSpicyLyrics(
     });
     return bestResult;
   }
-  profile.finish({
+  if (typeof __DEV__ !== "undefined" && __DEV__) profile?.finish({
     ok: false,
     idResolvePath,
     candidateCount: spotifyTrackIds.length,
@@ -8526,16 +8681,86 @@ async function fetchFromSpicyLyrics(
   if (lastNoMatchError) {
     throw lastNoMatchError;
   }
-  throw createSourceStageNoMatchError("spicy", "backend");
+  throw createSpicyNoMatch("backend");
 }
 
-async function fetchFromLrcLib(track) {
-  const endpoints = [
-    { url: "https://lrclib.net/api/search", mode: "search" },
-    { url: "https://www.lrclib.net/api/search", mode: "search" },
-    { url: "https://lrclib.net/api/get", mode: "get" },
-    { url: "https://www.lrclib.net/api/get", mode: "get" },
-  ];
+function parseLyricsFile(text) {
+  // Bound the source and expanded line text in UTF-16 code units.
+  const maxTextLength = 1024 * 1024;
+  if (typeof text !== "string" || text.length > maxTextLength || !text.trim()) return null;
+
+  let document;
+  try {
+    const { load, CORE_SCHEMA } = require("js-yaml");
+    document = load(text, { schema: CORE_SCHEMA, maxDepth: 32, maxTotalMergeKeys: 0 });
+  } catch {
+    return null;
+  }
+
+  // Inspect only the supported record shape. Collection aliases in scalar
+  // fields and recursive or unsupported structures fail these shape checks.
+  const isMapping = value => value && typeof value === "object" && !Array.isArray(value);
+  const hasOnlyKeys = (value, keys) => isMapping(value) &&
+    Object.keys(value).every(key => keys.includes(key));
+  const isTime = value => Number.isFinite(value) && value >= 0;
+  if (!hasOnlyKeys(document, ["version", "metadata", "lines", "plain"]) ||
+      document.version !== "1.0" ||
+      (document.plain !== undefined && typeof document.plain !== "string") ||
+      (document.metadata !== undefined && (!isMapping(document.metadata) ||
+        Object.values(document.metadata).some(value => value !== null && typeof value === "object"))) ||
+      !Array.isArray(document.lines) || !document.lines.length || document.lines.length > 4000) {
+    return null;
+  }
+
+  const lyrics = [];
+  let previousLineStart = 0;
+  let wordCount = 0;
+  let textLength = 0;
+  let hasFinerTiming = false;
+  for (const line of document.lines) {
+    if (!hasOnlyKeys(line, ["text", "start_ms", "end_ms", "words"])) return null;
+    const { text: lineText, start_ms: lineStartTime, end_ms: lineEndTime, words } = line;
+    if (typeof lineText !== "string") return null;
+    textLength += lineText.length;
+    if (textLength > maxTextLength || !lineText.trim() ||
+        !isTime(lineStartTime) || lineStartTime < previousLineStart ||
+        !isTime(lineEndTime) || lineEndTime <= lineStartTime ||
+        !Array.isArray(words) || !words.length) {
+      return null;
+    }
+    wordCount += words.length;
+    if (wordCount > 20000) return null;
+
+    const syllables = [];
+    let offset = 0;
+    let previousEnd = lineStartTime;
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index];
+      if (!hasOnlyKeys(word, ["text", "start_ms", "end_ms"]) ||
+          typeof word.text !== "string" || !word.text.length ||
+          !lineText.startsWith(word.text, offset) || !word.text.trim() ||
+          !isTime(word.start_ms) || word.start_ms < previousEnd) {
+        return null;
+      }
+      const endTime = word.end_ms === undefined
+        ? (index + 1 < words.length ? words[index + 1]?.start_ms : lineEndTime)
+        : word.end_ms;
+      if (!isTime(endTime) || endTime <= word.start_ms || endTime > lineEndTime) return null;
+      syllables.push({ text: word.text, startTime: word.start_ms, endTime });
+      hasFinerTiming ||= word.start_ms !== lineStartTime || endTime !== lineEndTime;
+      previousEnd = endTime;
+      offset += word.text.length;
+    }
+    if (offset !== lineText.length) return null;
+    previousLineStart = lineStartTime;
+    lyrics.push({ lineStartTime, lineEndTime, syllables });
+  }
+  return hasFinerTiming ? lyrics : null;
+}
+
+async function fetchFromLrcLib(track, { spotifyAccessToken = "" } = {}) {
+  track = await resolveLyricsTrackMetadata(track, lyricsTextMatchFields, { spotifyAccessToken });
+  if (!track.title?.trim() || !track.artist?.trim()) return null;
   const rawTitle = String(track?.title || "").trim();
   const rawArtist = String(track?.artist || "").trim();
   const titleWithoutCommonSuffix = rawTitle
@@ -8616,119 +8841,98 @@ async function fetchFromLrcLib(track) {
     }
   }
 
+  for (const title of titleVariants) queryVariants.push({ q: title });
+
   const candidates = [];
   const seenCandidates = new Set();
   let lastError = null;
-  let sawSuccessfulResponse = false;
-  let sawNotFoundResponse = false;
 
-  for (const endpoint of endpoints) {
-    for (const params of queryVariants) {
-      try {
-        const payload = await fetchJsonWithRetry(
-          endpoint.url,
-          {
-            params,
-            timeoutMs: 12_000,
-            headers: {
-              Accept: "application/json",
-              "User-Agent":
-                "KineSyncDesktopBridge/1.0 (+https://github.com)",
-            },
-          },
-          { attempts: 3, backoffMs: 500 },
-        );
-        sawSuccessfulResponse = true;
-        const batch =
-          endpoint.mode === "get" ? (payload ? [payload] : []) : payload;
-        for (const item of Array.isArray(batch) ? batch : []) {
-          const key = `${String(item?.id || "")}|${normalizeText(
-            item?.trackName || item?.name || "",
-          )}|${normalizeText(item?.artistName || "")}|${String(
-            item?.durationMs || item?.duration || "",
-          )}`;
-          if (!key || seenCandidates.has(key)) {
-            continue;
-          }
-          seenCandidates.add(key);
-          candidates.push(item);
-        }
-      } catch (error) {
-        const message = String(error?.message || "").toLowerCase();
-        if (message.includes("http 404")) {
-          sawNotFoundResponse = true;
-          continue;
-        }
-        lastError = error;
-      }
+  const { recordingIdentityMatches } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const candidateDurationMs = item => Number(item?.durationMs || Number(item?.duration) * 1000);
+  const matchesRecording = item => recordingIdentityMatches(
+    track, item?.trackName || item?.name, item?.artistName, candidateDurationMs(item),
+  );
+  const matchedTrack = item => ({
+    id: item.id, title: item.trackName || item.name, artist: item.artistName,
+    durationMs: candidateDurationMs(item),
+  });
+  const requests = ["search", "get"].flatMap(mode => queryVariants
+    .filter(query => mode === "search" || (query.track_name && query.artist_name))
+    .map(query => ({ mode, query })));
+  async function lookup({ mode, query }) {
+    const params = mode === "get" && track.durationMs > 0
+      ? { ...query, duration: track.durationMs / 1000 } : query;
+    try {
+      const payload = await fetchJsonWithRetry(
+        `https://lrclib.net/api/${mode}`,
+        { params, timeoutMs: 8_000, headers: {
+          Accept: "application/json",
+          "User-Agent": "KineSyncDesktopBridge/1.0 (+https://github.com)",
+        } },
+        { attempts: 1 },
+      );
+      return mode === "get" ? (payload ? [payload] : []) : Array.isArray(payload) ? payload : [];
+    } catch (error) {
+      if (!/^HTTP 404\b/i.test(String(error?.message))) lastError = error;
+      return [];
     }
   }
-
-  if (
-    !candidates.length &&
-    !sawSuccessfulResponse &&
-    !sawNotFoundResponse &&
-    lastError
-  ) {
-    throw lastError || new Error("Failed to reach LrcLib API");
+  function addCandidates(batch) {
+    for (const item of batch) {
+      if (!item || typeof item !== "object") continue;
+      const key = `${String(item.id || "")}|${normalizeText(item.trackName || item.name || "")}|${normalizeText(item.artistName || "")}|${String(item.durationMs || item.duration || "")}`;
+      if (seenCandidates.has(key)) continue;
+      seenCandidates.add(key);
+      candidates.push(item);
+    }
   }
+  // Keep canonical search-before-get order for deduplication and ranking,
+  // regardless of which requests finish first.
+  const batches = await mapWithConcurrency(requests, 4, lookup);
+  batches.forEach(addCandidates);
 
-  const ranked = candidates
-    .map((item) => ({
-      item,
-      score: scoreCandidate(
-        track,
-        item?.trackName || item?.name || "",
-        item?.artistName || "",
-      ),
-    }))
-    .sort((a, b) => b.score - a.score);
-
-  if (!ranked.length) {
-    return null;
-  }
-
+  const identityMatches = candidates.filter(matchesRecording).map(item => ({
+    item,
+    delta: Math.abs(Number(track.durationMs || 0) - candidateDurationMs(item)),
+  })).sort((a, b) => Number(!a.item.syncedLyrics) - Number(!b.item.syncedLyrics) ||
+    a.delta - b.delta || Number(a.item.id) - Number(b.item.id));
+  const ranked = candidates.map((item) => ({
+    item,
+    score: scoreCandidate(track, item?.trackName || item?.name || "", item?.artistName || ""),
+  })).sort((a, b) => b.score - a.score);
   const lrclibMinScore = Math.max(3.5, MATCH_ACCEPTANCE_THRESHOLD - 1);
-  const likelyLrcLibCandidates = ranked
-    .filter(
-      (candidate) =>
-        candidate.score >= lrclibMinScore &&
-        isLikelySameTrack(
-          track,
-          candidate.item?.trackName || candidate.item?.name || "",
-          candidate.item?.artistName || "",
-          (() => {
-            const raw = Number(
-              candidate.item?.durationMs || candidate.item?.duration || 0,
-            );
-            if (!Number.isFinite(raw) || raw <= 0) {
-              return 0;
-            }
-            return raw < 10_000 ? raw * 1000 : raw;
-          })(),
-        ),
-    )
-    .slice(0, 8);
+  const scoredFallback = ranked.filter((candidate) =>
+    candidate.score >= lrclibMinScore &&
+    isLikelySameTrack(track, candidate.item?.trackName || candidate.item?.name || "",
+      candidate.item?.artistName || "", candidateDurationMs(candidate.item)),
+  ).slice(0, 8);
 
-  for (const candidate of likelyLrcLibCandidates) {
-    if (
-      candidate.item?.instrumental === true ||
-      String(candidate.item?.instrumental || "").toLowerCase() === "true"
-    ) {
-      return {
-        lyrics: [],
-        source: "lrclib-instrumental",
-        metadata: { instrumental: true },
-      };
+  const likelyLrcLibCandidates = identityMatches.length ? identityMatches : scoredFallback;
+  for (const { item } of likelyLrcLibCandidates) {
+    if (item.instrumental === true || String(item.instrumental || "").toLowerCase() === "true") {
+      return { lyrics: [], source: "lrclib-instrumental", metadata: { instrumental: true } };
     }
-    if (!candidate.item?.syncedLyrics) {
-      continue;
-    }
-    const lyrics = parseLrc(candidate.item.syncedLyrics);
+    const wordLyrics = item.hasWordSync === true ? parseLyricsFile(item.lyricsfile) : null;
+    const lyrics = wordLyrics || (item.syncedLyrics ? parseLrc(item.syncedLyrics) : []);
     if (lyrics.length) {
-      return { lyrics, source: "lrclib-fallback" };
+      return { lyrics, source: wordLyrics ? "lrclib-word" : "lrclib-fallback", metadata: { matchedTrack: matchedTrack(item) } };
     }
   }
+  // Plain lyrics are a last-resort candidate. They stay untimed so callers can
+  // keep looking for a timed result and never pass them to a timed renderer.
+  for (const entry of likelyLrcLibCandidates) {
+    const item = entry.item || entry;
+    const plain = String(item?.plainLyrics || "").trim();
+    if (!plain) continue;
+    const lines = plain.split(/\r?\n/).map(text => text.trim()).filter(Boolean)
+      .map(text => ({ lineStartTime: 0, lineEndTime: 0,
+        syllables: [{ text, startTime: 0, endTime: 0 }] }));
+    if (lines.length) {
+      return { lyrics: lines, source: "lrclib-plain", metadata: { untimed: true,
+        matchedTrack: { id: item.id, title: item.trackName || item.name, artist: item.artistName, durationMs: candidateDurationMs(item) } } };
+    }
+  }
+  if (lastError) throw lastError;
   return null;
 }
 
@@ -8793,8 +8997,237 @@ const KUGOU_LYRIC_DOWNLOAD_ENDPOINTS = [
 ];
 const MAX_KUGOU_CANDIDATES = 8;
 const KUGOU_MAX_QUERY_VARIANTS = 6;
+// Raw, enriched, and verified-alias variants share the recording's catalog.
+const KUGOU_MAX_SHARED_CATALOG_QUERIES = 3 * KUGOU_MAX_QUERY_VARIANTS + 1;
 const KUGOU_ARTIST_LISTING_SPLIT = /[、，/;&|]+/u;
 const KUGOU_HANGUL_TEXT_RE = /[\uac00-\ud7a3\u3130-\u318f]/u;
+
+const KUGOU_ISRC_CACHE_MAX_SIZE = 256;
+const KUGOU_ISRC_CACHE_TTL_MS = 60 * 60 * 1000;
+const KUGOU_ISRC_TIMEOUT_MS = 2_500;
+const KUGOU_TRACK_ISRC_TIMEOUT_MS = 2_000;
+const KUGOU_ISRC_RE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
+
+const kugouIsrcCache = new Map();
+const kugouIsrcInFlight = new Map();
+
+function isValidIsrc(value) {
+  const isrc = String(value || "").replace(/[-\s]/g, "").toUpperCase();
+  return KUGOU_ISRC_RE.test(isrc) ? isrc : "";
+}
+
+function getCachedIsrcNativeTitle(isrc) {
+  const entry = kugouIsrcCache.get(isrc);
+  if (!entry) {
+    return undefined;
+  }
+  if (Date.now() - entry.timestamp > KUGOU_ISRC_CACHE_TTL_MS) {
+    kugouIsrcCache.delete(isrc);
+    return undefined;
+  }
+  return entry.value;
+}
+
+function setCachedIsrcNativeTitle(isrc, value) {
+  if (kugouIsrcCache.size >= KUGOU_ISRC_CACHE_MAX_SIZE) {
+    const oldestKey = kugouIsrcCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      kugouIsrcCache.delete(oldestKey);
+    }
+  }
+  kugouIsrcCache.set(isrc, { value, timestamp: Date.now() });
+}
+
+async function fetchDeezerIsrcTrack(isrc, timeoutMs) {
+  try {
+    const payload = await fetchJson(
+      `https://api.deezer.com/track/isrc:${encodeURIComponent(isrc)}`,
+      { timeoutMs },
+    );
+    if (payload && !payload.error) {
+      const title = String(payload.title || payload.title_short || "").trim();
+      if (title) {
+        return title;
+      }
+    }
+  } catch {
+    // Tolerant failure and fall back to MusicBrainz
+  }
+  return null;
+}
+
+async function fetchMusicBrainzIsrcRecording(isrc, timeoutMs) {
+  try {
+    const payload = await fetchJson(
+      `https://musicbrainz.org/ws/2/isrc/${encodeURIComponent(isrc)}`,
+      {
+        params: {
+          fmt: "json",
+        },
+        timeoutMs,
+      },
+    );
+    const topLevelIsrc = isValidIsrc(payload?.isrc);
+    if (!topLevelIsrc || topLevelIsrc !== isrc) {
+      return null;
+    }
+    const recordings = Array.isArray(payload?.recordings)
+      ? payload.recordings
+      : [];
+    for (const rec of recordings) {
+      if (!rec || typeof rec !== "object") continue;
+      const title = String(rec.title || "").trim();
+      if (!title) continue;
+      if (Array.isArray(rec.isrcs) && rec.isrcs.length > 0) {
+        const hasMatchingIsrc = rec.isrcs.some(
+          (entry) =>
+            isValidIsrc(
+              typeof entry === "object" && entry !== null ? entry.isrc : entry,
+            ) === isrc,
+        );
+        if (!hasMatchingIsrc) {
+          continue;
+        }
+      }
+      return title;
+    }
+  } catch {
+    // Tolerant failure
+  }
+  return null;
+}
+
+async function resolveIsrcNativeTitle(
+  rawIsrc,
+  { timeoutMs = KUGOU_ISRC_TIMEOUT_MS } = {},
+) {
+  const isrc = isValidIsrc(rawIsrc);
+  if (!isrc) {
+    return null;
+  }
+  const cached = getCachedIsrcNativeTitle(isrc);
+  if (cached !== undefined) {
+    return cached;
+  }
+  if (kugouIsrcInFlight.has(isrc)) {
+    return kugouIsrcInFlight.get(isrc);
+  }
+
+  let timerId = null;
+  let timedOut = false;
+  let racedPromise = null;
+
+  const deadlinePromise = new Promise((resolve) => {
+    timerId = setTimeout(() => {
+      timedOut = true;
+      if (kugouIsrcInFlight.get(isrc) === racedPromise) {
+        kugouIsrcInFlight.delete(isrc);
+      }
+      kugouIsrcCache.delete(isrc);
+      resolve(null);
+    }, timeoutMs);
+  });
+
+  const workPromise = (async () => {
+    const startTime = Date.now();
+    try {
+      const deezerBudget = Math.max(1, timeoutMs - (Date.now() - startTime));
+      let title = await fetchDeezerIsrcTrack(isrc, deezerBudget);
+      if (!title && !timedOut) {
+        const remaining = timeoutMs - (Date.now() - startTime);
+        if (remaining > 20) {
+          title = await fetchMusicBrainzIsrcRecording(isrc, remaining);
+        }
+      }
+      if (timedOut) {
+        return null;
+      }
+      const result = title || null;
+      setCachedIsrcNativeTitle(isrc, result);
+      return result;
+    } catch {
+      if (!timedOut) {
+        setCachedIsrcNativeTitle(isrc, null);
+      }
+      return null;
+    } finally {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (kugouIsrcInFlight.get(isrc) === racedPromise) {
+        kugouIsrcInFlight.delete(isrc);
+      }
+    }
+  })();
+
+  racedPromise = Promise.race([workPromise, deadlinePromise]);
+  kugouIsrcInFlight.set(isrc, racedPromise);
+  return racedPromise;
+}
+
+const KUGOU_EXPLICIT_VERSION_PATTERNS = [
+  { key: "live", re: /\b(?:live|concert|first\s*take|unplugged)\b|现场|現場/i },
+  { key: "remix", re: /\b(?:remix|mix|club\s*edit)\b|重混|混音/i },
+  { key: "acoustic", re: /\bacoustic\b|原声|不插电/i },
+  { key: "instrumental", re: /\b(?:instrumental|karaoke|inst)\b|伴奏/i },
+  { key: "sped_up", re: /\bsped\s*up\b/i },
+  { key: "slowed", re: /\bslowed\b/i },
+  { key: "demo", re: /\bdemo\b/i },
+];
+
+function extractExplicitVersionAnnotations(title) {
+  const str = String(title || "").trim();
+  if (!str) return [];
+  const annotations = [];
+
+  const bracketMatches =
+    str.match(/\(([^)]*)\)|\[[^\]]*\]|\{[^}]*\}/g) || [];
+  for (const match of bracketMatches) {
+    const inner = match.slice(1, -1).trim();
+    if (inner) {
+      annotations.push(inner);
+    }
+  }
+
+  const dashMatch = str.match(/\s+[-–—]\s+([^-–—]+)$/);
+  if (dashMatch?.[1]) {
+    annotations.push(dashMatch[1].trim());
+  }
+
+  return annotations;
+}
+
+function extractExplicitVersionKeys(title) {
+  const annotations = extractExplicitVersionAnnotations(title);
+  const keys = new Set();
+  for (const annotation of annotations) {
+    const norm = normalizeText(annotation);
+    for (const { key, re } of KUGOU_EXPLICIT_VERSION_PATTERNS) {
+      if (re.test(norm)) {
+        keys.add(key);
+      }
+    }
+  }
+  return keys;
+}
+
+function hasRecordingVersionMismatch(trackTitle, candidateTitle) {
+  if (hasLanguageVariantMismatch(trackTitle, candidateTitle)) {
+    return true;
+  }
+  const trackKeys = extractExplicitVersionKeys(trackTitle);
+  const candidateKeys = extractExplicitVersionKeys(candidateTitle);
+  if (trackKeys.size !== candidateKeys.size) {
+    return true;
+  }
+  for (const key of trackKeys) {
+    if (!candidateKeys.has(key)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function normalizeKugouCatalogText(input) {
   return String(input || "").normalize("NFC");
@@ -8842,17 +9275,47 @@ function kugouListingIncludesPrimaryArtist(trackArtist, candidateArtist) {
   });
 }
 
-function kugouTitleMatchesTrack(track, candidateTitle) {
+function kugouTitleMatchesTrack(track, candidateTitle, nativeTitle = null) {
   if (titleCoreMatchesQuery(track, candidateTitle)) {
     return true;
   }
   const trackCore = normalizeCoreTitle(track?.title || "");
-  if (!trackCore) {
-    return false;
+  if (trackCore) {
+    for (const segment of extractBracketedTitleSegments(candidateTitle)) {
+      if (normalizeCoreTitle(segment) === trackCore) {
+        return true;
+      }
+    }
   }
-  for (const segment of extractBracketedTitleSegments(candidateTitle)) {
-    if (normalizeCoreTitle(segment) === trackCore) {
-      return true;
+  const rawNative = nativeTitle || track?.nativeTitle || null;
+  const effectiveNativeTitle =
+    rawNative && !hasRecordingVersionMismatch(track?.title, rawNative)
+      ? rawNative
+      : null;
+  if (effectiveNativeTitle) {
+    const nativeCore = normalizeCoreTitle(effectiveNativeTitle);
+    const candidateCore = normalizeCoreTitle(
+      normalizeKugouCatalogText(candidateTitle),
+    );
+    if (nativeCore && candidateCore) {
+      if (
+        nativeCore === candidateCore ||
+        hasWholeTextContainment(nativeCore, candidateCore) ||
+        hasWholeTextContainment(candidateCore, nativeCore) ||
+        overlapRatio(tokens(nativeCore), tokens(candidateCore)) >= 0.62
+      ) {
+        return true;
+      }
+      for (const segment of extractBracketedTitleSegments(candidateTitle)) {
+        const segCore = normalizeCoreTitle(segment);
+        if (
+          segCore === nativeCore ||
+          hasWholeTextContainment(segCore, nativeCore) ||
+          hasWholeTextContainment(nativeCore, segCore)
+        ) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -8863,12 +9326,25 @@ function isLikelySameKugouTrack(
   title,
   artist,
   durationMs = 0,
-  { titleLinked = false } = {},
+  { titleLinked = false, nativeTitle = null } = {},
 ) {
+  if (hasRecordingVersionMismatch(track?.title, title)) {
+    return false;
+  }
+
+  const rawNative = nativeTitle || track?.nativeTitle || null;
+  const effectiveNativeTitle =
+    rawNative && !hasRecordingVersionMismatch(track?.title, rawNative)
+      ? rawNative
+      : null;
+
   if (isLikelySameTrack(track, title, artist, durationMs)) {
     return true;
   }
-  if (!titleLinked && !kugouTitleMatchesTrack(track, title)) {
+  if (
+    !titleLinked &&
+    !kugouTitleMatchesTrack(track, title, effectiveNativeTitle)
+  ) {
     return false;
   }
   if (!kugouListingIncludesPrimaryArtist(track.artist, artist)) {
@@ -8880,6 +9356,9 @@ function isLikelySameKugouTrack(
 
   const trackCore = normalizeCoreTitle(track?.title || "");
   const candidateCore = normalizeCoreTitle(normalizeKugouCatalogText(title));
+  const nativeCore = effectiveNativeTitle
+    ? normalizeCoreTitle(effectiveNativeTitle)
+    : "";
   const durationDelta =
     track.durationMs > 0 && durationMs > 0
       ? Math.abs(durationMs - track.durationMs)
@@ -8887,12 +9366,21 @@ function isLikelySameKugouTrack(
   const coArtistListing =
     kugouListingIncludesPrimaryArtist(track.artist, artist) &&
     splitKugouArtistNames(artist).length > 1;
-  const exactTitleMatch =
+
+  const exactOriginalTitleMatch =
     Boolean(trackCore) &&
     (trackCore === candidateCore ||
       extractBracketedTitleSegments(title).some(
         (segment) => normalizeCoreTitle(segment) === trackCore,
       ));
+
+  const nativeAliasMatch =
+    Boolean(nativeCore) &&
+    (nativeCore === candidateCore ||
+      extractBracketedTitleSegments(title).some(
+        (segment) => normalizeCoreTitle(segment) === nativeCore,
+      ));
+
   const hangulTitleLinked =
     titleLinked &&
     Boolean(trackCore) &&
@@ -8902,12 +9390,16 @@ function isLikelySameKugouTrack(
     containsHangulText(candidateCore);
   const hasDurationComparison = track.durationMs > 0 && durationMs > 0;
 
-  if (coArtistListing && exactTitleMatch) {
+  if (coArtistListing && exactOriginalTitleMatch) {
     const tolerance = needsExactShortTextMatch(trackCore) ? 6_000 : 12_000;
     return !hasDurationComparison || durationDelta <= tolerance;
   }
-  if (hangulTitleLinked || exactTitleMatch) {
+  if (hangulTitleLinked || exactOriginalTitleMatch) {
     const tolerance = needsExactShortTextMatch(trackCore) ? 45_000 : 25_000;
+    return !hasDurationComparison || durationDelta <= tolerance;
+  }
+  if (nativeAliasMatch) {
+    const tolerance = needsExactShortTextMatch(trackCore) ? 6_000 : 12_000;
     return !hasDurationComparison || durationDelta <= tolerance;
   }
   return false;
@@ -8943,12 +9435,35 @@ async function collectKugouTitleLinkedKeys(track, searchSongs = searchKugouSongs
   }
 }
 
-function buildKugouQueryVariants(track) {
+function buildKugouQueryVariants(track, nativeTitle = null) {
   const rawTitle = String(track?.title || "").trim();
   const artistPrimary = getSpotifyPrimaryArtist(track?.artist || "");
   const rawArtist = String(track?.artist || "").trim();
   const titleCore = normalizeCoreTitle(rawTitle);
+  const rawNative = nativeTitle || track?.nativeTitle || null;
+  const effectiveNativeTitle =
+    rawNative && !hasRecordingVersionMismatch(track?.title, rawNative)
+      ? rawNative
+      : null;
   const prioritized = [];
+
+  if (effectiveNativeTitle) {
+    const cleanNative = String(effectiveNativeTitle).trim();
+    if (cleanNative) {
+      if (artistPrimary) {
+        prioritized.push(`${cleanNative} ${artistPrimary}`.trim());
+      }
+      prioritized.push(cleanNative);
+      const nativeCore = normalizeCoreTitle(cleanNative);
+      if (nativeCore && nativeCore !== cleanNative) {
+        if (artistPrimary) {
+          prioritized.push(`${nativeCore} ${artistPrimary}`.trim());
+        }
+        prioritized.push(nativeCore);
+      }
+    }
+  }
+
   if (artistPrimary && rawTitle) {
     prioritized.push(`${rawTitle} ${artistPrimary}`.trim());
   }
@@ -8982,11 +9497,11 @@ function buildKugouQueryVariants(track) {
   return deduped;
 }
 
-function scoreKugouCatalogTitleBonus(track, title) {
+function scoreKugouCatalogTitleBonus(track, title, nativeTitle = null) {
   if (titleCoreMatchesQuery(track, title)) {
     return 0;
   }
-  return kugouTitleMatchesTrack(track, title) ? 5 : 0;
+  return kugouTitleMatchesTrack(track, title, nativeTitle) ? 5 : 0;
 }
 
 function flattenKugouSearchResults(songs) {
@@ -9008,12 +9523,35 @@ function normalizeKugouSong(song) {
   const albumAudioId = String(
     song?.album_audio_id || song?.album_id || "",
   ).trim();
-  const title = String(
+  let baseTitle = String(
     song?.songname ||
       song?.songname_original ||
-      song?.filename ||
       "",
   ).trim();
+  if (!baseTitle && song?.filename) {
+    baseTitle = String(song.filename).trim();
+  }
+  const suffix = String(song?.songname_suffix || "").trim();
+  let title = baseTitle;
+  if (suffix) {
+    const formattedSuffix = /^[([{]/.test(suffix) ? suffix : `(${suffix})`;
+    if (!title.toLowerCase().includes(formattedSuffix.toLowerCase())) {
+      title = `${title} ${formattedSuffix}`.trim();
+    }
+  }
+  const filename = String(song?.filename || "").trim();
+  if (filename) {
+    const bracketMatches =
+      filename.match(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g) || [];
+    for (const match of bracketMatches) {
+      if (!title.toLowerCase().includes(match.toLowerCase())) {
+        title = `${title} ${match}`.trim();
+      }
+    }
+  }
+  if (!title) {
+    title = filename;
+  }
   const artist = String(song?.singername || "").trim();
   const durationSec = Number(song?.duration || 0);
   const durationMs =
@@ -9034,6 +9572,131 @@ async function searchKugouSongs(query, { timeoutMs = 10_000 } = {}) {
     },
     timeoutMs,
   });
+}
+
+function searchKugouRecordingCatalog(track, query) {
+  const searches = lyricsRecordingAliasStates.get(track?.[lyricsTrackMetadata])?.searches;
+  if (!searches) return searchKugouSongs(query);
+  const key = query.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!searches.has(key)) {
+    const request = searchKugouSongs(query);
+    if (searches.size >= KUGOU_MAX_SHARED_CATALOG_QUERIES) return request;
+    searches.set(key, request);
+  }
+  return searches.get(key);
+}
+
+function recordingAliasVersionMatches(originalTitle, candidateTitle) {
+  const { versionKey, stripFeaturing } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const original = stripFeaturing(originalTitle);
+  const candidate = stripFeaturing(candidateTitle);
+  const edition = /\b(?:explicit|clean|deluxe|alternate|reprise|re-recorded)\b|伴奏|[纯純]音[乐樂]|翻唱|カラオケ|ライブ|라이브|반주/iu;
+  return (original.match(edition)?.[0] || "").toLowerCase() ===
+      (candidate.match(edition)?.[0] || "").toLowerCase() &&
+    versionKey(original) === versionKey(candidate) &&
+    !hasRecordingVersionMismatch(original, candidate) &&
+    collectLanguageVariantHints(original).join("|") === collectLanguageVariantHints(candidate).join("|") &&
+    KUGOU_EXPLICIT_VERSION_PATTERNS.every(({ re }) => re.test(original) === re.test(candidate));
+}
+
+function recordingAliasArtistNames(artist) {
+  return String(artist || "").split(/[,、，/;&|]+/u).map(name => name.trim()).filter(Boolean);
+}
+
+function recordingAliasFeaturedArtists(title) {
+  const clause = String(title || "").match(/(?:^|[\s([{,/-])(?:feat\.?|ft\.?|featuring)\s+([^\])}]+)/i);
+  return recordingAliasArtistNames(clause?.[1]);
+}
+
+function recordingAliasCandidateMatches(track, raw, title, artists, durationMs) {
+  const { artistIdentityMatches } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  if (recordingAliasIdentitiesConflict(recordingAliasIdentityFields(track), recordingAliasIdentityFields(raw)) ||
+      !recordingAliasVersionMatches(track.title, title) ||
+      !Number.isFinite(durationMs) || durationMs <= 0 ||
+      !Number.isFinite(Number(track.durationMs)) || Number(track.durationMs) <= 0 ||
+      Math.abs(track.durationMs - durationMs) > 3_000) return false;
+
+  const originalFeatures = recordingAliasFeaturedArtists(track.title);
+  const expectedArtists = [
+    ...recordingAliasArtistNames(track.artist),
+    ...(Array.isArray(track.artists) ? track.artists.filter(Boolean) : []),
+    ...originalFeatures,
+  ];
+  return expectedArtists.length > 0 && artists.length > 0 &&
+    featuredArtistHintsPresentInCandidate(track.title, title, artists.join(" ")) &&
+    expectedArtists.every(name => artists.some(artist => artistIdentityMatches(name, artist))) &&
+    artists.every(artist => expectedArtists.some(name => artistIdentityMatches(name, artist))) &&
+    recordingAliasFeaturedArtists(title).every(name =>
+      originalFeatures.some(feature => artistIdentityMatches(name, feature)));
+}
+
+function recordingAliasRowEvidence(value, raw, title, artists, durationMs) {
+  const { foldCatalogText, stripFeaturing } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const signature = JSON.stringify([
+    foldCatalogText(stripFeaturing(title)),
+    [...new Set(artists.map(foldCatalogText))].sort(),
+    durationMs,
+  ]);
+  return { value, signature, ids: recordingAliasIdentityFields(raw) };
+}
+
+function extractKugouRecordingAlias(track, raw) {
+  const { foldCatalogText, stripFeaturing } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const suffix = raw?.songname_suffix;
+  const nestedSuffix = raw?.trans_param?.songname_suffix;
+  if (suffix && nestedSuffix && foldCatalogText(suffix) !== foldCatalogText(nestedSuffix)) return null;
+  const song = normalizeKugouSong({ ...raw, songname_suffix: suffix || nestedSuffix });
+  const original = foldCatalogText(stripFeaturing(track.title));
+  const base = String(raw?.songname || raw?.songname_original || "").trim();
+  const filenameTitle = String(raw?.filename || "").trim().replace(/^.*?\s+-\s+/, "");
+  const artists = recordingAliasArtistNames(song.artist);
+  const displays = [song.title, filenameTitle];
+  if (!song.hash || !original || !base ||
+      !recordingAliasVersionMatches(track.title, base) ||
+      (raw?.songname_original && !recordingAliasVersionMatches(track.title, raw.songname_original)) ||
+      !recordingAliasCandidateMatches(track, raw, song.title, artists, song.durationMs)) return null;
+
+  let aliasTitle = "";
+  for (const display of displays) {
+    const pair = String(display || "").match(/^(.+?)\s*[（(]([^()（）]+)[)）]$/u);
+    if (!pair || !recordingAliasVersionMatches(track.title, display)) continue;
+    const left = pair[1].trim();
+    const right = pair[2].trim();
+    const baseKey = foldCatalogText(base);
+    const leftKey = foldCatalogText(left);
+    const rightKey = foldCatalogText(right);
+    if (baseKey !== leftKey && baseKey !== rightKey && baseKey !== foldCatalogText(display)) continue;
+    const title = leftKey === original ? right : rightKey === original ? left : "";
+    if (!title || title.length > 256 || foldCatalogText(title) === original ||
+        /[()\[\]{}（）]/u.test(title) || !recordingAliasVersionMatches(track.title, title)) continue;
+    if (aliasTitle && foldCatalogText(aliasTitle) !== foldCatalogText(title)) return null;
+    aliasTitle = title;
+  }
+  if (!aliasTitle) return null;
+  const alias = Object.freeze({ title: aliasTitle, source: "kugou", hash: song.hash, albumAudioId: song.albumAudioId });
+  return recordingAliasRowEvidence(alias, raw, aliasTitle, artists, song.durationMs);
+}
+
+async function discoverKugouRecordingAliases(track) {
+  const { foldCatalogText, stripFeaturing } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const title = stripFeaturing(track.title);
+  if (!title || !track.artist || !(track.durationMs > 0)) return Object.freeze([]);
+  const queries = [...new Set([
+    `${title} ${getSpotifyPrimaryArtist(track.artist)}`.trim(), title,
+    ...buildKugouQueryVariants({ ...track, nativeTitle: null }),
+  ].map(query => query.toLowerCase()))].slice(0, KUGOU_MAX_QUERY_VARIANTS);
+  const payloads = await Promise.all(queries.map(query => searchKugouRecordingCatalog(track, query).catch(() => null)));
+  const rows = payloads.flatMap(payload => {
+    const songs = Array.isArray(payload?.data?.info) ? payload.data.info : [];
+    return flattenKugouSearchResults(songs.slice(0, 30)).slice(0, 60);
+  });
+  const verified = reconcileRecordingAliasRows(
+    rows,
+    row => String(row?.hash || row?.FileHash || "").trim().toLowerCase(),
+    row => extractKugouRecordingAlias(track, row),
+  );
+  const aliases = new Map(verified.map(alias => [foldCatalogText(alias.title), alias]));
+  return Object.freeze(aliases.size === 1 ? [...aliases.values()] : []);
 }
 
 async function searchKugouLyricCandidates(song, { timeoutMs = 8_000 } = {}) {
@@ -9127,30 +9790,31 @@ async function fetchKugouKaraokeLyricsForSong(track, song, matchScore) {
   } finally { downloads.stop(); }
 }
 
-async function collectRankedKugouSearchCandidates(track) {
-  const queryVariants = buildKugouQueryVariants(track).slice(
-    0,
-    KUGOU_MAX_QUERY_VARIANTS,
-  );
+async function collectRankedKugouSearchCandidates(
+  track,
+  { timeoutMs = KUGOU_ISRC_TIMEOUT_MS, onNativeTitle = null } = {},
+) {
+  const rawQueries = buildKugouQueryVariants(track).slice(0, KUGOU_MAX_QUERY_VARIANTS);
   const searches = new Map();
-  const searchSongs = query => {
-    if (!searches.has(query)) searches.set(query, searchKugouSongs(query));
-    return searches.get(query);
+  const searchSongs = (query) => {
+    const key = query.trim().toLowerCase().replace(/\s+/g, " ");
+    if (!searches.has(key)) searches.set(key, searchKugouRecordingCatalog(track, query).catch(() => null));
+    return searches.get(key);
   };
+  const rawSearches = rawQueries.map(searchSongs);
   const titleLinkedKeysPromise = collectKugouTitleLinkedKeys(track, searchSongs);
-  const rawSongs = [];
-
-  await Promise.all(
-    queryVariants.map(async (query) => {
-      try {
-        const payload = await searchSongs(query);
-        const songs = Array.isArray(payload?.data?.info) ? payload.data.info : [];
-        rawSongs.push(...flattenKugouSearchResults(songs));
-      } catch {
-        // Try next query variant.
-      }
-    }),
-  );
+  const isrc = isValidIsrc(track?.isrc);
+  let nativeTitle = track?.nativeTitle;
+  if ((nativeTitle === undefined || nativeTitle === "") && isrc) {
+    nativeTitle = await resolveIsrcNativeTitle(isrc, { timeoutMs }).catch(() => null);
+  }
+  nativeTitle ||= null;
+  onNativeTitle?.(nativeTitle);
+  const nativeQueries = nativeTitle ? buildKugouQueryVariants(track, nativeTitle).slice(0, KUGOU_MAX_QUERY_VARIANTS) : [];
+  const payloads = await Promise.all([...new Set([...nativeQueries.map(searchSongs), ...rawSearches])]);
+  const rawSongs = payloads.flatMap(payload => flattenKugouSearchResults(
+    Array.isArray(payload?.data?.info) ? payload.data.info : [],
+  ));
   const titleLinkedKeys = await titleLinkedKeysPromise;
 
   const deduped = [];
@@ -9180,10 +9844,11 @@ async function collectRankedKugouSearchCandidates(track) {
         song.artist,
         song.durationMs,
       );
-      score += scoreKugouCatalogTitleBonus(track, song.title);
+      score += scoreKugouCatalogTitleBonus(track, song.title, nativeTitle);
       if (
         isLikelySameKugouTrack(track, song.title, song.artist, song.durationMs, {
           titleLinked: song.titleLinked,
+          nativeTitle,
         })
       ) {
         score += 6;
@@ -9209,8 +9874,28 @@ async function previewKugouSearchCandidates(track) {
   return collectRankedKugouSearchCandidates(track);
 }
 
-async function fetchFromKugou(track) {
-  const ranked = await collectRankedKugouSearchCandidates(track);
+async function fetchFromKugou(
+  track,
+  { timeoutMs = KUGOU_ISRC_TIMEOUT_MS, spotifyAccessToken = "" } = {},
+) {
+  const options = { spotifyAccessToken };
+  const textTrack = resolveLyricsTrackMetadata(track, lyricsTextMatchFields, options);
+  const enrichedTrack = resolveLyricsTrackMetadata(track, ["isrc", ...lyricsTextMatchFields], options);
+  // Prime the shared catalog while ISRC metadata is still resolving.
+  const rawLookup = textTrack.then(snapshot => {
+    const title = String(snapshot.title || "").trim();
+    const artist = getSpotifyPrimaryArtist(snapshot.artist || "");
+    if (title && artist) return searchKugouRecordingCatalog(snapshot, `${title} ${artist}`).catch(() => null);
+  });
+  // Keep the speculative request handled if metadata resolution fails.
+  void rawLookup.catch(() => {});
+  const lookupTrack = await enrichedTrack;
+  let nativeTitle = null;
+  const ranked = await collectRankedKugouSearchCandidates(lookupTrack, {
+    timeoutMs,
+    onNativeTitle: title => { nativeTitle = title; },
+  });
+  const trackToUse = { ...lookupTrack, nativeTitle };
   if (!ranked.length) {
     return null;
   }
@@ -9218,19 +9903,23 @@ async function fetchFromKugou(track) {
   const likelyCandidates = ranked
     .filter((candidate) =>
       isLikelySameKugouTrack(
-        track,
+        trackToUse,
         candidate.title,
         candidate.artist,
         candidate.durationMs,
-        { titleLinked: candidate.titleLinked },
+        { titleLinked: candidate.titleLinked, nativeTitle },
       ),
     )
-    .sort((left, right) => compareCandidateMatchQuality(track, left, right))
+    .sort((left, right) => compareCandidateMatchQuality(trackToUse, left, right))
     .slice(0, MAX_KUGOU_CANDIDATES);
 
-  const probes = createRankedProbePool(likelyCandidates, 4, async candidate => {
+  const probes = createRankedProbePool(likelyCandidates, 4, async (candidate) => {
     try {
-      return await fetchKugouKaraokeLyricsForSong(track, candidate.song, candidate.score);
+      return await fetchKugouKaraokeLyricsForSong(
+        lookupTrack,
+        candidate.song,
+        candidate.score,
+      );
     } catch {
       return null;
     }
@@ -9259,14 +9948,14 @@ async function fetchFromKugou(track) {
 
 // Resolve catalog ISRCs before text search. Keep supplied TTML timing intact.
 const lrcRedIsrcCache = new Map();
-const lrcRedHeaders = { "User-Agent": "KineSync/1.2.0 (https://github.com/Kineticron/KineSync)" };
+const lrcRedHeaders = { "User-Agent": "KineSync/1.3.0 (https://github.com/Kineticron/KineSync; kineticrondev@gmail.com)", "X-Client-ID": "KineSync/1.3.0 (https://github.com/Kineticron/KineSync; kineticrondev@gmail.com)" };
 
-async function fetchFromLrcRed(track) {
+async function fetchFromLrcRed(track, { spotifyAccessToken = "" } = {}) {
+  track = await resolveLyricsTrackMetadata(track, ["isrc", ...lyricsTextMatchFields], { spotifyAccessToken });
   const parseTtmlToLyrics = parseLrcRedTtml;
   const parseTtmlTimeExpression = parseLrcRedTime;
   const extractTtmlMetadata = extractLrcRedTtmlMetadata;
-  const directIsrc = String(track?.isrc || track?.external_ids?.isrc || "")
-    .replace(/[-\s]/g, "").toUpperCase();
+  const directIsrc = normalizeLyricsTrackIsrc(track.isrc);
   const validIsrc = (value) => /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(value);
   const cacheKey = JSON.stringify([normalizeText(track?.title), normalizeArtistText(track?.artist), Number(track?.durationMs || 0)]);
   const cached = lrcRedIsrcCache.get(cacheKey);
@@ -9349,23 +10038,41 @@ async function fetchFromLrcRed(track) {
         let recording = null;
         try { recording = await fetchJson(`https://lrc.red/s/${candidate.isrc}.json`, { headers: lrcRedHeaders }); }
         catch { /* JSON is optional metadata; TTML remains the source of truth. */ }
+        const { recordingIdentityMatches, artistIdentityMatches, compareAuthoritativeIdentity } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+        if (compareAuthoritativeIdentity(matchTrack, { isrc: candidate.isrc }) === false) return null;
+        const identityMatch = recordingIdentityMatches(matchTrack, {
+          isrc: candidate.isrc,
+          title: candidate.title || recording?.title,
+          artist: candidate.artist || recording?.artist,
+          durationMs: Number(candidate.durationMs || (Number(recording?.duration) * 1000)),
+        });
+        const reportedIsrc = normalizeLyricsTrackIsrc(recording?.isrc);
+        if (candidate.isrc === directIsrc && reportedIsrc && reportedIsrc !== directIsrc) return null;
         if (recording?.duration != null && !durationMatches(Number(recording.duration) * 1000)) return null;
-        if (recording?.title && !versionMatches(recording.title)) return null;
-        const tracePacket = {};
-        const trace = typeof __DEV__ !== 'undefined' && __DEV__ ? beginArrival(tracePacket, 'lrc-red') : undefined;
+        if (!identityMatch && recording?.title && !versionMatches(recording.title)) return null;
+        const trace = typeof __DEV__ !== 'undefined' && __DEV__ ? arrivalDiagnostics?.beginArrival({}, 'lrc-red') : undefined;
         const content = await fetchText(`https://lrc.red/s/${candidate.isrc}.ttml`, { headers: lrcRedHeaders, arrivalTrace: trace });
         if (!/^\s*(?:<\?xml\b[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:(?:\w+):)?tt\b/i.test(content) || !/<(?:p|span)\b[^>]*\bbegin\s*=/i.test(content)) return null;
         const timings = [...content.matchAll(/\b(?:begin|end)\s*=\s*["']([^"']+)["']/gi)];
         if (!timings.some(match => parseTtmlTimeExpression(match[1]) > 0)) return null;
-        const parsed = trace ? arrivalSpan(trace, 0, 'parser', () => parseTtmlToLyrics(content)) : parseTtmlToLyrics(content);
-        if (trace && parsed.lyrics) linkArrival(parsed.lyrics, trace);
+        const parsed = typeof __DEV__ !== 'undefined' && __DEV__ && trace && arrivalDiagnostics ? arrivalDiagnostics.arrivalSpan(trace, 0, 'parser', () => parseTtmlToLyrics(content)) : parseTtmlToLyrics(content);
+        if (typeof __DEV__ !== 'undefined' && __DEV__ && trace && parsed.lyrics) arrivalDiagnostics?.linkArrival(parsed.lyrics, trace);
+        // Some TTML may omit the lrc.red namespace. The fetch itself identifies the format.
+        if (!parsed.metadata?.ttml?.parentheticalBackgroundResolved) {
+          Object.assign(parsed, parseTtmlToLyrics(content, { resolveParentheticalBackground: true }));
+        }
         if (!parsed.lyrics?.some(line => Number(line.lineEndTime) > Number(line.lineStartTime))) return null;
         const ttmlTrack = extractTtmlMetadata(content);
-        if (ttmlTrack.title && (!versionMatches(ttmlTrack.title) || !isLikelySameTrack(
+        const textIdentityMatch = recordingIdentityMatches(matchTrack, {
+          title: ttmlTrack.title || track.title,
+          artist: ttmlTrack.artist || candidate.artist || matchTrack.artist,
+          durationMs: Number(track.durationMs || candidate.durationMs || 0),
+        });
+        if (ttmlTrack.title && (!versionMatches(ttmlTrack.title) || (identityMatch ? !textIdentityMatch : !isLikelySameTrack(
           { ...matchTrack, title: stripRemaster(track.title) }, stripRemaster(ttmlTrack.title),
           ttmlTrack.artist || candidate.artist || matchTrack.artist,
-        ))) return null;
-        if (ttmlTrack.artist && !artistNamesLookRelated(matchTrack.artist, ttmlTrack.artist)) return null;
+        )))) return null;
+        if (ttmlTrack.artist && (identityMatch ? !artistIdentityMatches(matchTrack.artist, ttmlTrack.artist) : !artistNamesLookRelated(matchTrack.artist, ttmlTrack.artist))) return null;
         const trackDuration = Number(track.durationMs) || Number(candidate.durationMs) || 0;
         if (trackDuration && parsed.durationMs > trackDuration + 10000) return null;
         const result = {
@@ -9397,6 +10104,7 @@ async function fetchFromLrcRed(track) {
   }
   const initial = validIsrc(directIsrc) ? [{ isrc: directIsrc }] : cached ? [{ isrc: cached.isrc }] : [];
   if (await tryCandidates(initial)) return bestResult;
+  // Keep a direct line result as the fallback while looking for karaoke.
   if (!bestResult && String(track?.title || "").trim()) {
     try {
       if (await tryCandidates(await catalogCandidates())) return bestResult;
@@ -9407,6 +10115,122 @@ async function fetchFromLrcRed(track) {
   } catch (error) { lastError = error; }
   if (bestResult) return bestResult;
   if (lastError) throw lastError;
+  return null;
+}
+
+// Export-only independent lrc.red lookup. It never reads a Spicy cache or packet.
+// lrc.red reports JSON durations in seconds. Identity checks convert them to
+// milliseconds and use a 3 second tolerance, because catalog and TTML timing can
+// differ slightly. Distinct versions (live, remix, acoustic, and so on) must
+// match exactly during title normalization. Search fallback also requires
+// artist corroboration and exactly one safe candidate.
+const LRC_RED_EXPORT_DURATION_TOLERANCE_MS = 3000;
+
+async function fetchLrcRedExportLyrics(track) {
+  const parseTtmlToLyrics = parseLrcRedTtml;
+  const parseTtmlTimeExpression = parseLrcRedTime;
+  const extractTtmlMetadata = extractLrcRedTtmlMetadata;
+  const rawIsrc = String(track?.isrc || track?.metadata?.fetchOrigin?.isrc || "")
+    .replace(/[-\s]/g, "").toUpperCase();
+  const validIsrc = (value) => /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(value);
+  const stripRemaster = (title) => String(title || "")
+    .replace(/\s*\([^)]*\bremaster(?:ed)?\b[^)]*\)/gi, "")
+    .replace(/\s*[-–]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\s*$/i, "").trim();
+  const durationMatches = (durationMs) => {
+    const wanted = Number(track?.durationMs || 0);
+    const actual = Number(durationMs || 0);
+    // Without an original duration, identity cannot be checked safely.
+    if (!wanted) return false;
+    return actual > 0 && Math.abs(wanted - actual) <= LRC_RED_EXPORT_DURATION_TOLERANCE_MS;
+  };
+  function versionMatches(title) {
+    const explicitWanted = normalizeText(track?.title);
+    const explicitActual = normalizeText(title);
+    if (!explicitWanted || !explicitActual) return false;
+    // Inspect version hints and remaster years before stripping suffixes.
+    for (const hint of [/\blive\b|\bconcert\b|\bfirst take\b|\bunplugged\b/, /\bremix\b|\bmix\b/, /\bacoustic\b/, /\binstrumental\b|\bkaraoke\b/, /\bsped up\b/, /\bslowed\b/, /\bdemo\b/, /\bmono\b/, /\blong version\b|\bextended\b/]) {
+      if (hint.test(explicitWanted) !== hint.test(explicitActual)) return false;
+    }
+    const years = (value) => value.match(/\b(?:19|20)\d{2}\b/g) || [];
+    const wantedYears = years(explicitWanted);
+    const actualYears = years(explicitActual);
+    if (wantedYears.length && actualYears.length && !wantedYears.some(year => actualYears.includes(year))) return false;
+    const wanted = normalizeText(stripRemaster(track?.title));
+    const actual = normalizeText(stripRemaster(title));
+    return Boolean(wanted && actual && wanted === actual);
+  }
+  const identityMatches = (title, durationMs) => versionMatches(title) && durationMatches(durationMs);
+  // Search fallback has no ISRC anchor, so the primary artist must match
+  // exactly after normalization. Localized aliases are only accepted on the
+  // direct ISRC path, where title and duration independently agree.
+  const exportArtistMatches = (candidateArtist) => {
+    const wanted = normalizeArtistText(getPrimaryArtistName(track?.artist));
+    const actual = normalizeArtistText(getPrimaryArtistName(candidateArtist));
+    return Boolean(wanted && actual && wanted === actual);
+  };
+  async function fetchTtml(candidate) {
+    const content = await fetchText(`https://lrc.red/s/${candidate.isrc}.ttml`, { headers: lrcRedHeaders });
+    if (!/^\s*(?:<\?xml\b[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:(?:\w+):)?tt\b/i.test(content) || !/<(?:p|span)\b[^>]*\bbegin\s*=/i.test(content)) return null;
+    const timings = [...content.matchAll(/\b(?:begin|end)\s*=\s*["']([^"']+)["']/gi)];
+    if (!timings.some(match => parseTtmlTimeExpression(match[1]) > 0)) return null;
+    const parsed = parseTtmlToLyrics(content);
+    // Some TTML may omit the lrc.red namespace. The fetch itself identifies the format.
+    if (!parsed.metadata?.ttml?.parentheticalBackgroundResolved) {
+      Object.assign(parsed, parseTtmlToLyrics(content, { resolveParentheticalBackground: true }));
+    }
+    if (!parsed.lyrics?.some(line => Number(line.lineEndTime) > Number(line.lineStartTime))) return null;
+    const ttmlTrack = extractTtmlMetadata(content);
+    if (ttmlTrack.title && !versionMatches(ttmlTrack.title)) return null;
+    // Duration is optional in TTML metadata. Validate it only when present,
+    // because the JSON or search hit already passed the strict check.
+    const ttmlDurationMs = Number(ttmlTrack.duration || 0) * 1000;
+    if (ttmlDurationMs > 0 && !durationMatches(ttmlDurationMs)) return null;
+    const trackDuration = Number(track.durationMs) || 0;
+    if (trackDuration && parsed.durationMs > trackDuration + 10000) return null;
+    return {
+      lyrics: parsed.lyrics,
+      source: parsed.useKaraokeTiming ? "lrc-red-karaoke" : "lrc-red-line",
+      metadata: {
+        ...(parsed.metadata || {}),
+        ttml: { ...(parsed.metadata?.ttml || {}), content },
+        fetchOrigin: { provider: "lrc.red", source: "lrc-red", host: "lrc.red", url: `https://lrc.red/s/${candidate.isrc}`, isrc: candidate.isrc, title: String(track.title || ""), durationMs: Number(track.durationMs || 0) },
+        independentContent: { source: "lrc-red", verified: true, isrc: candidate.isrc },
+        attribution: { source: "lrc-red", provider: "lrc.red", url: `https://lrc.red/s/${candidate.isrc}` },
+      },
+    };
+  }
+  if (validIsrc(rawIsrc)) {
+    try {
+      const recording = await fetchJson(`https://lrc.red/s/${rawIsrc}.json`, { headers: lrcRedHeaders });
+      // A direct ISRC is strong evidence, but title and duration must still
+      // agree. Artist localization is allowed here.
+      if (recording && identityMatches(recording.title, Number(recording.duration || 0) * 1000)) {
+        const result = await fetchTtml({ isrc: rawIsrc });
+        if (result) return result;
+      }
+    } catch { /* A direct miss falls through to lrc.red search. */ }
+  }
+  if (!String(track?.title || "").trim() || !String(track?.artist || "").trim()) return null;
+  const queries = [...new Set([`${track.title} ${track.artist || ""}`.trim(), String(track.title || "").trim()])].filter(Boolean);
+  for (const query of queries) {
+    let payload;
+    try {
+      payload = await fetchJson("https://lrc.red/search.json", {
+        headers: lrcRedHeaders,
+        params: { q: query },
+      });
+    } catch { continue; }
+    const candidates = (Array.isArray(payload?.hits) ? payload.hits : [])
+      .map(hit => ({ ...hit, durationMs: Number(hit.duration || 0) * 1000 }))
+      .filter(hit => validIsrc(String(hit.isrc || "").replace(/[-\s]/g, "").toUpperCase()) &&
+        identityMatches(hit.title, hit.durationMs) && exportArtistMatches(hit.artist))
+      .map(hit => ({ ...hit, isrc: String(hit.isrc).replace(/[-\s]/g, "").toUpperCase() }));
+    if (candidates.length > 1) return null;
+    if (candidates.length === 1) {
+      try { return await fetchTtml(candidates[0]); }
+      catch { return null; }
+    }
+  }
   return null;
 }
 
@@ -11220,7 +12044,7 @@ async function fetchMusixmatchSubtitleForCandidate(candidate, track, requestOpti
   } catch (error) { return { subtitleBody: "", lastError: error }; }
 }
 
-async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
+async function fetchFromMusixmatch(track, { musixmatchUserToken = "", spotifyAccessToken = "" } = {}) {
   const rawToken = String(musixmatchUserToken || "").trim();
   if (!rawToken) {
     throw new Error("No Musixmatch user token is currently available.");
@@ -11248,6 +12072,9 @@ async function fetchFromMusixmatch(track, { musixmatchUserToken = "" } = {}) {
       `Musixmatch cooldown active (${reason}). Retry in ${remainingSec}s.`,
     );
   }
+
+  track = await resolveLyricsTrackMetadata(track, lyricsTextMatchFields, { spotifyAccessToken });
+  if (!track.title?.trim() || !track.artist?.trim()) return null;
 
   let lastError = null;
   let sawNoMatchPath = false;
@@ -11724,7 +12551,7 @@ async function enrichLyricsWithGeminiTranslations(
   targetLanguage = ["English","Arabic","Bengali","Chinese (Simplified)","Chinese (Traditional)","Czech","Danish","Dutch","Finnish","French","German","Greek","Hebrew","Hindi","Hungarian","Indonesian","Italian","Japanese","Korean","Malay","Norwegian","Persian","Polish","Portuguese","Romanian","Russian","Spanish","Swedish","Tamil","Telugu","Thai","Turkish","Ukrainian","Urdu","Vietnamese"].includes(targetLanguage) ? targetLanguage : "English";
   const apiKey = String(geminiApiKey || "").trim();
   if (!apiKey) {
-    console.log(
+    if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
       `[lyrics-translate] skipped: missing Gemini key for ${String(track?.title || "unknown title")} / ${String(track?.artist || "unknown artist")}`,
     );
     lyrics.translationMeta = {
@@ -11742,7 +12569,7 @@ async function enrichLyricsWithGeminiTranslations(
 
   const geminiCooldown = getGeminiCooldownInfo();
   if (geminiCooldown.active) {
-    console.log(
+    if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
       `[lyrics-translate] skipped: cooldown active (${geminiCooldown.reason || "unknown"}, ${Math.ceil(geminiCooldown.remainingMs / 1000)}s) for ${String(track?.title || "unknown title")}`,
     );
     lyrics.translationMeta = {
@@ -11818,7 +12645,7 @@ async function enrichLyricsWithGeminiTranslations(
     cached.translations &&
     typeof cached.translations === "object"
   ) {
-    console.log(
+    if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
       `[lyrics-translate] cache hit for ${String(track?.title || "unknown title")} (${uniqueLineMap.size} unique lines)`,
     );
     const cachedLyrics = lyrics.map((line) => {
@@ -11856,7 +12683,7 @@ async function enrichLyricsWithGeminiTranslations(
   let translationApiRequestMs = 0;
   let translationBridgeProcessingMs = 0;
   const translationStartedAt = Date.now();
-  console.log(
+  if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
     `[lyrics-translate] start for ${String(track?.title || "unknown title")} / ${String(track?.artist || "unknown artist")}: ${uniqueLines.length} unique lines, source=${String(track?.source || "unknown")}`,
   );
 
@@ -12189,7 +13016,7 @@ async function enrichLyricsWithGeminiTranslations(
             model,
           });
           consecutiveInvalidPayloadCount = 0;
-          console.log(
+          if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
             `[lyrics-translate] model ${model} success for ${allLines.length} lines`,
           );
           return translatedLines;
@@ -12254,7 +13081,7 @@ async function enrichLyricsWithGeminiTranslations(
             `Gemini chunk translation failed (expected ${chunk.lines.length} lines).`,
           );
         }
-        console.log(
+        if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
           `[lyrics-translate] chunk ${chunkIndex + 1}/${chunkCount} translated (${chunk.lines.length} lines, startIndex=${chunk.startIndex})`,
         );
         return chunkTranslated;
@@ -12284,7 +13111,7 @@ async function enrichLyricsWithGeminiTranslations(
       : await requestGeminiFullLyrics(uniqueLines);
   } catch (error) {
     translationError = error;
-    console.warn(
+    if (typeof __DEV__ !== "undefined" && __DEV__) console.warn(
       `[lyrics-translate] full translation failed for ${String(track?.title || "unknown title")}: ${String(error?.message || error || "unknown")}`,
     );
   }
@@ -12298,14 +13125,14 @@ async function enrichLyricsWithGeminiTranslations(
       !isInvalidPayloadRetryStopError(message);
     if (shouldTryChunkedFallback) {
       try {
-        console.log(
+        if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
           `[lyrics-translate] retrying chunked translation (${uniqueLines.length} lines)`,
         );
         translatedAll = await requestGeminiChunkedLyrics(uniqueLines);
         translationError = null;
       } catch (chunkError) {
         translationError = chunkError;
-        console.warn(
+        if (typeof __DEV__ !== "undefined" && __DEV__) console.warn(
           `[lyrics-translate] chunked translation failed for ${String(track?.title || "unknown title")}: ${String(chunkError?.message || chunkError || "unknown")}`,
         );
       }
@@ -12321,7 +13148,7 @@ async function enrichLyricsWithGeminiTranslations(
         ? "http-503"
         : "http-429";
       activateGeminiCooldown(reason, GEMINI_RATE_LIMIT_COOLDOWN_MS);
-      console.warn(
+      if (typeof __DEV__ !== "undefined" && __DEV__) console.warn(
         `[lyrics-translate] rate limited, cooldown activated (${Math.ceil(GEMINI_RATE_LIMIT_COOLDOWN_MS / 1000)}s)`,
       );
       lyrics.translationMeta = {
@@ -12357,7 +13184,7 @@ async function enrichLyricsWithGeminiTranslations(
     }
   }
 
-  console.log(
+  if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
     `[lyrics-translate] completed for ${String(track?.title || "unknown title")}: translated ${Object.keys(translatedByText).length}/${uniqueLines.length} unique lines`,
   );
 
@@ -12413,6 +13240,225 @@ async function fetchFromLocalVault(_track) {
 // This file is evaluated by ../index.js in a shared compatibility context.
 // Keep behavior changes deliberate; most code here was moved verbatim from src/lyricsService.js.
 
+const lyricsTrackMetadata = Symbol("lyricsTrackMetadata");
+const directLyricsTrackMetadata = new WeakMap();
+const lyricsRecordingAliasStates = new WeakMap();
+const lyricsTextMatchFields = ["title", "artist", "durationMs"];
+
+function normalizeLyricsTrackIsrc(value) {
+  return typeof value === "string" ? isValidIsrc(value) : "";
+}
+
+function hasLyricsTrackMetadata(track, field) {
+  if (field === "isrc") return Boolean(normalizeLyricsTrackIsrc(track.isrc));
+  if (field === "durationMs") return Number.isFinite(Number(track.durationMs)) && Number(track.durationMs) > 0;
+  return Boolean(typeof track[field] === "string" ? track[field].trim() : track[field]);
+}
+
+function recordingAliasIdentityFields(raw) {
+  const { normalizeIsrc, normalizeSpotifyTrackId } = require("../../DesktopBridge/src/lyricsRecordingIdentity");
+  const metadata = raw?.metadata;
+  const sources = [raw, metadata, metadata?.fetchOrigin, raw?.external_ids];
+  const collect = (values, normalize) => [...new Set(values
+    .filter(value => value != null && String(value).trim())
+    .map(value => normalize(value) || String(value).trim()))].sort();
+  return {
+    isrc: collect(sources.flatMap(source => [
+      source?.isrc, source?.trackIsrc, source?.track_isrc,
+      ...(Array.isArray(source?.track_isrcs) ? source.track_isrcs : []),
+    ]), normalizeIsrc),
+    spotifyTrackId: collect(sources.flatMap(source => [
+      source?.spotifyTrackId, source?.spotify_track_id, source?.spotifyId,
+    ]), normalizeSpotifyTrackId),
+  };
+}
+
+function recordingAliasIdentitiesConflict(left, right) {
+  return new Set([...left.isrc, ...right.isrc]).size > 1 ||
+    new Set([...left.spotifyTrackId, ...right.spotifyTrackId]).size > 1;
+}
+
+function reconcileRecordingAliasRows(rows, getSourceId, getEvidence) {
+  const groups = new Map();
+  for (const row of rows) {
+    const id = getSourceId(row);
+    if (!id || groups.get(id) === null) continue;
+    const previous = groups.get(id);
+    const evidence = getEvidence(row);
+    if (!evidence || (previous && (
+      previous.signature !== evidence.signature ||
+      recordingAliasIdentitiesConflict(previous.ids, evidence.ids)
+    ))) {
+      groups.set(id, null);
+      continue;
+    }
+    if (previous) {
+      // Keep populated fields from either row so a later row cannot mask them.
+      previous.ids.isrc = previous.ids.isrc.length ? previous.ids.isrc : evidence.ids.isrc;
+      previous.ids.spotifyTrackId = previous.ids.spotifyTrackId.length
+        ? previous.ids.spotifyTrackId : evidence.ids.spotifyTrackId;
+    } else {
+      groups.set(id, evidence);
+    }
+  }
+  return [...groups.values()].filter(Boolean).map(evidence => evidence.value);
+}
+
+function lyricsRecordingInputKey(track) {
+  return JSON.stringify([
+    track?.trackId, String(track?.spotifyTrackId || "").trim(),
+    normalizeLyricsTrackIsrc(track?.isrc) || normalizeLyricsTrackIsrc(track?.external_ids?.isrc),
+    recordingAliasIdentityFields(track),
+    String(track?.title || "").trim(), String(track?.artist || "").trim(),
+    track?.artists, Number(track?.durationMs || 0),
+  ]);
+}
+
+function attachLyricsTrackMetadata(track, { spotifyAccessToken = "", getSpotifyAccessToken = null } = {}) {
+  const spotifyTrackId = String(track?.spotifyTrackId || "").trim();
+  const attached = track?.[lyricsTrackMetadata];
+  if (attached) {
+    const key = lyricsRecordingInputKey(track);
+    if (key === attached.inputKey || key === attached.snapshotKey) return track;
+  }
+
+  const base = {
+    ...track,
+    spotifyTrackId,
+    isrc: normalizeLyricsTrackIsrc(track?.isrc) || normalizeLyricsTrackIsrc(track?.external_ids?.isrc),
+    ...(Array.isArray(track?.artists) ? { artists: Object.freeze([...track.artists]) } : {}),
+    ...(track?.external_ids ? { external_ids: Object.freeze({ ...track.external_ids }) } : {}),
+  };
+  const context = { base, snapshot: base, details: null, pending: null, spotifyAccessToken, getSpotifyAccessToken };
+  context.inputKey = lyricsRecordingInputKey(base);
+  context.snapshotKey = context.inputKey;
+  lyricsRecordingAliasStates.set(context, { searches: new Map(), pending: null });
+  base[lyricsTrackMetadata] = context;
+  return Object.freeze(base);
+}
+
+async function loadLyricsTrackMetadata(context) {
+  const { base, spotifyAccessToken, getSpotifyAccessToken } = context;
+  const requestedSpotifyId = base.spotifyTrackId;
+  let timer;
+  let expired = false;
+  try {
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(() => {
+        expired = true;
+        resolve(null);
+      }, KUGOU_TRACK_ISRC_TIMEOUT_MS);
+    });
+    const request = Promise.resolve().then(async () => {
+      if (typeof base.resolveTrackMetadata === "function") return base.resolveTrackMetadata(requestedSpotifyId);
+      if (typeof base.resolveIsrc === "function") return { isrc: await base.resolveIsrc() };
+      // Read the raw ID before accepting metadata (Spotify can relink tracks).
+      const token = spotifyAccessToken || (typeof getSpotifyAccessToken === "function" ? await getSpotifyAccessToken() : "");
+      if (!token || expired) return null;
+      const catalog = await fetchSpotifyWebApiTrackById(requestedSpotifyId, token);
+      if (!catalog) return null;
+      return {
+        id: catalog.id,
+        title: catalog.name,
+        artist: formatSpotifyWebApiTrackArtists(catalog),
+        artists: Array.isArray(catalog.artists) ? catalog.artists.map(artist => artist?.name) : [],
+        album: catalog.album?.name,
+        durationMs: catalog.duration_ms,
+        isrc: catalog.external_ids?.isrc,
+      };
+    });
+    const metadata = await Promise.race([request, deadline]);
+    if (!metadata || typeof metadata !== "object") return;
+    if (recordingAliasIdentitiesConflict(recordingAliasIdentityFields(base), recordingAliasIdentityFields(metadata))) {
+      context.recordingIdentityConflict = true;
+    }
+    if ([metadata.spotifyTrackId, metadata.id].some(id => id != null && id !== requestedSpotifyId) ||
+        require("../../DesktopBridge/src/lyricsRecordingIdentity").compareAuthoritativeIdentity(base, metadata) === false) {
+      context.recordingIdentityConflict = true;
+      return;
+    }
+    const details = {};
+    for (const field of ["title", "artist", "album", "artworkUrl"]) {
+      if (typeof metadata[field] === "string" && metadata[field].trim()) details[field] = metadata[field].trim();
+    }
+    if (hasLyricsTrackMetadata(metadata, "durationMs")) details.durationMs = Number(metadata.durationMs);
+    const isrc = normalizeLyricsTrackIsrc(metadata.isrc);
+    if (isrc) details.isrc = isrc;
+    if (Array.isArray(metadata.artists)) {
+      const artists = metadata.artists.filter(name => typeof name === "string" && name.trim()).map(name => name.trim());
+      if (artists.length) {
+        details.artists = Object.freeze(artists);
+        details.artist ||= artists.join(", ");
+      }
+    }
+    if (!Object.keys(details).length) return;
+    context.details = Object.freeze(details);
+    context.snapshot = mergeLyricsTrackMetadata(base, context.details);
+    context.snapshotKey = lyricsRecordingInputKey(context.snapshot);
+  } catch {
+    // A failed lookup is shared for this record. Providers can still match by text or ID.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function mergeLyricsTrackMetadata(track, details) {
+  const snapshot = { ...track, metadataEnrichment: details };
+  for (const field of Object.keys(details)) {
+    if (!hasLyricsTrackMetadata(snapshot, field)) snapshot[field] = details[field];
+  }
+  return Object.freeze(snapshot);
+}
+
+async function resolveLyricsTrackMetadata(track, requiredFields, options = {}) {
+  let wrapped = track?.[lyricsTrackMetadata] ? attachLyricsTrackMetadata(track, options) : null;
+  if (!wrapped) {
+    // Standalone provider calls can share an input object without retaining it.
+    const previous = track && directLyricsTrackMetadata.get(track);
+    const inputs = track && Object.entries(track);
+    const inputKey = lyricsRecordingInputKey(track);
+    if (previous && previous.token === (options.spotifyAccessToken || "") &&
+        inputs.length === previous.inputs.length &&
+        inputs.every(([key, value], index) => key === previous.inputs[index][0] && value === previous.inputs[index][1]) &&
+        previous.inputKey === inputKey) {
+      wrapped = previous.wrapped;
+    } else {
+      wrapped = attachLyricsTrackMetadata(track, options);
+      if (track && typeof track === "object") directLyricsTrackMetadata.set(track, {
+        wrapped, inputs, token: options.spotifyAccessToken || "", inputKey,
+      });
+    }
+  }
+
+  const context = wrapped[lyricsTrackMetadata];
+  const current = () => {
+    if (wrapped === context.base) return context.snapshot;
+    const { details } = context;
+    const isrc = normalizeLyricsTrackIsrc(wrapped.isrc) || normalizeLyricsTrackIsrc(wrapped.external_ids?.isrc);
+    const input = isrc === wrapped.isrc ? wrapped : { ...wrapped, isrc };
+    return details ? mergeLyricsTrackMetadata(input, details) : input;
+  };
+  const snapshot = current();
+  if (requiredFields.every(field => hasLyricsTrackMetadata(snapshot, field))) return snapshot;
+  if (!context.base.spotifyTrackId ||
+      !(typeof context.base.resolveTrackMetadata === "function" ||
+        typeof context.base.resolveIsrc === "function" || context.spotifyAccessToken ||
+        typeof context.getSpotifyAccessToken === "function")) return snapshot;
+  context.pending ||= loadLyricsTrackMetadata(context);
+  await context.pending;
+  return current();
+}
+
+async function resolveVerifiedRecordingAliases(snapshot) {
+  const context = snapshot[lyricsTrackMetadata];
+  const ids = recordingAliasIdentityFields(snapshot);
+  if (context.recordingIdentityConflict || recordingAliasIdentitiesConflict(ids, ids)) return [];
+  const state = lyricsRecordingAliasStates.get(context);
+  state.pending ||= discoverKugouRecordingAliases(snapshot).catch(() => Object.freeze([]));
+  const aliases = await state.pending;
+  return context.recordingIdentityConflict ? [] : aliases;
+}
+
 const SOURCE_FETCHERS = {
   "local-vault": fetchFromLocalVault,
   "lrc-red": fetchFromLrcRed,
@@ -12465,11 +13511,17 @@ function mergeLyricsMetadata(...metadataList) {
     if (metadata.spicyApi && typeof metadata.spicyApi === "object") {
       merged.spicyApi = { ...metadata.spicyApi };
     }
+    if (metadata.fetchOrigin && typeof metadata.fetchOrigin === "object") {
+      merged.fetchOrigin = { ...metadata.fetchOrigin };
+    }
     if (metadata.ttml && typeof metadata.ttml === "object") {
       merged.ttml = { ...metadata.ttml };
     }
     if (metadata.instrumental) {
       merged.instrumental = true;
+    }
+    if (metadata.untimed) {
+      merged.untimed = true;
     }
     if (metadata.credits && typeof metadata.credits === "object") {
       merged.credits = {
@@ -12518,14 +13570,15 @@ async function probeLyricsSource(
 
   try {
     const safeTrack = {
-      trackId: String(track?.trackId || "probe-track"),
+      ...track,
+      trackId: track?.[lyricsTrackMetadata] ? track.trackId : String(track?.trackId || "probe-track"),
       title: String(track?.title || "").trim(),
       artist: String(track?.artist || "").trim(),
       durationMs: Number(track?.durationMs || 0),
       spotifyTrackId: String(track?.spotifyTrackId || "").trim(),
       album: String(track?.album || "").trim(),
     };
-    if (!safeTrack.title || !safeTrack.artist) {
+    if ((!safeTrack.title || !safeTrack.artist) && !safeTrack.spotifyTrackId) {
       return {
         ok: false,
         requestedSource: String(source || ""),
@@ -12536,7 +13589,7 @@ async function probeLyricsSource(
       };
     }
 
-    const matchTrack = await buildLyricsMatchTrack(safeTrack, {
+    const matchTrack = attachLyricsTrackMetadata(safeTrack, {
       spotifyAccessToken: String(spotifyAccessToken || "").trim(),
     });
 
@@ -12881,15 +13934,16 @@ async function finalizeFetchedLyricsResult(result) {
   if (!result) {
     return null;
   }
+  // Validated lyricsfile syllables already reconstruct each line exactly.
+  if (result.metadata?.untimed || result.source === "lrclib-word") return result;
+
+  // Resolved TTML already has separate vocal lanes with source timing.
+  if (result.metadata?.ttml?.parentheticalBackgroundResolved) return result;
 
   if (result.lyrics?.length) {
-    mergeCensorshipSyllablesInLyrics(result.lyrics);
     const source = String(result.source || "").toLowerCase();
-    if (
-      !isSpicyKaraokeSource(result.source) &&
-      !source.includes("local-vault") &&
-      !source.includes("lrc-red")
-    ) {
+    mergeCensorshipSyllablesInLyrics(result.lyrics);
+    if (!isSpicyKaraokeSource(result.source) && !source.includes("local-vault")) {
       result.lyrics = extractParenthesisToBackground(result.lyrics);
     }
     // Several sources interleave a Chinese translation after each lyric line.
@@ -12902,6 +13956,9 @@ async function finalizeFetchedLyricsResult(result) {
 
 function getLyricsTimingTier(sourceLabel) {
   const source = String(sourceLabel || "").toLowerCase();
+  if (source.includes("plain") || source.includes("untimed")) {
+    return 0;
+  }
   if (source.includes("spicy-lyrics-static")) {
     return 0;
   }
@@ -12909,6 +13966,7 @@ function getLyricsTimingTier(sourceLabel) {
     return 1;
   }
   if (
+    source.includes("lrclib-word") ||
     source.includes("richsync") ||
     source.includes("musicu-qrc") ||
     source.includes("kugou-krc") ||
@@ -13016,6 +14074,12 @@ function getSourcePriorityBucket(sourceLabel) {
   if (source.includes("spicy-lyrics-static")) {
     return 180;
   }
+  if (source.includes("lrclib-word")) {
+    return 500;
+  }
+  if (source.includes("lrclib-plain")) {
+    return 40;
+  }
   if (source.includes("lrclib")) {
     return 320;
   }
@@ -13056,6 +14120,7 @@ function spicyLyricsFailFeaturedVariantCheck(track, result) {
       source: "spicy",
       spicyDeclaredTitles: result?.metadata?.spicyVariantTitles,
       qqReferenceFingerprint: result?.metadata?.qqReferenceFingerprint,
+      candidateIdentity: result?.metadata?.fetchOrigin,
     })
   );
 }
@@ -13063,6 +14128,7 @@ function spicyLyricsFailFeaturedVariantCheck(track, result) {
 function isValidLyricsCandidate(track, candidate) {
   if (!candidate?.lyrics?.length || spicyLyricsFailFeaturedVariantCheck(track, candidate)) return false;
   if (String(candidate.source || "").includes("local-vault")) return true;
+  if (candidate.metadata?.untimed || String(candidate.source || "").toLowerCase().includes("plain")) return true;
   if (isSpicyStaticSource(candidate.source)) return true;
   return candidate.lyrics.every(line =>
     Number.isFinite(line?.lineStartTime) && Number.isFinite(line?.lineEndTime) &&
@@ -13099,6 +14165,7 @@ async function fetchBestSyncedLyrics(
   let safeMusixmatchUserToken = String(musixmatchUserToken || "").trim();
   const safeSpotifyWebToken = String(spotifyWebToken || "").trim();
   const safeSpotifyAccessToken = String(spotifyAccessToken || "").trim();
+  track = attachLyricsTrackMetadata(track, { spotifyAccessToken: safeSpotifyAccessToken });
   const hasSpotifyTrackId = Boolean(String(track?.spotifyTrackId || "").trim());
   const attemptOrder = getSourceAttemptOrder(preferredSource, {
     hasMusixmatchUserToken: Boolean(safeMusixmatchUserToken) || typeof resolveMusixmatchUserToken === "function",
@@ -13258,7 +14325,7 @@ async function fetchBestSyncedLyrics(
       const pendingWinner = best && [...pending].some(source => autoCandidateCouldOutrank(track, best, source));
       if (best && !pendingWinner) {
         const transientSuperiorFailure = [...outcomes.values()].some(outcome => !outcome.ok &&
-          !outcome.instrumental && outcome.failureReason !== `${outcome.source}:no-match` &&
+          !outcome.instrumental && !outcome.permanentNoMatch && outcome.failureReason !== `${outcome.source}:no-match` &&
           autoCandidateCouldOutrank(track, best, outcome.source));
         if (!finalCached && !transientSuperiorFailure) {
           finalCached = true;
@@ -13300,7 +14367,10 @@ async function fetchBestSyncedLyrics(
           if (!isValidLyricsCandidate(track, candidate)) return { source, ok: false, failureReason: `${source}:invalid-candidate` };
           cacheSourceResult(source, candidate);
           return { source, ok: true, result: candidate };
-        } catch (error) { return { source, ok: false, failureReason: classifySourceFailure(source, error) }; }
+        } catch (error) {
+          return { source, ok: false, failureReason: classifySourceFailure(source, error),
+            permanentNoMatch: error?.sourceFailureKind === "permanent-no-match" && error.sourceFailureSource === source };
+        }
       }).then(outcome => {
         clearTimeout(timer);
         pending.delete(source);
@@ -13744,12 +14814,12 @@ function createLyricsService({
         return empty;
       }
 
-      const basePacket = {
+      const basePacket = selectTtmlTranslationTracks({
         source: published.source,
         metadata: published.metadata,
         lyrics: published.lyrics,
         statusMessage: published.statusMessage,
-      };
+      }, translationLanguage);
 
       const emitToFrontend = (packetBase) => {
         const packet = buildLyricsPacketFromBase(track, packetBase);
@@ -13759,7 +14829,7 @@ function createLyricsService({
         }
       };
 
-      console.log(
+      if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
         `[lyrics-translate] translate-only for ${String(track.title || "unknown title")} using ${published.lyrics.length} published lines (source=${String(published.source || "unknown")})`,
       );
 
@@ -13800,7 +14870,9 @@ function createLyricsService({
         translationLanguage = "English",
       } = {},
     ) {
-      if (!track?.trackId || !track?.title) {
+      const hasTitle = Boolean(String(track?.title || "").trim());
+      const hasValidSpotifyId = /^[A-Za-z0-9]{22}$/.test(String(track?.spotifyTrackId || "").trim());
+      if (!track?.trackId || (!hasTitle && !hasValidSpotifyId)) {
         return {
           trackId: "",
           lyrics: [],
@@ -13808,10 +14880,17 @@ function createLyricsService({
           statusMessage: "No active track.",
         };
       }
+      track = { ...track };
       const cacheKey = track.trackId;
       setActiveTrack(cacheKey);
       const normalizedPreferredSource = sanitizePreferredSource(preferredSource);
-      const recordingIdentity = [track.spotifyTrackId || "", track.isrc || "", track.title || "", track.artist || "", Number(track.durationMs || 0)].join("|");
+      const recordingIdentity = JSON.stringify([
+        String(track.spotifyTrackId || "").trim(),
+        normalizeLyricsTrackIsrc(track.isrc) || normalizeLyricsTrackIsrc(track.external_ids?.isrc),
+        track.title || "",
+        track.artist || "",
+        Number(track.durationMs || 0),
+      ]);
       let sourceRecord = getSourceRecord(cacheKey);
       if (force || (sourceRecord.identity && sourceRecord.identity !== recordingIdentity)) {
         sourceRecord = { bySource: new Map(), identity: recordingIdentity };
@@ -13823,7 +14902,7 @@ function createLyricsService({
       if (force || selectionKey !== requestKey) { selectionKey = requestKey; invalidateSelection(); }
       const requestGeneration = selectionGeneration;
       const isCurrentSelection = () => selectionGeneration === requestGeneration && selectionKey === requestKey;
-      let matchTrack = { ...track };
+      let matchTrack = track;
 
       if (!force && normalizedPreferredSource !== "auto") {
         const cachedSourcePacket = getCachedSourceLyricsPacket(
@@ -13832,7 +14911,7 @@ function createLyricsService({
           translationLanguage,
         );
         if (cachedSourcePacket) {
-          console.log(
+          if (typeof __DEV__ !== "undefined" && __DEV__) console.log(
             `[bridge-lyrics] per-source cache hit track=${cacheKey} source=${normalizedPreferredSource} lines=${cachedSourcePacket.lyrics.length}`,
           );
           lastDisplayedByTrack.set(cacheKey, cachedSourcePacket);
@@ -13961,7 +15040,7 @@ function createLyricsService({
       // A translation belongs to immutable content, not just its endpoint times.
       const getBasePacketSignature = (packet) => JSON.stringify([
         packet?.source || "", (packet?.lyrics || []).map(line => {
-          const { translatedText, backgroundTranslatedText, translationMeta, ...base } = line;
+          const { translatedText, backgroundTranslatedText, translationMeta, literalBackgroundParentheses, ...base } = line;
           return base;
         }),
       ]);
@@ -14171,27 +15250,18 @@ function createLyricsService({
         }
       };
 
-      let resolvedSpotifyAccessToken = "";
-      try {
-        resolvedSpotifyAccessToken = String(
-          (typeof getSpotifyAccessToken === "function"
-            ? await getSpotifyAccessToken()
-            : "") || "",
-        ).trim();
-      } catch {
-        // Spotify OAuth token unavailable; continue without it.
-      }
-
-      matchTrack = await buildLyricsMatchTrack(track, {
-        spotifyAccessToken: resolvedSpotifyAccessToken,
-      });
-
       const resolvedSpicyLyricsPublishableKey = await getSpicyLyricsPublishableKey();
-      // Credential/catalog setup can outlive a force refresh or source/track
+      // Credential setup can outlive a force refresh or source/track
       // switch. It must not replace the newer run's in-flight registry entry.
       if (!isCurrentSelection() || sourceCachesByTrack.get(cacheKey) !== sourceRecord) {
         return { trackId: cacheKey, lyrics: [], source: "stale-lyrics-request" };
       }
+      sourceRecord.metadataTrack ||= attachLyricsTrackMetadata(
+        { ...track, [lyricsTrackMetadata]: undefined },
+        { getSpotifyAccessToken },
+      );
+      const metadataContext = sourceRecord.metadataTrack[lyricsTrackMetadata];
+      matchTrack = { ...track, [lyricsTrackMetadata]: metadataContext };
       let flight = !force ? sourceFetchesInFlight.get(requestKey) : null;
       if (!flight || flight.record !== sourceRecord) {
         flight = { record: sourceRecord, listeners: new Set(), releases: new Set(), settled: false, latest: null, initial: null };
@@ -14220,7 +15290,6 @@ function createLyricsService({
           refreshMusixmatchUserToken,
           invalidateMusixmatchUserToken,
           spotifyWebToken: String(getSpotifyWebToken() || "").trim(),
-          spotifyAccessToken: resolvedSpotifyAccessToken,
           spicyLyricsPublishableKey: resolvedSpicyLyricsPublishableKey,
           waitForAutoCompletion: false,
         });
@@ -14469,11 +15538,10 @@ function createLyricsService({
         throw new Error("Lyrics vault is not initialized.");
       }
 
-      const tracePacket = {};
-      const trace = typeof __DEV__ !== 'undefined' && __DEV__ ? beginArrival(tracePacket, 'vault-ttml-import') : undefined;
-      if (trace) arrivalEvent(trace, 0, 'import-input-rn-received');
-      const parsed = trace ? arrivalSpan(trace, 0, 'parser', () => parseTtmlToLyrics(ttmlContent)) : parseTtmlToLyrics(ttmlContent);
-      if (trace && parsed.lyrics) linkArrival(parsed.lyrics, trace);
+      const trace = typeof __DEV__ !== 'undefined' && __DEV__ ? arrivalDiagnostics?.beginArrival({}, 'vault-ttml-import') : undefined;
+      if (typeof __DEV__ !== 'undefined' && __DEV__ && trace) arrivalDiagnostics?.arrivalEvent(trace, 0, 'import-input-rn-received');
+      const parsed = typeof __DEV__ !== 'undefined' && __DEV__ && trace && arrivalDiagnostics ? arrivalDiagnostics.arrivalSpan(trace, 0, 'parser', () => parseTtmlToLyrics(ttmlContent)) : parseTtmlToLyrics(ttmlContent);
+      if (typeof __DEV__ !== 'undefined' && __DEV__ && trace && parsed.lyrics) arrivalDiagnostics?.linkArrival(parsed.lyrics, trace);
       if (!parsed?.lyrics?.length) {
         throw new Error("TTML file did not contain any lyric lines.");
       }
@@ -14616,6 +15684,7 @@ function createLyricsService({
 export {
   createLyricsService,
   fetchFromSpicyLyrics,
+  fetchLrcRedExportLyrics,
   getAvailableLyricsSources,
   getTemporarilyDisabledLyricsSources,
   probeLyricsSource,

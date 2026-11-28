@@ -1,5 +1,9 @@
 //! Vello rasterization, shared GPU blur/composition, optional timestamp brackets.
+#[cfg(feature = "dev-frame-trace")]
+use crate::frame_trace::{Capture, GPU_SLOTS, GpuSlot, Request, Trace};
 use serde::Serialize;
+#[cfg(any(test, feature = "dev-render-metrics"))]
+use std::time::Instant;
 use std::{
     fs::File,
     io::BufWriter,
@@ -8,7 +12,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::Instant,
 };
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene, peniko::Color};
 use wgpu::{util::DeviceExt, *};
@@ -19,12 +22,13 @@ type Error = Box<dyn std::error::Error>;
 // Emphasized glyph glow shares these bases, so its spread narrows too.
 const LYRIC_BLUR_SIGMA_SCALE: f32 = 0.4;
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct FrameStats {
     pub cpu_encode_ms: f64,
     pub wait_readback_ms: f64,
     pub gpu_interval_ms: Option<f64>,
 }
+#[cfg(any(test, feature = "dev-render-metrics"))]
 struct Timestamps {
     queries: QuerySet,
     resolve: Buffer,
@@ -64,6 +68,7 @@ struct Filter {
     composite: ComputePipeline,
     composite_group: BindGroup,
     band: Buffer,
+    blur: Buffer,
     // Textures retained for the lifetime of the bind groups, avoiding per-frame allocation.
     _textures: Vec<Texture>,
 }
@@ -75,9 +80,12 @@ pub struct Gpu {
     renderer: Renderer,
     sharp: Texture,
     sharp_view: TextureView,
+    overlay: Texture,
+    overlay_view: TextureView,
     target: Texture,
     target_view: TextureView,
     filter: Filter,
+    #[cfg(any(test, feature = "dev-render-metrics"))]
     timestamps: Option<Timestamps>,
     width: u32,
     height: u32,
@@ -159,6 +167,7 @@ impl Filter {
     fn new(
         device: &Device,
         sharp: &Texture,
+        overlay: &Texture,
         target: &Texture,
         width: u32,
         height: u32,
@@ -259,6 +268,7 @@ impl Filter {
             })
             .collect();
         let band = uniform(device, "protected active and next band", [0.0; 4]);
+        let blur = uniform(device, "inactive line blur strength", [1.0, 0.0, 0.0, 0.0]);
         let composite_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("composite inputs"),
             layout: &composite.get_bind_group_layout(0),
@@ -267,9 +277,14 @@ impl Filter {
                 view_entry(1, &views[2]),
                 view_entry(2, &views[4]),
                 view_entry(3, &target_view),
+                view_entry(5, &overlay.create_view(&Default::default())),
                 BindGroupEntry {
                     binding: 4,
                     resource: band.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 6,
+                    resource: blur.as_entire_binding(),
                 },
             ],
         });
@@ -282,6 +297,7 @@ impl Filter {
             composite,
             composite_group,
             band,
+            blur,
             _textures: textures,
         }
     }
@@ -348,33 +364,42 @@ impl Gpu {
                 ..Default::default()
             })
             .await?;
-        let adapter_name = format!("{:?}", adapter.get_info());
-        println!("Adapter: {adapter_name}");
-        let wanted = Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-        let timestamp_supported = adapter.features().contains(wanted);
-        // GPU Vello, compute blur, adapter timestamp, adapter encoder timestamp,
-        // enabled bracket features. Rendering never depends on timestamp queries.
-        let capabilities =
-            3 | if adapter.features().contains(Features::TIMESTAMP_QUERY) {
-                4
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        let (adapter_name, capabilities, required_features) = {
+            let adapter_name = format!("{:?}", adapter.get_info());
+            println!("KineSync Rust renderer adapter: {adapter_name}");
+            let wanted = Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+            let supported = adapter.features();
+            // GPU Vello, compute blur, adapter timestamp, adapter encoder timestamp,
+            // and enabled timestamp brackets.
+            let capabilities =
+                3 | if supported.contains(Features::TIMESTAMP_QUERY) {
+                    4
+                } else {
+                    0
+                } | if supported.contains(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) {
+                    8
+                } else {
+                    0
+                } | if supported.contains(wanted) { 16 } else { 0 };
+            let required_features = if supported.contains(wanted) {
+                wanted
             } else {
-                0
-            } | if adapter
-                .features()
-                .contains(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
-            {
-                8
-            } else {
-                0
-            } | if timestamp_supported { 16 } else { 0 };
+                Features::empty()
+            };
+            (adapter_name, capabilities, required_features)
+        };
+        #[cfg(not(any(test, feature = "dev-render-metrics")))]
+        let (adapter_name, capabilities, required_features) = (String::new(), 3, Features::empty());
+        let mut required_limits = wgpu::Limits::default();
+        required_limits.max_inter_stage_shader_variables = required_limits
+            .max_inter_stage_shader_variables
+            .min(adapter.limits().max_inter_stage_shader_variables);
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {
                 label: Some("lyrics-renderer"),
-                required_features: if timestamp_supported {
-                    wanted
-                } else {
-                    Features::empty()
-                },
+                required_features,
+                required_limits,
                 ..Default::default()
             })
             .await?;
@@ -398,10 +423,13 @@ impl Gpu {
         )?;
         let sharp = texture(&device, width, height, "vello-sharp");
         let target = texture(&device, width, height, "final-composite");
-        let filter = Filter::new(&device, &sharp, &target, width, height, scale);
+        let overlay = texture(&device, width, height, "unfiltered-footer");
+        let overlay_view = overlay.create_view(&Default::default());
+        let filter = Filter::new(&device, &sharp, &overlay, &target, width, height, scale);
         let sharp_view = sharp.create_view(&Default::default());
         let target_view = target.create_view(&Default::default());
-        let timestamps = timestamp_supported.then(|| Timestamps {
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        let timestamps = (!required_features.is_empty() && surface.is_none()).then(|| Timestamps {
             queries: device.create_query_set(&QuerySetDescriptor {
                 label: Some("whole frame GPU interval"),
                 ty: QueryType::Timestamp,
@@ -420,9 +448,10 @@ impl Gpu {
                 mapped_at_creation: false,
             }),
         });
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         println!(
             "GPU timestamp brackets: {}",
-            if timestamp_supported {
+            if !required_features.is_empty() {
                 "supported (includes queue gaps across Vello submission)"
             } else {
                 "unsupported; CPU/wall only"
@@ -435,9 +464,12 @@ impl Gpu {
             renderer,
             sharp,
             sharp_view,
+            overlay,
+            overlay_view,
             target,
             target_view,
             filter,
+            #[cfg(any(test, feature = "dev-render-metrics"))]
             timestamps,
             width,
             height,
@@ -465,10 +497,13 @@ impl Gpu {
         self.sharp = texture(&self.device, width, height, "resized-sharp");
         self.target = texture(&self.device, width, height, "resized-composite");
         self.sharp_view = self.sharp.create_view(&Default::default());
+        self.overlay = texture(&self.device, width, height, "resized-footer");
+        self.overlay_view = self.overlay.create_view(&Default::default());
         self.target_view = self.target.create_view(&Default::default());
         self.filter = Filter::new(
             &self.device,
             &self.sharp,
+            &self.overlay,
             &self.target,
             width,
             height,
@@ -500,13 +535,40 @@ impl Gpu {
         scene: &Scene,
         protection: (f32, f32),
         blur: bool,
-        profile: bool,
+        wait_for_completion: bool,
+        appearance: bool,
+        glow: bool,
+    ) -> Result<FrameStats, Error> {
+        self.render_frame_with_overlay(
+            scene,
+            None,
+            protection,
+            if blur { 1.0 } else { 0.0 },
+            wait_for_completion,
+            appearance,
+            glow,
+        )
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Explicit render pass configuration"
+    )]
+    fn render_frame_with_overlay(
+        &mut self,
+        scene: &Scene,
+        overlay: Option<&Scene>,
+        protection: (f32, f32),
+        blur: f32,
+        wait_for_completion: bool,
         appearance: bool,
         glow: bool,
     ) -> Result<FrameStats, Error> {
         self.check_error()?;
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let start = Instant::now();
-        let timestamps = self.timestamps.as_ref().filter(|_| profile);
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        let timestamps = self.timestamps.as_ref().filter(|_| wait_for_completion);
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         if let Some(ts) = timestamps {
             let mut encoder = self.device.create_command_encoder(&Default::default());
             encoder.write_timestamp(&ts.queries, 0);
@@ -524,16 +586,31 @@ impl Gpu {
                 antialiasing_method: AaConfig::Area,
             },
         )?;
+        self.renderer.render_to_texture(
+            &self.device,
+            &self.queue,
+            overlay.unwrap_or(&Scene::new()),
+            &self.overlay_view,
+            &RenderParams {
+                base_color: Color::TRANSPARENT,
+                width: self.width,
+                height: self.height,
+                antialiasing_method: AaConfig::Area,
+            },
+        )?;
         let values = [
             protection.0,
             protection.1,
-            if blur { 1.0 } else { 0.0 }
+            if blur > 0.0 { 1.0 } else { 0.0 }
                 + if appearance { 2.0 } else { 0.0 }
                 + if glow { 4.0 } else { 0.0 },
             self.scale,
         ];
         let band: [u8; 16] = std::array::from_fn(|i| values[i / 4].to_le_bytes()[i % 4]);
         self.queue.write_buffer(&self.filter.band, 0, &band);
+        let blur_strength = blur.clamp(0.0, 1.0).to_le_bytes();
+        self.queue
+            .write_buffer(&self.filter.blur, 0, &blur_strength);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.filter.encode(
             &mut encoder,
@@ -543,21 +620,25 @@ impl Gpu {
                 self.height,
                 protection,
                 self.scale,
-                blur,
+                blur > 0.0,
                 appearance && glow,
             ),
         );
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         if let Some(ts) = timestamps {
             encoder.write_timestamp(&ts.queries, 1);
             encoder.resolve_query_set(&ts.queries, 0..2, &ts.resolve, 0);
             encoder.copy_buffer_to_buffer(&ts.resolve, 0, &ts.readback, 0, 16);
         }
         self.queue.submit([encoder.finish()]);
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let cpu_encode_ms = start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let wait = Instant::now();
-        if profile {
+        if wait_for_completion {
             self.device.poll(PollType::wait_indefinitely())?;
         }
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let gpu_interval_ms = if let Some(ts) = timestamps {
             let data = read_buffer(&self.device, &ts.readback)?;
             let a = u64::from_le_bytes(data[..8].try_into()?);
@@ -568,11 +649,15 @@ impl Gpu {
             None
         };
         self.check_error()?;
-        Ok(FrameStats {
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        let stats = FrameStats {
             cpu_encode_ms,
             wait_readback_ms: wait.elapsed().as_secs_f64() * 1000.0,
             gpu_interval_ms,
-        })
+        };
+        #[cfg(not(any(test, feature = "dev-render-metrics")))]
+        let stats = FrameStats::default();
+        Ok(stats)
     }
     fn check_error(&self) -> Result<(), Error> {
         if let Some(message) = self
@@ -680,27 +765,53 @@ fn transparent_alpha(
     backend: Backend,
     modes: &[CompositeAlphaMode],
 ) -> Result<CompositeAlphaMode, Error> {
+    transparent_alpha_for_platform(backend, modes, cfg!(target_os = "android"))
+}
+
+fn transparent_alpha_for_platform(
+    backend: Backend,
+    modes: &[CompositeAlphaMode],
+    android_texture: bool,
+) -> Result<CompositeAlphaMode, Error> {
     if modes.contains(&CompositeAlphaMode::PreMultiplied) {
         Ok(CompositeAlphaMode::PreMultiplied)
     } else if backend == Backend::Metal && modes.contains(&CompositeAlphaMode::PostMultiplied) {
         // Only the exact locked Metal backend has the documented metadata bug.
         Ok(CompositeAlphaMode::PostMultiplied)
+    } else if android_texture
+        && backend == Backend::Vulkan
+        && modes.contains(&CompositeAlphaMode::Inherit)
+    {
+        // Android WSI inherits native window composition. Our non-opaque
+        // TextureView consumes premultiplied RGBA, matching the shared blit.
+        Ok(CompositeAlphaMode::Inherit)
     } else {
         Err("Surface lacks supported premultiplied transparency".into())
     }
 }
 
 /// A retained platform surface. Caller keeps its platform layer alive through Drop.
+/// On iOS all three configure paths use the patched HAL's main-thread layer
+/// setters. Keep full configure calls on the worker: wgpu-core waits for GPU
+/// completion before entering the HAL. Main must never wait for this worker.
 pub struct SurfaceRenderer {
     surface: Surface<'static>,
     gpu: Gpu,
     config: SurfaceConfiguration,
     blitter: SurfaceBlit,
+    #[cfg(any(test, feature = "dev-render-metrics"))]
     pub timing: SurfaceTiming,
     flight: Flight,
+    #[cfg(feature = "dev-frame-trace")]
+    trace: Option<Trace>,
+    #[cfg(feature = "dev-frame-trace")]
+    trace_session: u64,
+    #[cfg(feature = "dev-frame-trace")]
+    trace_gpu: Option<[GpuSlot; GPU_SLOTS]>,
     _instance: Instance,
 }
 impl SurfaceRenderer {
+    #[cfg(any(test, feature = "dev-render-metrics"))]
     pub fn capabilities(&self) -> u32 {
         self.gpu.capabilities
     }
@@ -742,11 +853,71 @@ impl SurfaceRenderer {
             gpu,
             config,
             blitter,
+            #[cfg(any(test, feature = "dev-render-metrics"))]
             timing: SurfaceTiming::default(),
             flight: Flight::default(),
+            #[cfg(feature = "dev-frame-trace")]
+            trace: None,
+            #[cfg(feature = "dev-frame-trace")]
+            trace_session: 0,
+            #[cfg(feature = "dev-frame-trace")]
+            trace_gpu: None,
             _instance: instance,
         })
     }
+    #[cfg(feature = "dev-frame-trace")]
+    pub(crate) fn set_frame_trace(&mut self, capture: Option<Capture>) {
+        self.trace_session += 1;
+        self.trace = capture.map(|capture| Trace::new(capture, self.trace_session));
+        if capture.is_some() && self.gpu.capabilities & 16 != 0 && self.trace_gpu.is_none() {
+            self.trace_gpu = Some(GpuSlot::pool(&self.gpu.device));
+        }
+    }
+
+    #[cfg(feature = "dev-frame-trace")]
+    pub(crate) fn begin_frame_trace(&mut self, request: Request) {
+        if let Some(trace) = &mut self.trace {
+            trace.begin(request);
+        }
+    }
+
+    #[cfg(feature = "dev-frame-trace")]
+    pub(crate) fn finish_frame_trace(&mut self, status: i32) {
+        if let Some(trace) = &mut self.trace {
+            trace.finish(status);
+        }
+    }
+
+    #[cfg(feature = "dev-frame-trace")]
+    pub(crate) fn trace_snapshot(
+        &mut self,
+        cutoff_ms: f64,
+        worker_ms: f64,
+        segment: u64,
+        export: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let Some(trace) = &mut self.trace else {
+            return Ok(Vec::new());
+        };
+        let unavailable = if self.gpu.capabilities & 4 == 0 {
+            Some("Adapter does not support GPU timestamp queries.")
+        } else if self.gpu.capabilities & 8 == 0 {
+            Some("Adapter does not support encoder timestamp queries.")
+        } else {
+            None
+        };
+        let snapshot = trace.snapshot(cutoff_ms, segment, export, unavailable)?;
+        if let Some(slots) = &mut self.trace_gpu
+            && slots.iter().any(|slot| !slot.free())
+        {
+            // Harvest a final sample even if the display link parked. This does
+            // not acquire a drawable, submit work, or wait for GPU completion.
+            self.gpu.device.poll(PollType::Poll)?;
+            trace.collect_gpu(slots, worker_ms, self.gpu.queue.get_timestamp_period());
+        }
+        Ok(snapshot)
+    }
+
     pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<(), Error> {
         self.gpu.resize(width, height, scale)?;
         self.blitter
@@ -759,15 +930,32 @@ impl SurfaceRenderer {
     /// Poll callbacks without waiting. A denied slot never queues a target or
     /// modifies animation state; the next display callback supplies fresh time.
     pub fn ready(&mut self) -> Result<bool, Error> {
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let start = Instant::now();
         self.gpu.device.poll(PollType::Poll)?;
-        self.timing.poll_ms = start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        {
+            self.timing.poll_ms = start.elapsed().as_secs_f64() * 1000.0;
+        }
+        #[cfg(feature = "dev-frame-trace")]
+        if let Some(trace) = &mut self.trace
+            && let Some(attempt) = &trace.attempt
+            && let Some(slots) = &mut self.trace_gpu
+        {
+            trace.collect_gpu(
+                slots,
+                attempt.now_ms(),
+                self.gpu.queue.get_timestamp_period(),
+            );
+        }
         self.gpu.check_error()?;
         Ok(self.flight.ready())
     }
+    #[cfg(any(test, feature = "dev-render-metrics"))]
     pub fn completed(&self) -> u64 {
         self.flight.completed()
     }
+    #[cfg(any(test, feature = "dev-render-metrics"))]
     pub fn outstanding(&self) -> u64 {
         self.flight.submitted - self.flight.completed()
     }
@@ -778,9 +966,17 @@ impl SurfaceRenderer {
             self.flight.ready(),
             "caller must reserve capacity before scene sampling"
         );
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let acquire_start = Instant::now();
         let acquired = self.surface.get_current_texture();
-        self.timing.acquire_ms = acquire_start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        {
+            self.timing.acquire_ms = acquire_start.elapsed().as_secs_f64() * 1000.0;
+        }
+        #[cfg(feature = "dev-frame-trace")]
+        if let Some(attempt) = self.trace.as_mut().and_then(|trace| trace.attempt.as_mut()) {
+            attempt.acquire(self.timing.acquire_ms);
+        }
         let frame = match acquired {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
@@ -805,7 +1001,7 @@ impl SurfaceRenderer {
         band: (f32, f32),
         frame: SurfaceTexture,
     ) -> Result<(FrameStats, f64), Error> {
-        self.render_surface(scene, band, frame, false, false)
+        self.render_surface(scene, None, band, frame, false, false, 1.0)
     }
     pub fn render_appearance(
         &mut self,
@@ -814,40 +1010,114 @@ impl SurfaceRenderer {
         frame: SurfaceTexture,
         glow: bool,
     ) -> Result<(FrameStats, f64), Error> {
-        self.render_surface(scene, band, frame, true, glow)
+        self.render_surface(scene, None, band, frame, true, glow, 1.0)
     }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Explicit render pass configuration"
+    )]
+    pub(crate) fn render_overlay_scaled(
+        &mut self,
+        scene: &Scene,
+        overlay: &Scene,
+        band: (f32, f32),
+        frame: SurfaceTexture,
+        glow: bool,
+        blur: f32,
+    ) -> Result<(FrameStats, f64), Error> {
+        self.render_surface(scene, Some(overlay), band, frame, true, glow, blur)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Explicit render pass configuration"
+    )]
     fn render_surface(
         &mut self,
         scene: &Scene,
+        overlay: Option<&Scene>,
         band: (f32, f32),
         frame: SurfaceTexture,
         appearance: bool,
         glow: bool,
+        blur: f32,
     ) -> Result<(FrameStats, f64), Error> {
         // All shared texture accesses and Vello pool reuse are ordered on one
         // queue. wgpu retains submitted resources. No GPU wait in live render.
+        #[cfg(feature = "dev-frame-trace")]
+        let trace_slot = if let Some(trace) = &mut self.trace
+            && let Some(slots) = &self.trace_gpu
+            && let Some(attempt) = &mut trace.attempt
+        {
+            let overhead = Instant::now();
+            if let Some(index) = slots.iter().position(GpuSlot::free) {
+                let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+                slots[index].start(&mut encoder);
+                self.gpu.queue.submit([encoder.finish()]);
+                attempt.marker_cpu(overhead);
+                Some(index)
+            } else {
+                attempt.marker_cpu(overhead);
+                trace.gpu_slot_full();
+                None
+            }
+        } else {
+            None
+        };
         let stats = self
             .gpu
-            .render_frame(scene, band, true, false, appearance, glow)?;
+            .render_frame_with_overlay(scene, overlay, band, blur, false, appearance, glow)?;
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let start = Instant::now();
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         self.blitter.copy(
             &mut encoder,
             &frame.texture.create_view(&Default::default()),
         );
+        #[cfg(feature = "dev-frame-trace")]
+        if let Some(index) = trace_slot
+            && let Some(slots) = &self.trace_gpu
+            && let Some(attempt) = self.trace.as_mut().and_then(|trace| trace.attempt.as_mut())
+        {
+            let overhead = Instant::now();
+            slots[index].end(&mut encoder);
+            attempt.marker_cpu(overhead);
+        }
         let commands = encoder.finish();
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let submit_start = Instant::now();
         self.gpu.queue.submit([commands]);
-        self.timing.submit_ms = submit_start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        {
+            self.timing.submit_ms = submit_start.elapsed().as_secs_f64() * 1000.0;
+        }
         let (id, completed) = self.flight.submit();
         self.gpu.queue.on_submitted_work_done(move || {
             completed.fetch_max(id, Ordering::Release);
         });
+        #[cfg(any(test, feature = "dev-render-metrics"))]
         let present_start = Instant::now();
         self.gpu.queue.present(frame);
-        self.timing.present_call_ms = present_start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        {
+            self.timing.present_call_ms = present_start.elapsed().as_secs_f64() * 1000.0;
+        }
+        #[cfg(feature = "dev-frame-trace")]
+        if let Some(attempt) = self.trace.as_mut().and_then(|trace| trace.attempt.as_mut()) {
+            attempt.present(stats.cpu_encode_ms, present_start);
+            if let Some(index) = trace_slot
+                && let Some(slots) = &mut self.trace_gpu
+            {
+                let overhead = Instant::now();
+                slots[index].map(attempt.key());
+                attempt.marker_cpu(overhead);
+            }
+        }
         self.gpu.check_error()?;
-        Ok((stats, start.elapsed().as_secs_f64() * 1000.0))
+        #[cfg(any(test, feature = "dev-render-metrics"))]
+        let blit_ms = start.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(not(any(test, feature = "dev-render-metrics")))]
+        let blit_ms = 0.0;
+        Ok((stats, blit_ms))
     }
 }
 impl Drop for SurfaceRenderer {
@@ -875,6 +1145,7 @@ impl Flight {
         (self.submitted, self.completed.clone())
     }
 }
+#[cfg(any(test, feature = "dev-render-metrics"))]
 #[derive(Default)]
 pub struct SurfaceTiming {
     pub acquire_ms: f64,
@@ -958,6 +1229,110 @@ impl SurfaceBlit {
 #[cfg(test)]
 mod ownership_tests {
     use super::*;
+    #[test]
+    #[ignore = "requires a working Vulkan adapter; run explicitly for host pixel proof"]
+    fn credits_pixels_bypass_glow_and_blur_and_static_empty_replaces_prior_frame() {
+        let mut fonts = crate::typography::Fonts::default();
+        fonts
+            .register(
+                &std::fs::read(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../ExpoLyrics/assets/fonts/SF-Pro-Display-Regular.otf"
+                ))
+                .unwrap(),
+                &std::fs::read(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../ExpoLyrics/assets/fonts/SF-Pro-Display-Bold.otf"
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+        let settings = crate::typography::Settings {
+            style: crate::typography::Style::Spicy,
+            font_scale: 1.0,
+            landscape: false,
+        };
+        let footer = crate::credits::build(
+            &crate::live::Credits {
+                songwriters: vec!["Writer".into()],
+                ..Default::default()
+            },
+            &settings,
+            390,
+            1.0,
+            &mut fonts,
+        )
+        .unwrap();
+        let mut overlay = Scene::new();
+        footer.draw(&mut overlay, 70.0, 390, 256.0, 1.0);
+        let mut gpu = pollster::block_on(Gpu::new(390, 256)).unwrap();
+        gpu.render_frame(&overlay, (0.0, 256.0), false, false, false, false)
+            .unwrap();
+        let reference = gpu.read_pixels().unwrap();
+        assert!(reference.chunks_exact(4).any(|p| p[3] > 100));
+        assert!(
+            reference.chunks_exact(4).all(|p| p[3] <= 144),
+            "Skia credits alpha is 0.56"
+        );
+        for band in [(0.0, 20.0), (60.0, 120.0)] {
+            gpu.render_frame_with_overlay(
+                &Scene::new(),
+                Some(&overlay),
+                band,
+                1.0,
+                false,
+                true,
+                true,
+            )
+            .unwrap();
+            assert!(
+                gpu.read_pixels().unwrap() == reference,
+                "footer must be pixel-identical with blur/glow enabled, without widening the band"
+            );
+        }
+        for title in ["No synced lyrics yet", "This song is an instrumental"] {
+            for subtitle in [
+                "Loading best lyrics source on mobile...",
+                "Source: unavailable",
+            ] {
+                let empty = crate::credits::empty_scene(
+                    &crate::live::EmptyState {
+                        title: title.into(),
+                        subtitle: subtitle.into(),
+                    },
+                    390,
+                    256,
+                    1.0,
+                    &mut fonts,
+                );
+                assert!(!empty.encoding().draw_data.is_empty());
+                gpu.render_frame(&empty, (0.0, 256.0), true, false, false, false)
+                    .unwrap();
+                let pixels = gpu.read_pixels().unwrap();
+                assert_ne!(
+                    pixels, reference,
+                    "first static frame must replace credits without a timed row"
+                );
+                assert!(pixels.chunks_exact(4).any(|p| p[3] > 200));
+                // The idle frame is stable, including after prior animated content.
+                gpu.render_frame(&empty, (0.0, 256.0), true, false, false, false)
+                    .unwrap();
+                let repeated = gpu.read_pixels().unwrap();
+                let differences = repeated.iter().zip(&pixels).filter(|(a, b)| a != b).count();
+                let max_delta = repeated
+                    .iter()
+                    .zip(&pixels)
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap();
+                assert!(
+                    repeated == pixels,
+                    "static text must remain stable: {differences} bytes, max delta {max_delta}"
+                );
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires a working Vulkan adapter; run explicitly for host proxy proof"]
     fn real_gpu_two_frames_keep_texture_and_buffer_ownership_ordered() {
@@ -1085,6 +1460,22 @@ mod ownership_tests {
         );
         assert!(transparent_alpha(Backend::Vulkan, &[Opaque, PostMultiplied]).is_err());
         assert!(transparent_alpha(Backend::Metal, &[Opaque]).is_err());
+    }
+    #[test]
+    fn android_texture_inherits_only_native_vulkan_composition() {
+        use CompositeAlphaMode::{Inherit, Opaque, PreMultiplied};
+        assert_eq!(
+            transparent_alpha_for_platform(Backend::Vulkan, &[Inherit], true).unwrap(),
+            Inherit
+        );
+        assert_eq!(
+            transparent_alpha_for_platform(Backend::Vulkan, &[Inherit, PreMultiplied], true)
+                .unwrap(),
+            PreMultiplied
+        );
+        assert!(transparent_alpha_for_platform(Backend::Vulkan, &[Inherit], false).is_err());
+        assert!(transparent_alpha_for_platform(Backend::Metal, &[Inherit], true).is_err());
+        assert!(transparent_alpha_for_platform(Backend::Vulkan, &[Opaque], true).is_err());
     }
     #[test]
     fn burst_capacity_drops_opportunities_without_backlog() {

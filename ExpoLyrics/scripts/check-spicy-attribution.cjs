@@ -37,44 +37,8 @@ const xml = lyricsToTtml({ lyrics: [{ lineStartTime: 0, lineEndTime: 1000,
   syllables: [{ text: 'Hello', startTime: 0, endTime: 1000 }] }], metadata: { attribution } });
 assert.deepEqual(parseTtmlToLyrics(xml).metadata.attribution, JSON.parse(JSON.stringify(attribution)), 'TTML preserves contributor URLs');
 
-class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.events = {}; }
-  appendChild(child) { this.children.push(child); }
-  addEventListener(type, handler) { this.events[type] = handler; }
-}
-class Anchor extends Element {}
 const descendants = node => Array.isArray(node) ? node.flatMap(descendants)
   : node ? [node, ...(node.children || []).flatMap(descendants)] : [];
-for (const file of ['amll-webview-entry.ts', 'spicy-webview-entry.ts']) {
-  const source = read(`components/lyrics/${file}`);
-  const start = source.indexOf('function appendCreditsContent(');
-  const end = source.indexOf('\nfunction ', start + 1);
-  const js = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-  const messages = [];
-  const context = vm.createContext({
-    HTMLAnchorElement: Anchor,
-    document: { createElement: tag => tag === 'a' ? new Anchor(tag) : new Element(tag), createTextNode: textContent => ({ textContent }) },
-    post: message => messages.push(message),
-  });
-  vm.runInContext(js, context);
-  const container = new Element('div');
-  context.appendCreditsContent(container, [], attribution);
-  const anchors = descendants(container).filter(node => node instanceof Anchor);
-  assert.deepEqual(anchors.map(node => [node.textContent, node.href]), [
-    ['@maker', profiles.Maker.url], ['@uploader', profiles.Uploader.url],
-  ]);
-  for (const anchor of anchors) {
-    let prevented = false;
-    let stopped = false;
-    anchor.events.click({ preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
-    assert.ok(prevented && stopped, 'profile clicks must not trigger lyric seeking');
-    assert.equal(messages.at(-1).url, anchor.href);
-    assert.equal(messages.at(-1).type, 'attributionLink');
-  }
-  const uploaderOnly = new Element('div');
-  context.appendCreditsContent(uploaderOnly, [], { uploader: attribution.uploader });
-  assert.ok(descendants(uploaderOnly).some(node => node.textContent === 'Uploaded By: '));
-}
 
 // Render the native footer with lightweight host elements and exercise its actual handlers.
 const nativeSource = read('components/lyrics/native/native-lyrics-view.tsx');
@@ -155,6 +119,28 @@ for (const link of nativeLinks) {
   assert.ok(stopped);
 }
 assert.deepEqual(opened, [profiles.Maker.url, profiles.Uploader.url]);
+for (const provider of ['Apple Music', 'Spotify', 'Unknown']) {
+  context.metadata = { spicyApi: { fetchedAt: 1, expiresAt: 2 }, attribution: { source: 'official', provider } };
+  vm.runInContext(`(() => { ${nativeJs} })()`, context);
+  const content = descendants(context.result);
+  assert.ok(content.some(node => node.children?.includes('Provided By: ')), 'Native official provider credit is rendered without opening the popup');
+  assert.ok(content.some(node => node.children?.includes(provider)));
+  assert.equal(content.filter(node => node.props?.accessibilityRole === 'link').length, 0);
+}
+
+// Exercise the unchanged Rust JS credit packet independently of popup visibility.
+const rustSource = read('components/lyrics/rust/rust-lyrics-view.tsx');
+const rustCredits = rustSource.slice(rustSource.indexOf('const credits = useMemo('), rustSource.indexOf('const lyricsStatusMessage ='));
+const rustCreditsJs = ts.transpileModule(`${rustCredits}\nresult = credits;`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+for (const value of [attribution, ...['Apple Music', 'Spotify', 'Unknown'].map(provider => ({ source: 'official', provider }))]) {
+  const packet = vm.createContext({ metadata: { attribution: value }, useMemo: callback => callback(), result: null });
+  vm.runInContext(rustCreditsJs, packet);
+  assert.equal(packet.result.attribution.provider, value.provider, 'Rust keeps provider credit independently of community status');
+  if (value.community) {
+    assert.equal(packet.result.attribution.maker_url, profiles.Maker.url);
+    assert.equal(packet.result.attribution.uploader_url, profiles.Uploader.url);
+  }
+}
 
 // Exercise the persistent overlay with real component handlers and shared progress.
 let expanded = false;
@@ -186,11 +172,27 @@ const overlayCode = ts.transpileModule(read('components/lyrics/lyrics-attributio
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 vm.runInNewContext(overlayCode, { exports: overlayModule.exports, require(name) {
+  if (name === '@/lib/lyrics-policy') return require('../lib/lyrics-policy');
   if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
   if (name === 'react') return { memo: component => component, useEffect(callback, deps) {
     if (!previousOverlayDeps || deps.some((value, index) => value !== previousOverlayDeps[index])) callback();
     previousOverlayDeps = deps;
   }, useState: () => [expanded, value => { expanded = value; stateUpdates++; }] };
+  if (name === '@/components/ui/native-touchable') return {
+    NativeTouchable: props => jsx('Pressable', { ...props, children: props.children }),
+  };
+  if (name === '@/components/lyrics/lyrics-glass-dialog') return {
+    LyricsGlassDialog: props => {
+      const padding = { paddingTop: Math.max(24, insets.top), paddingBottom: Math.max(24, insets.bottom), paddingLeft: Math.max(24, insets.left), paddingRight: Math.max(24, insets.right) };
+      const backdrop = jsx('Pressable', { accessible: true, accessibilityRole: 'button', accessibilityLabel: props.closeLabel, onPress: props.onClose, style: [{}, {}, padding] });
+      const panel = jsx('View', { accessibilityViewIsModal: true, onAccessibilityEscape: props.onClose, style: { flexShrink: 1 }, children: jsx('ScrollView', { style: { flexShrink: 1 }, children: props.children }) });
+      const content = jsx('View', { pointerEvents: 'box-none', style: [{}, padding], children: jsx('View', { style: { flexShrink: 1 }, children: panel }) });
+      return jsx('Modal', { ...props, transparent: true, visible: props.visible, animationType: 'fade', statusBarTranslucent: true, supportedOrientations: ['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right'], onRequestClose: props.onClose, children: [backdrop, content] });
+    },
+    LyricsDialogTitle: props => jsx('Text', props),
+    LyricsDialogAction: props => jsx('Pressable', { ...props, accessibilityRole: 'button', children: jsx('Text', { children: props.label }) }),
+    dialogStyles: { description: {}, title: {}, detailProvider: {}, close: {}, closeText: {}, disabled: {} },
+  };
   if (name === 'expo-blur') return { BlurView: 'BlurView' };
   if (name === 'expo-image') return { Image: 'Image' };
   if (name === 'react-native-safe-area-context') return { useSafeAreaInsets: () => insets };
@@ -296,7 +298,7 @@ for (const [width, height, left, right] of [[844, 390, 59, 0], [844, 390, 0, 59]
   assert.deepEqual(Array.from(modal.props.supportedOrientations || []), ['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']);
   assert.equal(modal.key, undefined);
   const scrim = nodes.find(node => node.props?.accessibilityLabel === 'Close lyrics attribution');
-  const padding = scrim.props.style[1];
+  const padding = scrim.props.style[2];
   for (const edge of ['Top', 'Bottom', 'Left', 'Right']) assert.equal(padding['padding' + edge], Math.max(24, insets[edge.toLowerCase()]));
   assert.equal(nodes.find(node => node.props?.accessibilityViewIsModal).props.style.flexShrink, 1);
   assert.equal(nodes.find(node => node.tag === 'ScrollView').props.style.flexShrink, 1, 'Short landscape constrains the scroll viewport, leaving Done reachable');
@@ -313,9 +315,13 @@ for (const dismiss of [
   assert.equal(expanded, false, 'Back, accessibility escape, scrim and Done dismiss details');
 }
 expanded = true;
-let stoppedInside = false;
-nodes.find(node => node.props?.accessibilityViewIsModal).props.onPress({ stopPropagation() { stoppedInside = true; } });
-assert.ok(stoppedInside, 'Inside taps do not dismiss the scrollable panel');
+const modal = nodes.find(node => node.tag === 'Modal');
+const panel = nodes.find(node => node.props?.accessibilityViewIsModal);
+const backdrop = nodes.find(node => node.props?.accessibilityLabel === 'Close lyrics attribution');
+assert.equal(panel.props.onPress, undefined, 'Panel is a plain View rather than a press target');
+assert.ok(modal.children.includes(backdrop), 'Backdrop is a sibling of the dialog content');
+assert.ok(!tree(backdrop).includes(panel), 'Backdrop does not wrap the scrollable panel');
+assert.equal(expanded, true, 'Inside taps do not dismiss the scrollable panel');
 
 const avatars = nodes.filter(node => node.tag === 'Image');
 assert.equal(avatars.length, 4, 'Both compact and expanded attribution include both profile pictures');
@@ -331,6 +337,41 @@ for (const provider of ['Apple Music', 'Spotify']) {
   assert.ok(!compact.some(node => node.props?.accessibilityRole === 'link'));
   assert.ok(!compact.some(node => node.tag === 'Image'), 'Commercial provider labels do not gain contributor pictures');
 }
+for (const allCredits of [false, true]) {
+  for (const provider of ['Apple Music', 'Spotify', 'Unknown']) {
+    const official = { source: 'official', provider };
+    for (const provenance of [
+      { spicyApi: { fetchedAt: 1, expiresAt: 2 } },
+      { fetchOrigin: { host: 'api.spicylyrics.org' } },
+      { vault: { originalSource: 'spicy-lyrics' } },
+    ]) {
+      assert.equal(renderOverlay({ ...overlayProps, allCredits, metadata: { ...provenance, attribution: official } }), null,
+        `Spicy-origin ${provider} has no popup with allCredits=${allCredits}`);
+      assert.equal(sharedCursor, 4, 'Hidden popup still calls every shared-value hook');
+    }
+  }
+  for (const communityAttribution of [
+    { ...attribution, provider: 'Community provider', community: true },
+    { source: 'spicy_lyrics', provider: 'Legacy' },
+    { source: 'spl', provider: 'Legacy' },
+    { source: 'unknown', provider: 'Spicy Lyrics' },
+  ]) {
+    assert.ok(renderOverlay({ ...overlayProps, allCredits, metadata: { attribution: communityAttribution } }),
+      'Explicit community status and legacy community labels retain the popup');
+  }
+  assert.equal(renderOverlay({ ...overlayProps, allCredits, metadata: { attribution: { ...attribution, community: false } } }), null,
+    'Explicit non-community status overrides legacy source and provider labels');
+  for (const provider of ['Apple Music', 'Spotify']) {
+    assert.ok(renderOverlay({ ...overlayProps, allCredits, metadata: { attribution: { source: provider, provider } } }),
+      'Non-Spicy provider popup behavior is unchanged');
+    assert.equal(renderOverlay({ ...overlayProps, allCredits, isSpicyResponse: true, metadata: { attribution: { source: provider, provider } } }), null,
+      'Caller source provenance hides old official Spicy responses with no metadata provenance');
+  }
+}
+assert.ok(renderOverlay({ ...overlayProps, allCredits: true, metadata: { credits: { songwriters: ['Writer'] } } }),
+  'Desktop songwriter-only popup remains available');
+assert.equal(renderOverlay({ ...overlayProps, allCredits: true, metadata: { spicyApi: { fetchedAt: 1, expiresAt: 2 }, credits: { songwriters: ['Writer'] } } }), null,
+  'Desktop songwriter fallback cannot restore a non-community Spicy popup');
 reducedMotion = true;
 renderOverlay(overlayProps);
 assert.equal(sharedValues[0].get(), 0);
@@ -351,6 +392,10 @@ const controlCallbacks = {};
 function inspectPlayer(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(playerAst) === 'styles') playerStyles = node.initializer.arguments[0];
   if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(playerAst) === 'LyricsAttribution') attributionParent = node.parent;
+  if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(playerAst) === 'LyricsAttribution') {
+    assert.ok(node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(playerAst) === 'isSpicyResponse' && !property.initializer),
+      'The Spicy-only caller passes its source provenance to the shared popup');
+  }
   if (ts.isVariableDeclaration(node) && ['showControls', 'hideControls'].includes(node.name.getText(playerAst))) controlCallbacks[node.name.getText(playerAst)] = node.initializer.arguments[0].getText(playerAst);
   ts.forEachChild(node, inspectPlayer);
 }
@@ -358,8 +403,7 @@ inspectPlayer(playerAst);
 for (const [name, target] of [['showControls', 1], ['hideControls', 0]]) {
   const events = [];
   vm.runInNewContext(`(${controlCallbacks[name]})()`, {
-    controlsTarget: { set: value => events.push(['target', value]) },
-    setControlsVisible: () => events.push(['react']), controlsOpacity: {}, controlsTranslateY: {},
+    animateControls: () => events.push(['react']), controlsTarget: { get: () => 0, set: value => events.push(['target', value]) },
     withTiming: () => {}, ReanimatedEasing: { out: value => value, cubic: 'cubic' },
   });
   assert.deepEqual(events[0], ['target', target], 'Shared target is sent before the controls React update');
@@ -367,9 +411,57 @@ for (const [name, target] of [['showControls', 1], ['hideControls', 0]]) {
 assert.ok(attributionParent.openingElement.attributes.getText(playerAst).includes('styles.lyricsAttributionLayer'));
 const layerIndex = name => {
   const property = playerStyles.properties.find(property => property.name.getText(playerAst) === name);
-  return vm.runInNewContext(`(${property.initializer.getText(playerAst)})`, { StyleSheet: { absoluteFill: {} } }).zIndex;
+  assert.ok(property, `Expected player layer ${name} to exist`);
+  const zIndex = vm.runInNewContext(`(${property.initializer.getText(playerAst)})`, { StyleSheet: { absoluteFill: {} } }).zIndex;
+  assert.equal(typeof zIndex, 'number', `Expected an explicit zIndex for ${name}`);
+  return zIndex;
 };
-for (const name of ['controlsRevealZone', 'bottomArea', 'lyricsBottomBlurWrap']) {
+// The black gradient was removed. The moving fill's touch blocker remains a
+// sibling that attribution must sit above, along with the reveal zone and dock.
+assert.ok(!playerStyles.properties.some(property => property.name.getText(playerAst) === 'lyricsBottomBlurWrap'));
+for (const name of ['controlsRevealZone', 'bottomArea', 'fillTouchBlocker']) {
   assert.ok(layerIndex('lyricsAttributionLayer') > layerIndex(name), `Attribution must receive taps above ${name}`);
 }
+// Load the real dialog shell so sibling backdrop and modal View behavior stay covered.
+const dialogModule = { exports: {} };
+const dialogCode = ts.transpileModule(read('components/lyrics/lyrics-glass-dialog.tsx'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+let dialogClosed = 0;
+vm.runInNewContext(dialogCode, { exports: dialogModule.exports, require(name) {
+  if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
+  if (name === 'react') return { memo: component => component };
+  if (name === 'expo-blur') return { BlurView: 'BlurView' };
+  if (name === 'react-native-safe-area-context') return { useSafeAreaInsets: () => insets };
+  if (name === 'react-native') return {
+    Modal: 'Modal', Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+    StyleSheet: { create: styles => styles, absoluteFill: {}, absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, hairlineWidth: 1 },
+  };
+  if (name === 'react-native-gesture-handler') return { GestureHandlerRootView: 'GestureHandlerRootView', ScrollView: 'GestureScrollView' };
+  if (name === 'react-native-reanimated') return { __esModule: true, default: { View: 'AnimatedView' }, FadeIn: { duration: () => ({ reduceMotion: () => 'fade' }) }, ReduceMotion: { System: 'system' } };
+  if (name === '@/components/ui/native-touchable') return { NativeTouchable: props => jsx('Pressable', { ...props, children: props.children }) };
+  throw Error('Unexpected dialog import ' + name);
+} });
+const dialogNodes = tree(dialogModule.exports.LyricsGlassDialog({ visible: true, onClose: () => { dialogClosed++; }, closeLabel: 'Close dialog', children: 'Body' }));
+const dialogModal = dialogNodes.find(node => node.tag === 'Modal');
+const dialogBackdrop = dialogNodes.find(node => node.props?.accessibilityLabel === 'Close dialog');
+const dialogPanel = dialogNodes.find(node => node.props?.accessibilityViewIsModal);
+const dialogRoot = dialogNodes.find(node => node.tag === 'GestureHandlerRootView');
+assert.ok(dialogRoot, 'Dialog content is rooted for native gestures');
+assert.equal(dialogModal.props.visible, true);
+assert.equal(dialogBackdrop.props.accessible, true, 'Backdrop remains an accessible close action');
+assert.equal(dialogBackdrop.props.accessibilityRole, 'button');
+assert.equal(dialogBackdrop.props.accessibilityLabel, 'Close dialog');
+assert.equal(dialogBackdrop.props.onPress, dialogModal.props.onRequestClose, 'Outside tap and back share the close handler');
+assert.ok(dialogRoot.children.includes(dialogBackdrop), 'Backdrop is a sibling of the dialog panel');
+assert.ok(!tree(dialogBackdrop).includes(dialogPanel), 'Backdrop does not wrap the dialog panel');
+assert.equal(dialogPanel.tag, 'View', 'The dialog body is not a press target');
+assert.equal(dialogPanel.props.onPress, undefined);
+dialogPanel.props.onAccessibilityEscape();
+assert.equal(dialogClosed, 1, 'Accessibility escape still closes');
+dialogBackdrop.props.onPress();
+assert.equal(dialogClosed, 2, 'Outside tap still closes');
+assert.ok(dialogNodes.some(node => node.tag === 'GestureScrollView'), 'Dialog details scroll under gesture handler');
+assert.equal(dialogNodes.find(node => node.tag === 'GestureScrollView').children, 'Body');
+
 console.log('Spicy contributor links, native accessibility, and TTML attribution checks passed.');

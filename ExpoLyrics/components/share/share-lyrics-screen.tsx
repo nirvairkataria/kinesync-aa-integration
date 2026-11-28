@@ -2,9 +2,10 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { useImage } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState, type ComponentProps } from 'react';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, { SlideInDown, SlideOutDown } from 'react-native-reanimated';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
+import { NativeTouchable } from '@/components/ui/native-touchable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-fonts';
 import { prepareCard, type ShareAlign, type ShareFlow } from '@/components/share/share-card';
@@ -187,11 +188,11 @@ export default function ShareLyricsScreen() {
       : background === 'clear' ? 'A transparent PNG, to place on anything.' : null;
 
   const segment = <T extends string>(value: T, current: T, label: string, onPress: () => void, icon?: IconName) =>
-    <Pressable key={value} onPress={onPress} disabled={busy != null}
+    <NativeTouchable key={value} onPress={onPress} disabled={busy != null}
       style={[styles.segmentItem, current === value && styles.segmentActive]} accessibilityRole="button" accessibilityState={{ selected: current === value }}>
       {icon ? <Ionicons name={icon} size={15} color={current === value ? Design.accentInk : Design.text} /> : null}
       <Text style={[styles.segmentText, current === value && styles.segmentTextActive]}>{label}</Text>
-    </Pressable>;
+    </NativeTouchable>;
 
   const backPress = () => (step === 'design' ? setStep('lines') : router.back());
 
@@ -215,10 +216,10 @@ export default function ShareLyricsScreen() {
             const text = lyricTextWithRanges(line.syllables || []).text;
             if (!text) return null;
             const selected = index >= range.from && index <= range.to;
-            return <Pressable key={index} onPress={() => choose(index)}
+            return <NativeTouchable key={index} onPress={() => choose(index)}
               style={[styles.lineItem, selected && styles.lineItemSelected]} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}>
               <Text style={[styles.lineText, selected && styles.lineTextSelected]}>{text}</Text>
-            </Pressable>;
+            </NativeTouchable>;
           })}
         </ScrollView>
         <View style={styles.actions}>
@@ -234,9 +235,9 @@ export default function ShareLyricsScreen() {
         </View>
         {panelOpen ? <Animated.View style={styles.panel} entering={SlideInDown.duration(220)} exiting={SlideOutDown.duration(180)}>
           <GestureDetector gesture={panelSwipe}>
-            <Pressable style={styles.handleArea} onPress={() => setPanelOpen(false)} accessibilityLabel="Hide the options">
+            <NativeTouchable style={styles.handleArea} onPress={() => setPanelOpen(false)} accessibilityLabel="Hide the options">
               <View style={styles.handle} />
-            </Pressable>
+            </NativeTouchable>
           </GestureDetector>
           <ScrollView style={{ maxHeight: screenHeight * 0.36 }} contentContainerStyle={styles.panelContent}>
             <Text style={styles.hint}>{lookHint ?? (mode === 'video' ? hint : 'Swipe this panel down to see the picture full size.')}</Text>
@@ -264,11 +265,11 @@ export default function ShareLyricsScreen() {
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.flex} contentContainerStyle={styles.swatches}>
                 {swatches.map(({ name, value, album }) => {
                   const selected = look.textColor.toUpperCase() === value.toUpperCase();
-                  return <Pressable key={name} onPress={() => setLook((current) => ({ ...current, textColor: value }))} disabled={busy != null}
+                  return <NativeTouchable key={name} onPress={() => setLook((current) => ({ ...current, textColor: value }))} disabled={busy != null}
                     style={[styles.swatch, { backgroundColor: value }, selected && styles.swatchSelected]}
                     accessibilityRole="button" accessibilityLabel={`${name} text`} accessibilityState={{ selected }}>
                     {album ? <Ionicons name="musical-notes" size={13} color={isLightHex(value) ? '#111111' : '#FFFFFF'} /> : null}
-                  </Pressable>;
+                  </NativeTouchable>;
                 })}
               </ScrollView>
             </View> : null}
@@ -313,10 +314,10 @@ export default function ShareLyricsScreen() {
             </Button>
           </View>
         </Animated.View> : <GestureDetector gesture={panelSwipe}>
-          <Pressable style={styles.panelClosed} onPress={() => setPanelOpen(true)} accessibilityLabel="Show the options">
+          <NativeTouchable style={styles.panelClosed} onPress={() => setPanelOpen(true)} accessibilityLabel="Show the options">
             <View style={styles.handle} />
             <Text style={styles.hint}>Swipe up for the options</Text>
-          </Pressable>
+          </NativeTouchable>
         </GestureDetector>}
       </>}
 

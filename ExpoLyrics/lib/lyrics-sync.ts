@@ -7,15 +7,61 @@ import { usePlaybackStore } from "@/store/playback-store";
 
 let latestLyricsRequestId = 0;
 
-// Match a finished request to the song by its id, not its full metadata.
-// Detectors fill in artist/album/Spotify ID (and refine duration) while the
-// first request is in flight; comparing every field dropped that request's
-// lyrics and left the player on "Loading" until a manual refetch.
-function isCurrentTrackRequest(requestId: number, trackId: string) {
-  return (
-    requestId === latestLyricsRequestId &&
-    (usePlaybackStore.getState().currentTrack?.id ?? "") === trackId
-  );
+function normalizeSignatureText(value: unknown) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+function getTrackMetadataSignature(track: Track | null | undefined) {
+  if (!track) {
+    return "";
+  }
+  return [
+    String(track.id || "").trim(),
+    normalizeSignatureText(track.title),
+    normalizeSignatureText(track.artist),
+    normalizeSignatureText(track.album),
+    Math.max(0, Math.round(Number(track.durationMs || 0))),
+    String(track.spotifyTrackId || "").trim(),
+  ].join("\u0000");
+}
+
+function hasUsableTrackMetadata(value: unknown) {
+  const normalized = normalizeSignatureText(value);
+  return Boolean(normalized) && !/^(?:unknown(?: track| artist| album)?|spotify[-_ ]connect:?)$/.test(normalized);
+}
+
+function isMetadataEnrichmentValue(before: unknown, after: unknown) {
+  return normalizeSignatureText(before) === normalizeSignatureText(after) ||
+    (!hasUsableTrackMetadata(before) && hasUsableTrackMetadata(after));
+}
+
+function isSpotifyIdentityEnrichment(before: unknown, after: unknown) {
+  const beforeId = String(before || "").trim();
+  const afterId = String(after || "").trim();
+  return beforeId === afterId ||
+    (!hasUsableTrackMetadata(beforeId) && hasUsableTrackMetadata(afterId));
+}
+
+function isSameRecordingOrEnrichment(
+  requestedTrack: Track | null | undefined,
+  currentTrack: Track | null | undefined,
+) {
+  if (!requestedTrack || !currentTrack || requestedTrack.id !== currentTrack.id) return false;
+  if (normalizeSignatureText(requestedTrack.title) !== normalizeSignatureText(currentTrack.title) ||
+    normalizeSignatureText(requestedTrack.artist) !== normalizeSignatureText(currentTrack.artist)) return false;
+  if (!isMetadataEnrichmentValue(requestedTrack.album, currentTrack.album) ||
+    !isSpotifyIdentityEnrichment(requestedTrack.spotifyTrackId, currentTrack.spotifyTrackId)) return false;
+  const beforeDuration = Math.max(0, Math.round(Number(requestedTrack.durationMs || 0)));
+  const currentDuration = Math.max(0, Math.round(Number(currentTrack.durationMs || 0)));
+  return beforeDuration === currentDuration || (beforeDuration === 0 && currentDuration > 0);
+}
+
+function isCurrentTrackRequest(requestId: number, requestedTrack: Track) {
+  return requestId === latestLyricsRequestId &&
+    isSameRecordingOrEnrichment(requestedTrack, usePlaybackStore.getState().currentTrack);
 }
 
 // A source chosen for one song (the lyrics menu, or Sync Studio's saved sync)
@@ -178,6 +224,25 @@ export async function refreshLyricsForCurrentTrack(
 
   const requestId = latestLyricsRequestId + 1;
   latestLyricsRequestId = requestId;
+  const activeSignature = getTrackMetadataSignature(currentTrack);
+  const applyCurrentPacket = (packet: LyricsPacket) => {
+    const state = usePlaybackStore.getState();
+    if (isCurrentTrackRequest(requestId, currentTrack)) {
+      applyMobileLyricsPacket(packet);
+      return;
+    }
+    if (
+      requestId === latestLyricsRequestId &&
+      state.connectionStatus !== "connected" &&
+      state.currentTrack?.id === currentTrack.id &&
+      getTrackMetadataSignature(state.currentTrack) !== activeSignature &&
+      !isSameRecordingOrEnrichment(currentTrack, state.currentTrack)
+    ) {
+      // Meaningful same-ID metadata changes may be a different recording.
+      // Keep the displayed packet guarded and start a newly owned request.
+      void refreshLyricsForCurrentTrack(preferredSource, { force });
+    }
+  };
   try {
     const packet = await fetchMobileLyricsForTrack(currentTrack, {
       preferredSource,
@@ -185,21 +250,21 @@ export async function refreshLyricsForCurrentTrack(
       vaultFirst: carried,
       force,
       onSyncedLyrics: (progressPacket) => {
-        if (isCurrentTrackRequest(requestId, currentTrack.id) && (!carried || progressPacket.lyrics?.length)) {
-          applyMobileLyricsPacket(progressPacket);
-        }
+        if (!carried || progressPacket.lyrics?.length) applyCurrentPacket(progressPacket);
       },
     });
-    if (isCurrentTrackRequest(requestId, currentTrack.id)) {
+    if (isCurrentTrackRequest(requestId, currentTrack)) {
       if (carried && !packet.lyrics?.length) {
         fallBackToAuto(currentTrack);
         return;
       }
       applyMobileLyricsPacket(packet);
       retryWhenSpotifyIdArrived(currentTrack, preferredSource, packet.source);
+      return;
     }
+    applyCurrentPacket(packet);
   } catch (error) {
-    if (!isCurrentTrackRequest(requestId, currentTrack.id)) {
+    if (!isCurrentTrackRequest(requestId, currentTrack)) {
       return;
     }
     if (carried) {
@@ -259,18 +324,18 @@ export function requestImmediateTranslationForCurrentSource() {
     preferredSource: inferCurrentSourcePreference(lyricsSource),
     immediateTranslation: true,
     onSyncedLyrics: (packet) => {
-      if (isCurrentTrackRequest(requestId, currentTrack.id)) {
+      if (isCurrentTrackRequest(requestId, currentTrack)) {
         applyMobileLyricsPacket(packet);
       }
     },
   })
     .then((packet) => {
-      if (isCurrentTrackRequest(requestId, currentTrack.id)) {
+      if (isCurrentTrackRequest(requestId, currentTrack)) {
         applyMobileLyricsPacket(packet);
       }
     })
     .catch((error) => {
-      if (isCurrentTrackRequest(requestId, currentTrack.id)) {
+      if (isCurrentTrackRequest(requestId, currentTrack)) {
         usePlaybackStore
           .getState()
           .setLyricsStatusMessage(error instanceof Error ? error.message : String(error));

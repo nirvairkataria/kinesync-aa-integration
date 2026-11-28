@@ -4,12 +4,40 @@ const LONG_PRESS_MS = 540;
 const DRAG_SLOP = 4;
 
 /**
+ * Follow ownership is keyed by track identity. A new song starts following
+ * even when the parent still carries the previous song's manual false. Same
+ * track revisions (translation, credits, layout) never reset ownership.
+ * @param {{ trackId: string, resetPending: boolean }} state
+ * @param {string} trackId
+ * @param {boolean} followEnabled
+ */
+function nextFollowState(state, trackId, followEnabled) {
+  if (state.trackId !== trackId) return { trackId, resetPending: true };
+  if (state.resetPending && followEnabled) return { ...state, resetPending: false };
+  return state;
+}
+
+/** The follow value to send for this render. A pending track reset wins over a
+ * stale parent false until the parent acknowledges the new track. */
+function desiredFollow(state, followEnabled) {
+  return state.resetPending ? true : followEnabled;
+}
+
+/** A real touch or explicit follow false ends the new-track reset window. */
+function clearFollowReset(state) {
+  return state.resetPending ? { ...state, resetPending: false } : state;
+}
+
+/**
  * @param {{
- *   hitTest: (y: number) => number | Promise<number>,
+ *   hitTest: (y: number, x: number) => number | Promise<number>,
  *   scrollBy: (dy: number) => void,
  *   fling: (velocity: number) => void,
  *   setFollowing: (following: boolean) => void,
  *   tapEnabled: () => boolean,
+ *   shouldRevealTap?: (pageY: number) => boolean,
+ *   reserveTouchEpoch?: () => void,
+ *   onFooterPress?: (target: number) => void,
  *   onLinePress: (index: number) => void,
  *   onLineLongPress: (index: number) => void,
  *   onAutoFollowChange: (enabled: boolean) => void,
@@ -25,7 +53,10 @@ function createRustLyricsGesture({
   fling = () => {},
   setFollowing = () => {},
   tapEnabled,
+  shouldRevealTap = () => false,
+  reserveTouchEpoch = () => {},
   onLinePress,
+  onFooterPress = () => {},
   onLineLongPress,
   onAutoFollowChange,
   onUserInteraction,
@@ -41,19 +72,28 @@ function createRustLyricsGesture({
   };
   // Skia `takeOwnership`: the viewport belongs to the user from touch-down, even
   // if the gesture ends as a tap. A tap re-enables follow in `release`.
+  // Ownership alone never starts escape grace. Native manual scroll-away
+  // samples own that deadline, independently of touches and later gestures.
   const takeOwnership = () => {
     setFollowing(false);
     onAutoFollowChange(false);
     onUserInteraction();
   };
   return {
-    grant(y) {
+    grant(y, x = 0, pageY = y) {
       cancel(active);
       token += 1;
-      const current = { token, index: -1, moved: false, longPressed: false, released: false, lastDy: 0, lastTime: now(), velocity: 0, timer: null, hit: null };
+      // Snapshot before any interaction can reveal controls. Keep this intent
+      // through release, even if parent props change during the touch.
+      const revealOnly = shouldRevealTap(pageY);
+      const stamp = now();
+      const current = { startedAt: stamp, revealOnly, token, index: -1, moved: false, longPressed: false, released: false, lastDy: 0, lastTime: stamp, velocity: 0, timer: null, hit: null };
       active = current;
+      // UIKit owns follow only once its pan begins. A tap/hold/cancel in the
+      // reveal zone must not manufacture a false follow command or row hit.
+      if (revealOnly) { reserveTouchEpoch(); return; }
       takeOwnership();
-      current.hit = Promise.resolve(hitTest(y))
+      current.hit = Promise.resolve(hitTest(y, x))
         .then((index) => {
           if (Number.isInteger(index)) current.index = index;
           return current.index;
@@ -75,9 +115,11 @@ function createRustLyricsGesture({
         press();
       }, LONG_PRESS_MS);
     },
-    move(dy) {
+    move(dy, dx = 0) {
       if (!active) return;
-      if (!active.moved && Math.abs(dy) <= DRAG_SLOP) return;
+      const distance = active.revealOnly ? Math.hypot(dx, dy) : Math.abs(dy);
+      if (!active.moved && distance <= DRAG_SLOP) return;
+      if (!active.moved && active.revealOnly) takeOwnership();
       active.moved = true;
       cancel(active);
       const delta = dy - active.lastDy;
@@ -101,18 +143,28 @@ function createRustLyricsGesture({
         fling(-current.velocity);
         return;
       }
+      if (current.revealOnly) {
+        if (now() - current.startedAt < LONG_PRESS_MS) onUserInteraction();
+        return;
+      }
       if (current.longPressed) return;
       // A fast tap can release before the native hit test resolves; finish the
       // press when it lands instead of dropping the seek. A tap outside every
       // row never restores follow (Skia only presses actual rows).
       const press = (index) => {
-        if (current.token !== token || index < 0) return;
+        if (current.token !== token || index === -1) return;
+        if (index <= -2 && index >= -4) {
+          onUserInteraction();
+          onFooterPress(index);
+          return;
+        }
+        if (index < 0) return;
         setFollowing(true);
         onAutoFollowChange(true);
         onUserInteraction();
         if (tapEnabled()) onLinePress(index);
       };
-      if (current.index >= 0) press(current.index);
+      if (current.index !== -1) press(current.index);
       else void current.hit.then(press);
     },
     terminate() {
@@ -134,4 +186,4 @@ function createRustLyricsGesture({
   };
 }
 
-module.exports = { LONG_PRESS_MS, DRAG_SLOP, createRustLyricsGesture };
+module.exports = { LONG_PRESS_MS, DRAG_SLOP, createRustLyricsGesture, nextFollowState, desiredFollow, clearFollowReset };

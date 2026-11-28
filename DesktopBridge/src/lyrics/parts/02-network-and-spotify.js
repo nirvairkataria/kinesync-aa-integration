@@ -810,7 +810,17 @@ async function fetchSpicyLyricsByTrackId(trackId, publishableKey) {
     if (payload.Body.id && payload.Body.id !== trackId) {
       throw new Error("Spicy Lyrics returned lyrics for a different track.");
     }
-    return payload.Body;
+    return {
+      ...payload.Body,
+      kinesyncSpicyOrigin: {
+        provider: "Spicy Lyrics",
+        source: "spicy-lyrics-api",
+        host: "api.spicylyrics.org",
+        url: `${SPICY_LYRICS_API_URL}/v1/lyrics/${trackId}`,
+        spotifyTrackId: trackId,
+        isrc: String(payload.Body?.ids?.isrc || "").trim(),
+      },
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -1043,6 +1053,7 @@ async function resolveSpotifyCatalogTrackById(spotifyTrackId, accessToken) {
     artist: formatSpotifyWebApiTrackArtists(webTrack),
     album: String(webTrack?.album?.name || "").trim(),
     durationMs: Number(webTrack?.duration_ms || 0),
+    isrc: String(webTrack?.external_ids?.isrc || "").replace(/[-\s]/g, "").toUpperCase(),
   };
   spotifyCatalogByIdCache.set(safeId, {
     cachedAt: Date.now(),

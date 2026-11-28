@@ -21,6 +21,7 @@ const React = require('react');
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', ActivityIndicator: 'Spinner', Platform: { OS: 'android', select: options => options.android ?? options.default },
       StyleSheet: { create: value => value, absoluteFill: {} }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
     'react-native-webview': { WebView: 'WebView' }, 'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    'react-native-gesture-handler': { ScrollView: 'ScrollView' }, '@/components/ui/native-touchable': { NativeTouchable: 'NativeTouchable' },
     '@react-native-vector-icons/ionicons': { __esModule: true, default: 'Icon' }, 'expo-router': { router: { push() {} } },
     '@/store/player-tour-store': { usePlayerTourStore: Object.assign(selector => selector ? selector(tour) : tour, { getState: () => tour }) },
     '@/store/spotify-session-store': { useSpotifySessionStore: { getState: () => ({ signedIn: true, loggedOut: false }) } },
@@ -32,7 +33,7 @@ const React = require('react');
       installBrowserControlPreludeScript: 'prelude', installBrowserControlScript: 'control', spotifyAuthProbeScript: 'auth' },
   };
   let timerId = 0;
-  const context = { exports: {}, require: name => { assert.ok(name in mocks, name); return mocks[name]; }, Date,
+  const context = { exports: {}, require: name => { assert.ok(name in mocks, name); return mocks[name]; }, Date, __DEV__: false,
     setTimeout: callback => { timers.set(++timerId, callback); return timerId; }, clearTimeout: id => timers.delete(id),
     setInterval: callback => { heartbeats.push(callback); return ++timerId; }, clearInterval() {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../components/lyrics/spotify-browser-fallback.tsx'), 'utf8'), {
@@ -79,7 +80,7 @@ const React = require('react');
   Object.assign(mocks['expo-router'], { Stack });
   mocks['expo-router/react-navigation'] = { DarkTheme: { colors: {} }, ThemeProvider: 'ThemeProvider' };
   mocks['expo-status-bar'] = { StatusBar: 'StatusBar' };
-  mocks['react-native-gesture-handler'] = { GestureHandlerRootView: 'GestureRoot' };
+  mocks['react-native-gesture-handler'] = { GestureHandlerRootView: 'GestureRoot', ScrollView: 'ScrollView' };
   mocks['react-native-reanimated'] = { useReducedMotion: () => false };
   mocks['react-native-safe-area-context'].SafeAreaProvider = 'SafeAreaProvider';
   mocks['@/providers/bridge-provider'] = { BridgeProvider: 'BridgeProvider' };
@@ -103,7 +104,14 @@ const React = require('react');
     { active: false, pending: false, onboardingVisible: false },
   ]) {
     tour = session;
-    const rootNodes = nodes(RootLayout()), playerNodes = nodes(PlayerLayout());
+    const root = RootLayout();
+    const safeArea = root.props.children;
+    assert.equal(safeArea.type, 'SafeAreaProvider');
+    assert.equal(safeArea.props.initialMetrics, undefined, 'the nested provider uses inherited insets');
+    assert.equal(safeArea.props.initialSafeAreaInsets, undefined, 'the legacy initial insets prop leaves inheritance in place');
+    assert.equal(safeArea.props.onInsetsChange, undefined, 'the provider owns its native insets handler');
+    assert.ok(nodes(safeArea).some(node => node.type === 'BridgeProvider'), 'setup stays under the app safe-area provider');
+    const rootNodes = nodes(root), playerNodes = nodes(PlayerLayout());
     for (const stack of [...rootNodes, ...playerNodes].filter(node => node.type === Stack)) {
       assert.equal(stack.props.screenOptions.statusBarHidden, false, 'native status bar stays visible independently of tour or orientation');
       assert.equal(stack.props.screenOptions.orientation,

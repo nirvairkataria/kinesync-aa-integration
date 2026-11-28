@@ -19,11 +19,11 @@ pub(crate) struct Slice {
     amll_x: f64,
     clip: bool,
 }
-struct Glyphs {
-    font: parley::FontData,
-    size: f32,
-    coords: Vec<i16>,
-    glyphs: Vec<vello::Glyph>,
+pub(crate) struct Glyphs {
+    pub(crate) font: parley::FontData,
+    pub(crate) size: f32,
+    pub(crate) coords: Vec<i16>,
+    pub(crate) glyphs: Vec<vello::Glyph>,
 }
 fn slice_glyphs(layout: &parley::Layout<()>, rects: &[Rect]) -> (Vec<Glyphs>, bool) {
     let mut result = Vec::new();
@@ -293,7 +293,7 @@ impl TrackScene {
             return self.frame_prepared_adjusted(time, scroll, adjust, scene);
         }
         scene.reset();
-        let window = crate::window(&self.lines, time);
+        let window = self.window(time);
         let active = window.active();
         let spicy = self.style() == Some(Style::Spicy);
         let scale = f64::from(self.scale);
@@ -306,11 +306,10 @@ impl TrackScene {
         // Skia paints the interlude group before the lead voice, so the
         // collapsing row text stays above the fading dots.
         self.draw_interlude_dots(time, scroll, adjust, state, scene);
-        for index in self.drawing_rows(time, scroll, adjust) {
+        for (index, top) in self.drawing_rows(time, scroll, adjust) {
             let cached = &self.cached[index];
-            let y = anchor + self.prefix[index] - scroll
-                + adjust.get(index).copied().unwrap_or(0.0)
-                + shift(index);
+            let y =
+                anchor + top - scroll + adjust.get(index).copied().unwrap_or(0.0) + shift(index);
             if y + cached.height < -40.0
                 || y > f64::from(self.height) + 40.0
                 || !cached.layout_ready()
@@ -318,8 +317,7 @@ impl TrackScene {
                 continue;
             }
             let row = state.row(index);
-            let line = &self.lines[index];
-            let singing = time >= line.start && time < line.end;
+            let line = &self.lines()[index];
             // Skia's `active` is the whole presentation package, so a line whose
             // lead has ended keeps its reveal and glow while a background voice
             // is still singing.
@@ -331,7 +329,7 @@ impl TrackScene {
                 f64::from(self.width) + 64.0,
                 cached.height + 64.0,
             );
-            let detailed = (singing || row.is_some_and(|r| r.releasing))
+            let detailed = (active_row || row.is_some_and(|r| r.releasing))
                 && cached.timed_ready()
                 && row.is_some();
             if !detailed {
@@ -341,8 +339,10 @@ impl TrackScene {
                     1.0
                 };
                 for (voice_index, voice) in cached.voices.iter().enumerate() {
-                    let voice_end = line.voice(voice_index).map_or(line.end, |v| v.interval().1);
-                    let sung = time > voice_end;
+                    let interval = line
+                        .voice(voice_index)
+                        .map_or((line.start, line.end), |v| v.interval());
+                    let sung = time > interval.1;
                     let pre_active = time < line.start
                         && active.is_some_and(|(start, end)| index >= start && index <= end);
                     let outer = row.map_or(
@@ -394,7 +394,15 @@ impl TrackScene {
                     scene.append(paragraph, Some(transform));
                     scene.pop_layer();
                     if let Some(t) = &voice.translation {
-                        t.draw(scene, transform, outer * voice.alpha);
+                        t.draw(
+                            scene,
+                            transform,
+                            outer * voice.alpha,
+                            time,
+                            interval,
+                            effect.glow(),
+                            line.voice(voice_index).map(|source| (source, None)),
+                        );
                     }
                 }
                 continue;
@@ -421,8 +429,8 @@ impl TrackScene {
                 else {
                     continue;
                 };
-                let voice_end = paint.interval().1;
-                let sung = time > voice_end;
+                let interval = paint.interval();
+                let sung = time > interval.1;
                 let background = voice.background;
                 let outer = row.outer * voice.alpha;
                 let size = voice.size;
@@ -580,17 +588,25 @@ impl TrackScene {
                     }
                 }
                 if let Some(t) = &voice.translation {
-                    t.draw(scene, base * line_transform, outer);
+                    t.draw(
+                        scene,
+                        base * line_transform,
+                        outer,
+                        time,
+                        interval,
+                        effect.glow(),
+                        Some((paint, Some(row_words))),
+                    );
                 }
             }
         }
         let first = active.map_or(window.focus.max(0) as usize, |(start, _)| start);
         let last = active.map_or(first, |(_, end)| end);
-        let next = (last.max(first) + 1).min(self.lines.len() - 1);
+        let next = (last.max(first) + 1).min(self.lines().len() - 1);
         let adjust_at = |index: usize| adjust.get(index).copied().unwrap_or(0.0);
-        let mut band_top = (anchor + self.prefix[first] - scroll + adjust_at(first) + shift(first)
+        let mut band_top = (anchor + self.row_top(first) - scroll + adjust_at(first) + shift(first)
             - 10.0 * scale) as f32;
-        let mut band_bottom = (anchor + self.prefix[next] - scroll
+        let band_bottom = (anchor + self.row_top(next) - scroll
             + adjust_at(next)
             + shift(next)
             + self.cached[next].height
@@ -599,19 +615,10 @@ impl TrackScene {
         // the protected range to that row, keep the dots and their shadow in
         // the same unblurred group as Skia (AMLL has no dot blur at all).
         if let Some((row, _)) = self.interlude_at(time) {
-            let dot_top = anchor + self.prefix[row] + self.cached[row].top - scroll
+            let dot_top = anchor + self.row_top(row) + self.cached[row].top - scroll
                 + adjust_at(row)
                 - 32.0 * scale;
             band_top = band_top.min(dot_top as f32);
-        }
-        if let Some(footer) = &self.footer {
-            let y = anchor + footer.text_top - scroll + interlude_row.map_or(0.0, |_| extra);
-            if let Some((top, bottom)) =
-                footer.draw(scene, y, self.width, f64::from(self.height), scale)
-            {
-                band_top = band_top.min(top as f32);
-                band_bottom = band_bottom.max(bottom as f32);
-            }
         }
         (band_top, band_bottom)
     }
@@ -635,7 +642,7 @@ impl TrackScene {
             return;
         }
         let spicy = self.style() == Some(Style::Spicy);
-        let top = self.scroll_anchor() + self.prefix[row] + cached.top - scroll
+        let top = self.scroll_anchor() + self.row_top(row) + cached.top - scroll
             + adjust.get(row).copied().unwrap_or(0.0);
         let slot_height =
             crate::interlude::slot_height(&slot, spicy, font, f64::from(self.width), time);

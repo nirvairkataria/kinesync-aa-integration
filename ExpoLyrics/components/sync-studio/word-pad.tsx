@@ -1,5 +1,6 @@
 import { memo, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { NativeTouchable } from '@/components/ui/native-touchable';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Design } from '@/constants/design';
 import { nextUntimedWord, openUnit, unitSeparator, type StudioLine } from '@/lib/sync-studio/engine';
@@ -145,13 +146,13 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
       <View style={styles.surface} accessible accessibilityLabel={hint}>{text}</View>
       <Text style={styles.hint} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{hint}</Text>
       <View style={styles.keys}>
-        {KEYS.map(({ key, label, hint: keyHint }) => <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}: ${keyHint}`}
+        {KEYS.map(({ key, label, hint: keyHint }) => <NativeTouchable key={key} accessibilityRole="button" accessibilityLabel={`${label}: ${keyHint}`}
           onPressIn={key === 'F' ? onStart : key === 'G' ? onCommit : onEnd}
           onPressOut={key === 'H' ? undefined : onRelease}
           style={({ pressed }) => [styles.key, pressed && styles.surfacePressed]}>
           <Text style={styles.keyLetter}>{key}</Text>
           <Text style={styles.keyLabel}>{label}</Text>
-        </Pressable>)}
+        </NativeTouchable>)}
       </View>
     </>}
   </View>;

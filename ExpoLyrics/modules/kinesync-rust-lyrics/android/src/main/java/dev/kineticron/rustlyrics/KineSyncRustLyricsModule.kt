@@ -1,0 +1,24 @@
+package dev.kineticron.rustlyrics
+
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+class KineSyncRustLyricsModule : Module() {
+  override fun definition() = ModuleDefinition {
+    Name("KineSyncRustLyrics")
+    Function("abiVersion") { RustBridge.abiVersion() }
+    Function("monotonicMs") { RustBridge.nowMs() }
+    View(KineSyncRustLyricsView::class) {
+      registerEvents()
+      Prop("trackJson") { view: KineSyncRustLyricsView, value: String -> view.setTrack(value) }
+      Prop("active") { view: KineSyncRustLyricsView, value: Boolean -> view.setActive(value) }
+      AsyncFunction("setAnchor") { view: KineSyncRustLyricsView, value: String -> view.setAnchor(value) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("setFollowing") { view: KineSyncRustLyricsView, value: Boolean, epoch: Double, generation: Double, gesture: Boolean -> view.setFollowing(value, epoch, generation, gesture) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("scrollBy") { view: KineSyncRustLyricsView, dy: Double -> view.scrollBy(dy) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("fling") { view: KineSyncRustLyricsView, velocity: Double -> view.fling(velocity) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("hitTest") { view: KineSyncRustLyricsView, x: Double, y: Double, promise: Promise -> view.hitTest(x, y, promise) }.runOnQueue(Queues.MAIN)
+    }
+  }
+}

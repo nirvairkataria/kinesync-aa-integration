@@ -83,6 +83,11 @@ ExpoLyrics/modules/kinesync-video-encoder/android/build/
 ExpoLyrics/modules/kinesync-floating-lyrics/android/build/
 !ExpoLyrics/modules/kinesync-android-auto/android/
 ExpoLyrics/modules/kinesync-android-auto/android/build/
+!ExpoLyrics/modules/kinesync-rust-lyrics/android/
+!ExpoLyrics/modules/kinesync-rust-lyrics/android/**
+ExpoLyrics/modules/kinesync-rust-lyrics/android/build/
+ExpoLyrics/modules/kinesync-rust-lyrics/android/.cxx/
+ExpoLyrics/modules/kinesync-rust-lyrics/android/src/main/jniLibs/
 app-example/
 
 # Electron / bundler output

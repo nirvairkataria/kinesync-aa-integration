@@ -1,5 +1,5 @@
 import React, { createContext, forwardRef, useCallback, useContext, useEffect } from 'react';
-import { type ScrollView, type ScrollViewProps } from 'react-native';
+import type { ScrollView, ScrollViewProps } from 'react-native';
 import Animated, { cancelAnimation, scrollTo, useAnimatedReaction, useAnimatedRef, useAnimatedStyle,
   useFrameCallback, useScrollOffset, useSharedValue, withTiming, runOnUI, type SharedValue } from 'react-native-reanimated';
 import { advanceBatchedMotion, prepareBatchedRow, removeBatchedMotion, type BatchedMotion } from './batched-amll-motion';
@@ -12,9 +12,7 @@ export const initialScrollCommand: ScrollCommand = { serial: 0, offset: 0, delta
   interval: 800, instant: true, interlude: false, snap: false };
 export type RowState = { p: number; v: number; renderedP: number; delay: number; prevResidual: number; stiffness: number; damping: number };
 export type RowMotionEntry = { row: number; cell: number; vLead?: number; rowVLead?: number; cellVLead?: number; settled: boolean; owner?: SharedValue<number> };
-export type ReferenceScroll = { command: SharedValue<ScrollCommand>; residual: SharedValue<number>; renderedResidual: SharedValue<number>; actualOffset: SharedValue<number>; spicy: boolean;
-  /** True while the user has scrolled away from the playing line. */
-  free: SharedValue<boolean>; motions?: SharedValue<Record<number, RowMotionEntry>>; batch?: SharedValue<BatchedMotion>; batchRows?: SharedValue<Record<number, RowMotionEntry>>; simple?: SharedValue<SimpleScrollState> };
+export type ReferenceScroll = { command: SharedValue<ScrollCommand>; residual: SharedValue<number>; renderedResidual: SharedValue<number>; actualOffset: SharedValue<number>; spicy: boolean; motions?: SharedValue<Record<number, RowMotionEntry>>; batch?: SharedValue<BatchedMotion>; batchRows?: SharedValue<Record<number, RowMotionEntry>>; simple?: SharedValue<SimpleScrollState> };
 export const ReferenceScrollContext = createContext<ReferenceScroll | null>(null);
 
 function applyScrollCommand(host: ReferenceScroll, spring: SharedValue<{ p: number; v: number; stiffness: number; damping: number }>,

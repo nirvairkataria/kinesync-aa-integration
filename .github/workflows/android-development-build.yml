@@ -40,6 +40,8 @@ defaults:
 env:
   KINESYNC_DEV_BUILD: "1"
   KINESYNC_EAS_UPDATES: "1"
+  # Development Rust renderer (with its frame metrics), as upstream development builds.
+  KINESYNC_BUILD_KIND: development
   EXPO_PROJECT_ID: ${{ vars.EXPO_PROJECT_ID }}
   EXPO_OWNER: ${{ vars.EXPO_OWNER }}
   EXPO_SLUG: ${{ vars.EXPO_SLUG }}
@@ -92,6 +94,20 @@ jobs:
           sudo chmod 600 /swap-build
           sudo mkswap /swap-build
           sudo swapon /swap-build
+
+      # The Rust lyrics renderer's static library, linked by Gradle (see android-test-apk.yml).
+      - name: Build the Rust lyrics renderer
+        run: |
+          set -euo pipefail
+          ndk_version=$(node -e 'const fs = require("fs"); const source = fs.readFileSync("ExpoLyrics/node_modules/react-native/gradle/libs.versions.toml", "utf8"); const match = source.match(/^ndkVersion\s*=\s*"([0-9.]+)"/m); if (!match) throw new Error("React Native NDK version not found"); process.stdout.write(match[1]);')
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [[ -z "${sdkmanager_bin}" ]]; then sdkmanager_bin="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"; fi
+          "${sdkmanager_bin}" --install "ndk;${ndk_version}" > /dev/null
+          export ANDROID_NDK_HOME="${sdk_root}/ndk/${ndk_version}"
+          rustup toolchain install 1.97.0 --profile minimal
+          cargo +1.97.0 install cargo-ndk --version 4.1.2 --locked
+          bash scripts/build-rust-lyrics-android.sh arm64-v8a
 
       - name: Debug build
         working-directory: ExpoLyrics/android

@@ -11,6 +11,9 @@ import { readVaultEntries, saveMobileVaultLyrics } from '@/lib/mobile-lyrics-vau
  * into a folder you pick, several files imported at once, and a lyrics folder
  * KineSync checks for new TTMLs.
  */
+/** A message about the user's own file, safe to show as it is (other errors are not). */
+export class VaultInputError extends Error {}
+
 export const MAX_TTML_BYTES = 2 * 1024 * 1024;
 // Written as plain data so Android keeps the ".ttml" name as it is (a known
 // XML type can make some folders add ".xml").
@@ -25,14 +28,14 @@ export type TtmlDocument = {
 
 /** Read and check one TTML file. Android often renames downloads, so the contents decide, not the name. */
 export async function readTtmlDocument(uri: string, name: string): Promise<TtmlDocument> {
-  if (name && /\.(?:jpe?g|png|gif|webp|heic|mp3|m4a|flac|wav|ogg|mp4|mov|pdf|zip|apk)$/i.test(name)) throw new Error('Choose a .ttml lyrics file.');
-  if (!/^(file|content):\/\//i.test(uri)) throw new Error('Share a local .ttml file.');
+  if (name && /\.(?:jpe?g|png|gif|webp|heic|mp3|m4a|flac|wav|ogg|mp4|mov|pdf|zip|apk)$/i.test(name)) throw new VaultInputError('Choose a .ttml lyrics file.');
+  if (!/^(file|content):\/\//i.test(uri)) throw new VaultInputError('Share a local .ttml file.');
   const file = new File(uri);
-  if (file.size > MAX_TTML_BYTES) throw new Error('This file is too large (maximum 2 MB).');
+  if (file.size > MAX_TTML_BYTES) throw new VaultInputError('This file is too large (maximum 2 MB).');
   const content = await file.text();
-  if (content.length > MAX_TTML_BYTES || !/<(?:\w+:)?tt[\s>]/i.test(content)) throw new Error('This is not a valid TTML document.');
+  if (content.length > MAX_TTML_BYTES || !/<(?:\w+:)?tt[\s>]/i.test(content)) throw new VaultInputError('This is not a valid TTML document.');
   const parsed = parseTtmlToLyrics(content);
-  if (!parsed.lyrics.length) throw new Error('This file contains no readable lyrics.');
+  if (!parsed.lyrics.length) throw new VaultInputError('This file contains no readable lyrics.');
   return { parsed, metadata: extractTtmlMetadata(content) };
 }
 

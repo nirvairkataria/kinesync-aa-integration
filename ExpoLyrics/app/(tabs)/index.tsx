@@ -1,10 +1,13 @@
 import { setAndroidAutoTransportHandler, useAndroidAutoStore } from "@/lib/android-auto";
+import MaskedView from "@react-native-masked-view/masked-view";
+import { controlsAppIsForeground, controlsShowEdge } from '@/lib/controls-motion';
 import { RustLyricsView } from "@/components/lyrics/rust/rust-lyrics-view";
 import { useSpotifyConnectionStore } from '@/store/spotify-connection-store';
 import { SpotifyConnectionStrip } from '@/components/lyrics/spotify-connection-strip';
 import { BlurView } from "expo-blur";
 import { Asset } from "expo-asset";
 import { LyricsTypeIcon } from "@/components/lyrics/lyrics-type-icon";
+import { NativeTouchable } from "@/components/ui/native-touchable";
 import { LinearGradient } from "expo-linear-gradient";
 import { useKeepAwake } from "expo-keep-awake";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -16,12 +19,15 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
+  AccessibilityInfo,
   Alert,
   AppState,
   Platform,
+  // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- RN Pressable owns full-screen responder blockers and the reveal zone in this screen
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -29,9 +35,13 @@ import {
   Text,
 } from "react-native";
 import Reanimated, {
+  cancelAnimation,
+  useReducedMotion,
   useSharedValue,
   withTiming,
+  withDelay,
   useAnimatedStyle,
+  useDerivedValue,
   Easing as ReanimatedEasing,
   interpolate,
   interpolateColor,
@@ -51,9 +61,9 @@ import {
 import {
   getLandscapeLayoutMetrics,
   isLandscapeLayout,
-  LANDSCAPE_FONT_SCALE,
   LANDSCAPE_LEFT_PANE_PADDING,
   LANDSCAPE_LYRICS_PADDING,
+  LYRICS_EDGE_FADE_HEIGHT,
   LYRICS_WRAP_MARGIN_TOP,
   TOP_BAR_ARTWORK_SIZE,
   TOP_BAR_ARTWORK_TOP,
@@ -63,9 +73,7 @@ import { AnimatedBridgedArtwork } from "@/components/lyrics/animated-bridged-art
 import { resolveAnimatedArtworkForTrack } from "@/lib/animated-artwork";
 import { normalizeBridgeArtworkUri, resolveTrackArtworkUrl } from "@/lib/artwork";
 import { HorizontalPlayerPanel } from "@/components/lyrics/horizontal-player-panel";
-import { SpicyLyricsView } from "@/components/lyrics/spicy-lyrics-view";
 import { LyricsAttribution } from "@/components/lyrics/lyrics-attribution";
-import { AmllLyricsView } from "@/components/lyrics/amll-lyrics-view";
 import {
   PlaybackControls,
   type PlaybackControlsLayout,
@@ -85,13 +93,17 @@ import { MarqueeText } from "@/components/ui/marquee-text";
 import { bridgeClient } from "@/lib/bridge-client";
 import { SpotifyAppTracker } from "@/components/lyrics/spotify-app-tracker";
 import { registerSyncStudioPlaybackControls } from "@/lib/sync-studio/playback";
-import { isFollowingSpotifyApp, spotifyAppControls, usePhonePlaybackSource } from "@/lib/spotify-app";
+import { isFollowingSpotifyApp, usePhonePlaybackSource } from "@/lib/spotify-app";
+import { nativePlaybackBlocked, playbackCommands, playbackControlPosition, playbackTimelinePreviewSource, submitPlaybackCommand } from '@/lib/optimistic-playback';
+import type { PlaybackCommandView, PlaybackOperation } from '@/lib/playback-command-queue';
 import {
   refreshLyricsForCurrentTrack,
   pickLyricsSource,
   getPickedLyricsSource,
   requestImmediateTranslationForCurrentSource,
 } from "@/lib/lyrics-sync";
+import { getPlaybackWindowState } from "@/lib/lyrics-layout";
+import { projectPosition } from "@/lib/rust-lyrics-protocol";
 import { detectLyricsTimingMode } from "@/lib/lyrics-timing";
 import { isSpicyLyricsResponse, spicyLyricsExpiresAt } from "@/lib/lyrics-policy";
 import type { PlaybackMode } from "@/lib/playback-source";
@@ -106,10 +118,11 @@ import { usePlayerTour } from "@/hooks/use-player-tour";
 import { selectFloatingCardCovering, useFloatingLyrics } from "@/lib/floating-lyrics";
 import { registerPlayerControls } from "@/lib/player-controls";
 import { TOUR_DURATION_MS, TOUR_TRACK, usePlayerTourStore, type PlayerTourStep } from "@/store/player-tour-store";
-import { DEMO_LYRICS } from "@/components/onboarding/renderer-preview";
+import { DEMO_LYRICS } from "@/lib/onboarding-demo-lyrics";
 import { PlayerTourOverlay } from "@/components/onboarding/player-tour-overlay";
-import type { PreviewPlaybackAnchor } from "@/components/lyrics/use-playback-timeline-clock";
+import type { PreviewPlaybackSource } from "@/components/lyrics/use-playback-timeline-clock";
 const LYRICS_PLAYBACK_WAKE_LOCK_TAG = "kinesync-lyrics-playback";
+const CONTROLS_EASE = ReanimatedEasing.bezier(0.16, 1, 0.3, 1);
 const CONTROLS_IDLE_TIMEOUT_MS = 2500;
 const PLAYER_MODE_TRANSITION_MS = 420;
 const PLAYER_MODE_EASE = ReanimatedEasing.out(ReanimatedEasing.cubic);
@@ -136,30 +149,10 @@ function LyricsPlaybackWakeLock() {
 
 
 
-function nativePlaybackUnavailable(action?: 'pause' | 'resume' | 'previous' | 'next' | 'seek') {
-  const state = usePlaybackStore.getState();
-  // Following the Spotify app, the controls go through Android's media controls
-  // (spotifyAppControls), not the Spotify web connection whose health is checked below.
-  if (isFollowingSpotifyApp() && state.connectionStatus !== 'connected') return false;
-  const unavailable = (Platform.OS === 'ios' || Platform.OS === 'android') && state.playbackMode === 'mobile' && state.connectionStatus !== 'connected' &&
-    !usePlayerTourStore.getState().active && !useSpotifyConnectionStore.getState().health.controlsEnabled;
-  if (unavailable) return true;
-  if (action) {
-    const isMobile = (Platform.OS === 'ios' || Platform.OS === 'android') && state.playbackMode === 'mobile' && state.connectionStatus !== 'connected' &&
-      !usePlayerTourStore.getState().active;
-    if (isMobile) {
-      const health = useSpotifyConnectionStore.getState().health;
-      if (health.allowed) {
-        if (action === 'pause' && !health.allowed.pause) return true;
-        if (action === 'resume' && !health.allowed.resume) return true;
-        if (action === 'previous' && !health.allowed.previous) return true;
-        if (action === 'next' && !health.allowed.next) return true;
-        if (action === 'seek' && !health.allowed.seek) return true;
-      }
-    }
-  }
-  return false;
-}
+const tourTimelinePreviewSource: PreviewPlaybackSource = {
+  getSnapshot: usePlayerTourStore.getState,
+  subscribe: usePlayerTourStore.subscribe,
+};
 
 type PlaybackControlsDockProps = {
   controlsDisabled?: boolean;
@@ -167,6 +160,7 @@ type PlaybackControlsDockProps = {
   nextDisabled?: boolean;
   playPauseDisabled?: boolean;
   seekDisabled?: boolean;
+  pendingCommands?: PlaybackCommandView;
   isPlaying: boolean;
   durationMs: number;
   shareSelectionCount?: number;
@@ -180,7 +174,7 @@ type PlaybackControlsDockProps = {
   onPlayPauseResync?: () => void;
   onNext: () => void;
   onPrevious: () => void;
-  onSeek: (positionMs: number) => void;
+  onSeek: (positionMs: number, expectedSeekEpoch?: number | null) => void;
   onRequestTranslate?: () => void;
   translationLoading?: boolean;
   autoHidePlaybackControls?: boolean;
@@ -191,8 +185,10 @@ type PlaybackControlsDockProps = {
   fullscreenActions?: ReactNode;
   controlsModeTransitioning?: boolean;
   fullscreenAlbumProgress: SharedValue<number>;
+  controlsProgress?: SharedValue<number>;
+  controlsCoverage?: SharedValue<{ top: number; bottom: number; originY: number }>;
   layout?: PlaybackControlsLayout;
-  previewPlayback?: PreviewPlaybackAnchor;
+  previewPlaybackSource?: PreviewPlaybackSource;
   tourStep?: PlayerTourStep;
   previewTranslated?: boolean;
 };
@@ -203,6 +199,7 @@ const PlaybackControlsDock = memo(function PlaybackControlsDock({
   nextDisabled,
   playPauseDisabled,
   seekDisabled,
+  pendingCommands,
   isPlaying,
   durationMs,
   shareSelectionCount,
@@ -227,8 +224,10 @@ const PlaybackControlsDock = memo(function PlaybackControlsDock({
   fullscreenActions,
   controlsModeTransitioning,
   fullscreenAlbumProgress,
+  controlsProgress,
+  controlsCoverage,
   layout,
-  previewPlayback,
+  previewPlaybackSource,
   tourStep,
   previewTranslated,
 }: PlaybackControlsDockProps) {
@@ -239,7 +238,8 @@ const PlaybackControlsDock = memo(function PlaybackControlsDock({
       nextDisabled={nextDisabled}
       playPauseDisabled={playPauseDisabled}
       seekDisabled={seekDisabled}
-      previewPlayback={previewPlayback}
+      pendingCommands={pendingCommands}
+      previewPlaybackSource={previewPlaybackSource}
       tourStep={tourStep}
       previewTranslated={previewTranslated}
       isPlaying={isPlaying}
@@ -266,20 +266,20 @@ const PlaybackControlsDock = memo(function PlaybackControlsDock({
       fullscreenActions={fullscreenActions}
       controlsModeTransitioning={controlsModeTransitioning}
       fullscreenAlbumProgress={fullscreenAlbumProgress}
+      controlsProgress={controlsProgress}
+      controlsCoverage={controlsCoverage}
       layout={layout}
     />
   );
 });
 
 export default function HomeScreen() {
-  const spotifyHealth = useSpotifyConnectionStore(s => s.health);
-  const nativeControlsEnabled = spotifyHealth.controlsEnabled;
+  const spotifyAuthBlocked = useSpotifyConnectionStore(s => s.health.session === 'denied' || s.health.session === 'signInRequired');
   const nativeSelected = usePlaybackStore(s => s.playbackMode === 'mobile' && s.connectionStatus !== 'connected');
   const followSpotifyApp = usePhonePlaybackSource((s) => s.source === 'spotify-app');
   // Following the Spotify app, controls go through Android's media controls, so the
   // Spotify web connection's health does not disable them.
   const isMobileNative = (Platform.OS === 'ios' || Platform.OS === 'android') && nativeSelected && !(followSpotifyApp && isFollowingSpotifyApp());
-  const nativeUnavailable = isMobileNative && !nativeControlsEnabled;
   const router = useRouter();
   const [screenFocused, setIsScreenFocused] = useState(true);
   // With the floating lyrics card open over another app, React Native keeps
@@ -317,11 +317,25 @@ export default function HomeScreen() {
   const errorMessage = usePlaybackStore((s) => s.errorMessage);
   const liveIsPlaying = usePlaybackStore((s) => s.isPlaying);
   const isPlaying = tour.active ? tour.isPlaying : liveIsPlaying;
-  const positionBeyondThreeSeconds = usePlaybackStore((s) => s.playbackPosition > 3000);
-  const previousDisabled = isMobileNative && (!nativeControlsEnabled || (spotifyHealth.allowed ? (positionBeyondThreeSeconds ? !spotifyHealth.allowed.seek : !spotifyHealth.allowed.previous) : false));
-  const nextDisabled = isMobileNative && (!nativeControlsEnabled || (spotifyHealth.allowed ? !spotifyHealth.allowed.next : false));
-  const playPauseDisabled = isMobileNative && (!nativeControlsEnabled || (spotifyHealth.allowed ? (isPlaying ? !spotifyHealth.allowed.pause : !spotifyHealth.allowed.resume) : false));
-  const seekDisabled = isMobileNative && (!nativeControlsEnabled || (spotifyHealth.allowed ? !spotifyHealth.allowed.seek : false));
+  const commandView = useSyncExternalStore(
+    playbackCommands.subscribe, playbackCommands.getSnapshot, playbackCommands.getSnapshot,
+  );
+  const pendingCommands = tour.active ? undefined : commandView;
+  const controlsPlaying = pendingCommands?.playing ?? pendingCommands?.observedPlaying ?? isPlaying;
+  const queuedControls = playbackMode === 'desktop' || isMobileNative;
+  const timelinePreviewSource = tour.active ? tourTimelinePreviewSource : playbackTimelinePreviewSource;
+  const realPositionBeyondThreeSeconds = usePlaybackStore(s => s.playbackPosition > 3000);
+  const positionBeyondThreeSeconds = pendingCommands?.anchor ?
+    playbackControlPosition(0, pendingCommands) > 3000 : realPositionBeyondThreeSeconds;
+  const nativeUnavailable = isMobileNative && (!spotifySignedIn || spotifyAuthBlocked);
+  const blocked = pendingCommands?.blocked;
+  const previousRestarts = !pendingCommands?.previousPending && positionBeyondThreeSeconds;
+  const previousDisabled = !!blocked?.[previousRestarts ? 'seek' : 'previous'];
+  const nextDisabled = !!blocked?.next;
+  const playPauseDisabled = !tour.active && ((queuedControls && pendingCommands?.observedPlaying === undefined) ||
+    !!blocked?.[controlsPlaying ? 'pause' : 'resume']);
+  const seekDisabled = !tour.active && (!currentTrack || (queuedControls && pendingCommands?.seekEpoch === undefined) ||
+    !!blocked?.seek);
   const liveLyricsSource = usePlaybackStore((s) => s.lyricsSource);
   const lyricsSource = tour.active ? 'demo-syllable' : liveLyricsSource;
   const liveLyrics = usePlaybackStore((s) => s.lyrics);
@@ -343,7 +357,6 @@ export default function HomeScreen() {
     return () => { clearTimeout(timer); subscription.remove(); };
   }, [spicyExpiry, liveLyrics.length]);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [rustRenderer, setRustRenderer] = useState(false);
   const [fullscreenAlbumMode, setFullscreenAlbumMode] = useState(false);
   const [lyricsMounted, setLyricsMounted] = useState(true);
   const [topBarMounted, setTopBarMounted] = useState(true);
@@ -365,15 +378,25 @@ export default function HomeScreen() {
   const setLyricsStyle = usePlaybackStore((s) => s.setLyricsStyle);
   const [autoFollowEnabled, setAutoFollowEnabled] = useState(true);
   const [resumeAutoFollowSignal, setResumeAutoFollowSignal] = useState(0);
+  // Manual ownership belongs to one track. A new track identity restores
+  // follow in the parent so a stale false from the previous song cannot win.
+  const autoFollowTrackId = useRef<string | null>(null);
+  useEffect(() => {
+    const id = currentTrack?.id ?? null;
+    if (autoFollowTrackId.current === id) return;
+    autoFollowTrackId.current = id;
+    setAutoFollowEnabled(true);
+  }, [currentTrack?.id]);
   const [controlsDockHeight, setControlsDockHeight] = useState(0);
   const [scrubPreviewPositionMs, setScrubPreviewPositionMs] = useState<
     number | null
   >(null);
+  const controlsScrubActive = useRef(false);
   const handleScrubPreview = useCallback((positionMs: number | null) => {
-      if (nativePlaybackUnavailable('seek') && positionMs !== null) return;
+    if (positionMs !== null && nativePlaybackBlocked('seek')) return;
+    controlsScrubActive.current = positionMs !== null;
     setScrubPreviewPositionMs(positionMs);
   }, []);
-  const activeLineIndex = useRef(-1);
   const [selectedLineKeys, setSelectedLineKeys] = useState<Set<string>>(
     () => new Set(),
   );
@@ -391,11 +414,27 @@ export default function HomeScreen() {
   const fullscreenMenuButtonScale = useSharedValue(1);
   const lyricsRestoreOpacity = useSharedValue(1);
   const controlsOpacity = useSharedValue(1);
+  const controlsStageProgress = useSharedValue(1);
   const controlsTarget = useSharedValue(1);
-  const controlsTranslateY = useSharedValue(0);
+  const reducedMotion = useReducedMotion();
+  const [liveReducedMotion, setLiveReducedMotion] = useState(reducedMotion);
+  const [controlsInteractive, setControlsInteractive] = useState(true);
+  const controlsTouchActive = useRef(false);
+  const dockTop = useSharedValue(windowDimensions.height);
+  const dockLayout = useRef({ y: windowDimensions.height, childY: 0 });
+  const [screenHeight, setScreenHeight] = useState(windowDimensions.height);
+  const screenRef = useRef<View>(null);
+  const screenOriginY = useRef(0);
+  useEffect(() => {
+    const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', setLiveReducedMotion);
+    return () => listener.remove();
+  }, []);
   const controlsIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+  const controlsForeground = useRef(controlsAppIsForeground(AppState.currentState));
+  const scheduleControlsHideRef = useRef<() => void>(() => {});
+  const showControlsRef = useRef<() => void>(() => {});
   const autoHidePlaybackControlsRef = useRef(autoHidePlaybackControls);
   const fullscreenAlbumModeRef = useRef(fullscreenAlbumMode);
   const albumArtworkMorphingRef = useRef(albumArtworkMorphing);
@@ -635,51 +674,84 @@ export default function HomeScreen() {
   }, [fullscreenAlbumMode, fullscreenAlbumProgress, isLandscape]);
 
   const clearControlsIdleTimer = useCallback(() => {
-    if (controlsIdleTimerRef.current) {
+    if (controlsIdleTimerRef.current !== null) {
       clearTimeout(controlsIdleTimerRef.current);
       controlsIdleTimerRef.current = null;
     }
   }, []);
 
+  const resetControlsInteraction = useCallback(() => {
+    controlsTouchActive.current = false;
+    controlsScrubActive.current = false;
+    setScrubPreviewPositionMs(null);
+    clearControlsIdleTimer();
+  }, [clearControlsIdleTimer]);
+
+  const animateControls = useCallback((shown: boolean) => {
+    // Enable visible rows immediately. UI-thread row guards keep clipped or
+    // transparent descendants inert without waiting for animation completion.
+    setControlsInteractive(shown);
+    cancelAnimation(controlsOpacity);
+    cancelAnimation(controlsStageProgress);
+    const target = shown ? 1 : 0;
+    if (liveReducedMotion) {
+      controlsOpacity.value = target;
+      controlsStageProgress.value = target;
+    } else {
+      // The bounded controls clip reveals only pixels already covered by the
+      // moving lyric mask. Rows retain their own independent 36px transforms.
+      // Hide holds the backdrop until the reverse stagger has finished.
+      if (shown) {
+        // Clear the rows before their expo-out slide settles behind the clip.
+        controlsOpacity.value = withTiming(1, { duration: 200, easing: controlsShowEdge });
+      } else {
+        const coverageHold = controlsStageProgress.get() > 0 ? 700 : 0;
+        controlsOpacity.value = withDelay(coverageHold,
+          withTiming(0, { duration: 400, easing: CONTROLS_EASE }));
+      }
+      const rowAnimation = withTiming(target, { duration: 700, easing: ReanimatedEasing.linear });
+      // Let the show edge lead slightly without changing the stagger or hide.
+      controlsStageProgress.value = shown ? withDelay(60, rowAnimation) : rowAnimation;
+    }
+    setControlsVisible(shown);
+  }, [controlsOpacity, controlsStageProgress, liveReducedMotion]);
   const hideControls = useCallback(() => {
     controlsTarget.set(0);
-    controlsOpacity.value = withTiming(0, {
-      duration: 240,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-    controlsTranslateY.value = withTiming(44, {
-      duration: 260,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-    setControlsVisible(false);
-  }, [controlsOpacity, controlsTarget, controlsTranslateY]);
-
+    animateControls(false);
+  }, [animateControls, controlsTarget]);
   const showControls = useCallback(() => {
+    const alreadyShown = controlsTarget.get() === 1;
     controlsTarget.set(1);
-    controlsOpacity.value = withTiming(1, {
-      duration: 220,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-    controlsTranslateY.value = withTiming(0, {
-      duration: 240,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-    setControlsVisible(true);
-  }, [controlsOpacity, controlsTarget, controlsTranslateY]);
+    if (!alreadyShown) animateControls(true);
+  }, [animateControls, controlsTarget]);
+  useEffect(() => {
+    animateControls(controlsTarget.get() > 0);
+  }, [animateControls, controlsTarget]);
+
+  useEffect(() => () => {
+    controlsTouchActive.current = false;
+    controlsScrubActive.current = false;
+    clearControlsIdleTimer();
+    cancelAnimation(controlsOpacity);
+    cancelAnimation(controlsStageProgress);
+  }, [clearControlsIdleTimer, controlsOpacity, controlsStageProgress]);
 
   const scheduleControlsHide = useCallback(() => {
     clearControlsIdleTimer();
+    if (!controlsForeground.current || controlsTouchActive.current || controlsScrubActive.current) return;
 
     if (isLandscapeRef.current && !tourAutoHideDemo) {
       if (!landscapeArtControlsVisibleRef.current) {
         return;
       }
-      controlsIdleTimerRef.current = setTimeout(() => {
+      const timer = setTimeout(() => {
+        if (controlsIdleTimerRef.current !== timer) return;
         controlsIdleTimerRef.current = null;
-        if (isLandscapeRef.current) {
+        if (controlsForeground.current && isLandscapeRef.current && !controlsTouchActive.current && !controlsScrubActive.current) {
           setLandscapeArtControlsVisible(false);
         }
       }, CONTROLS_IDLE_TIMEOUT_MS);
+      controlsIdleTimerRef.current = timer;
       return;
     }
 
@@ -691,8 +763,10 @@ export default function HomeScreen() {
       return;
     }
 
-    controlsIdleTimerRef.current = setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (controlsIdleTimerRef.current !== timer) return;
       controlsIdleTimerRef.current = null;
+      if (!controlsForeground.current || controlsTouchActive.current || controlsScrubActive.current) return;
       if (
         fullscreenAlbumModeRef.current ||
         !autoHidePlaybackControlsRef.current
@@ -702,18 +776,27 @@ export default function HomeScreen() {
       }
       hideControls();
     }, CONTROLS_IDLE_TIMEOUT_MS);
+    controlsIdleTimerRef.current = timer;
   }, [clearControlsIdleTimer, hideControls, showControls, tourAutoHideDemo]);
 
+  scheduleControlsHideRef.current = scheduleControlsHide;
+  showControlsRef.current = showControls;
+
+  // Keep Gesture.Pan and press callbacks stable when motion policy changes.
   const handleControlsInteraction = useCallback(() => {
     if (isLandscapeRef.current && !tourAutoHideDemo) {
-      scheduleControlsHide();
+      scheduleControlsHideRef.current();
       return;
     }
-    if (!controlsVisible) {
-      showControls();
-    }
-    scheduleControlsHide();
-  }, [controlsVisible, scheduleControlsHide, showControls, tourAutoHideDemo]);
+    if (controlsTarget.get() === 0) showControlsRef.current();
+    scheduleControlsHideRef.current();
+  }, [controlsTarget, tourAutoHideDemo]);
+
+  // Interaction ownership survives timer-policy and callback identity changes.
+  // Only entering a different presentation invalidates its current gesture.
+  useEffect(() => {
+    resetControlsInteraction();
+  }, [fullscreenAlbumMode, isLandscape, tour.active, resetControlsInteraction]);
 
   useEffect(() => {
     clearControlsIdleTimer();
@@ -740,36 +823,44 @@ export default function HomeScreen() {
     landscapeArtControlsVisible,
     scheduleControlsHide,
     showControls,
+    tour.active,
     tourAutoHideDemo,
   ]);
 
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', () => setScrubPreviewPositionMs(null));
-    return () => subscription.remove();
-  }, []);
+    if (scrubPreviewPositionMs === null) scheduleControlsHide();
+    else clearControlsIdleTimer();
+  }, [clearControlsIdleTimer, scheduleControlsHide, scrubPreviewPositionMs]);
 
-  const sendSeekToPlaybackSource = useCallback((positionMs: number) => {
-      if (nativePlaybackUnavailable('seek')) return;
-    if (usePlaybackStore.getState().connectionStatus === "connected") {
-      bridgeClient.seekTo(positionMs);
-      return;
-    }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.seekTo(positionMs);
-      return;
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      const foreground = controlsAppIsForeground(state);
+      if (controlsForeground.current === foreground) return;
+      controlsForeground.current = foreground;
+      resetControlsInteraction();
+      if (controlsForeground.current) scheduleControlsHideRef.current();
+    });
+    return () => subscription.remove();
+  }, [resetControlsInteraction]);
+
+  const sendSeekToPlaybackSource = useCallback((positionMs: number, expectedSeekEpoch?: number | null) => {
+    if (nativePlaybackBlocked('seek')) return false;
+    const { playbackMode } = usePlaybackStore.getState();
+    if (playbackMode === 'desktop' || Platform.OS === 'ios' || Platform.OS === 'android') {
+      return submitPlaybackCommand({ type: 'seek', positionMs }, expectedSeekEpoch);
     }
     spotifyBrowserRef.current?.seekTo(positionMs);
+    return !!spotifyBrowserRef.current;
   }, []);
 
   const handlePlaybackPlayPause = useCallback(() => {
-      if (nativePlaybackUnavailable(usePlaybackStore.getState().isPlaying ? 'pause' : 'resume')) return;
     if (usePlayerTourStore.getState().active) { usePlayerTourStore.getState().togglePlayback(); return; }
-    if (usePlaybackStore.getState().connectionStatus === "connected") {
+    const state = usePlaybackStore.getState();
+    const view = playbackCommands.getSnapshot();
+    const playing = view.playing ?? view.observedPlaying ?? state.isPlaying;
+    if (nativePlaybackBlocked(playing ? 'pause' : 'resume')) return;
+    if (state.playbackMode === "desktop") {
       bridgeClient.togglePlayPause();
-      return;
-    }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.togglePlayPause();
       return;
     }
     spotifyBrowserRef.current?.togglePlayPause();
@@ -783,130 +874,61 @@ export default function HomeScreen() {
 
   const handlePlaybackResync = useCallback(() => {
     if (usePlayerTourStore.getState().active) return;
-    if (usePlaybackStore.getState().connectionStatus === "connected") {
+    if (usePlaybackStore.getState().playbackMode === "desktop") {
       bridgeClient.resyncPlayback();
       return;
     }
-    // The Spotify app reports exact positions; nothing to resync.
-    if (isFollowingSpotifyApp()) return;
     spotifyBrowserRef.current?.resyncPlayback();
   }, []);
 
   const handlePlaybackNext = useCallback(() => {
-      if (nativePlaybackUnavailable('next')) return;
     if (usePlayerTourStore.getState().active) { usePlayerTourStore.getState().seek(0); return; }
-    if (usePlaybackStore.getState().connectionStatus === "connected") {
+    if (nativePlaybackBlocked('next')) return;
+    if (usePlaybackStore.getState().playbackMode === "desktop") {
       bridgeClient.skipNext();
-      return;
-    }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.skipNext();
       return;
     }
     spotifyBrowserRef.current?.skipNext();
   }, []);
-  const handleLyricLinePress = useCallback((line: LyricLine) => {
-      if (nativePlaybackUnavailable('seek')) return;
-    if (usePlayerTourStore.getState().active) {
-      usePlayerTourStore.getState().seek(line.lineStartTime);
-      usePlayerTourStore.getState().advance('seek');
-      setScrubPreviewPositionMs(null);
-      setAutoFollowEnabled(true);
-      setResumeAutoFollowSignal(value => value + 1);
-      return;
-    }
-    const nowWall = Date.now();
-    const nowMono =
-      typeof performance !== "undefined" &&
-      typeof performance.now === "function"
-        ? performance.now()
-        : nowWall;
-    usePlaybackStore.setState({
-      anchorPositionMs: line.lineStartTime,
-      anchorTimestampMs: nowWall,
-      anchorMonotonicMs: nowMono,
-      playbackPosition: line.lineStartTime,
-    });
-    sendSeekToPlaybackSource(line.lineStartTime);
+
+  const finishSeekInteraction = useCallback(() => {
     setScrubPreviewPositionMs(null);
     setAutoFollowEnabled(true);
-    setResumeAutoFollowSignal((value) => value + 1);
-  }, [sendSeekToPlaybackSource]);
+    setResumeAutoFollowSignal(value => value + 1);
+  }, []);
 
-  const handleSeek = useCallback(
-    (positionMs: number) => {
-      if (nativePlaybackUnavailable('seek')) return;
-      if (usePlayerTourStore.getState().active) {
-        usePlayerTourStore.getState().seek(positionMs);
-        usePlayerTourStore.getState().advance('seek');
-        setScrubPreviewPositionMs(null);
-        setAutoFollowEnabled(true);
-        setResumeAutoFollowSignal(value => value + 1);
-        return;
-      }
-      const clamped = Math.max(
-        0,
-        Math.min(positionMs, currentTrack?.durationMs ?? positionMs),
-      );
-      const nowWall = Date.now();
-      const nowMono =
-        typeof performance !== "undefined" &&
-        typeof performance.now === "function"
-          ? performance.now()
-          : nowWall;
-      usePlaybackStore.setState({
-        anchorPositionMs: clamped,
-        anchorTimestampMs: nowWall,
-        anchorMonotonicMs: nowMono,
-        playbackPosition: clamped,
-      });
-      if (isPlaying && autoFollowEnabled) {
-        setAutoFollowEnabled(false);
-      }
-      sendSeekToPlaybackSource(clamped);
-      setScrubPreviewPositionMs(null);
-      setAutoFollowEnabled(true);
-      setResumeAutoFollowSignal((value) => value + 1);
-    },
-    [autoFollowEnabled, currentTrack?.durationMs, isPlaying, sendSeekToPlaybackSource],
-  );
+  const handleSeek = useCallback((positionMs: number, expectedSeekEpoch?: number | null) => {
+    if (typeof expectedSeekEpoch === 'number' && expectedSeekEpoch !== playbackCommands.getSnapshot().seekEpoch) return;
+    if (usePlayerTourStore.getState().active) {
+      usePlayerTourStore.getState().seek(positionMs);
+      usePlayerTourStore.getState().advance('seek');
+    } else if (!sendSeekToPlaybackSource(positionMs, expectedSeekEpoch)) {
+      return;
+    }
+    finishSeekInteraction();
+  }, [finishSeekInteraction, sendSeekToPlaybackSource]);
+
+  const handleLyricLinePress = useCallback((line: LyricLine) => {
+    handleSeek(line.lineStartTime);
+  }, [handleSeek]);
 
   const handlePlaybackPrevious = useCallback(() => {
-    const pos = usePlaybackStore.getState().playbackPosition;
-    if (nativePlaybackUnavailable(pos > 3000 ? 'seek' : 'previous')) return;
     if (usePlayerTourStore.getState().active) { usePlayerTourStore.getState().seek(0); return; }
-    if (pos > 3000) {
+    const state = usePlaybackStore.getState();
+    const view = playbackCommands.getSnapshot();
+    const restartTrack = !view.previousPending && playbackControlPosition(state.playbackPosition, view) > 3000;
+    const action: PlaybackOperation = restartTrack ? 'seek' : 'previous';
+    if (nativePlaybackBlocked(action)) return;
+    if (restartTrack) {
       handleSeek(0);
       return;
     }
-    if (usePlaybackStore.getState().connectionStatus === "connected") {
+    if (state.playbackMode === "desktop") {
       bridgeClient.skipPrevious();
-      return;
-    }
-    if (isFollowingSpotifyApp()) {
-      spotifyAppControls.skipPrevious();
       return;
     }
     spotifyBrowserRef.current?.skipPrevious();
   }, [handleSeek]);
-
-  // Android Auto's car screen buttons use the same routes as this screen's own
-  // controls (Desktop Bridge, Spotify app or Spotify browser).
-  useEffect(() => setAndroidAutoTransportHandler({
-    togglePlayPause: handlePlaybackPlayPause,
-    skipNext: handlePlaybackNext,
-    skipPrevious: handlePlaybackPrevious,
-    seekTo: handleSeek,
-  }), [handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious, handleSeek]);
-  // The floating lyrics card's controls use these same handlers.
-  useEffect(
-    () => registerPlayerControls({ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious, seekToLine: handleLyricLinePress }),
-    [handleLyricLinePress, handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious],
-  );
-
-  const handleActiveLineChange = useCallback((nextActiveLine: number) => {
-    activeLineIndex.current = nextActiveLine;
-  }, []);
 
   const handleLineLongPress = useCallback((line: LyricLine) => {
     if (usePlayerTourStore.getState().active) return;
@@ -922,10 +944,28 @@ export default function HomeScreen() {
     });
   }, []);
 
+  // Android Auto's car screen buttons use the same routes as this screen's own
+  // controls (Desktop Bridge, Spotify app or Spotify browser).
+  useEffect(() => setAndroidAutoTransportHandler({
+    togglePlayPause: handlePlaybackPlayPause,
+    skipNext: handlePlaybackNext,
+    skipPrevious: handlePlaybackPrevious,
+    seekTo: handleSeek,
+  }), [handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious, handleSeek]);
+  // The floating lyrics card's controls use these same handlers.
+  useEffect(
+    () => registerPlayerControls({ togglePlayPause: handlePlaybackPlayPause, next: handlePlaybackNext, previous: handlePlaybackPrevious, seekToLine: handleLyricLinePress }),
+    [handleLyricLinePress, handlePlaybackNext, handlePlaybackPlayPause, handlePlaybackPrevious],
+  );
+
   /** The share screen opens on the line playing now, with the cover the player shows. */
   const openShareLyrics = useCallback(() => {
     if (usePlayerTourStore.getState().active) return;
-    router.push({ pathname: "/share-lyrics", params: { line: String(Math.max(0, activeLineIndex.current)), art: resolvedArtworkUrl } });
+    const playback = usePlaybackStore.getState();
+    const line = playback.lyrics.length
+      ? Math.max(0, getPlaybackWindowState(projectPosition(playback, performance.now()), playback.lyrics).activeLineStartIndex)
+      : 0;
+    router.push({ pathname: "/share-lyrics", params: { line: String(line), art: resolvedArtworkUrl } });
   }, [resolvedArtworkUrl, router]);
 
   const handleResumeAutoFollow = useCallback(() => {
@@ -990,28 +1030,83 @@ export default function HomeScreen() {
     [handleControlsInteraction],
   );
 
-  const controlsStyle = useAnimatedStyle(() => {
-    return {
-      opacity: controlsOpacity.value,
-      transform: [{ translateY: controlsTranslateY.value }],
-    };
-  });
+  const showLyricsRenderer = lyricsMounted && !showEmptyState && !tour.onboardingVisible;
+  const [rustOwnsReveal, setRustOwnsReveal] = useState(false);
+  const rustHandlesReveal = !isLandscape && showLyricsRenderer && rustOwnsReveal;
+  const shouldRevealRustTap = useCallback((pageY: number) =>
+    !isLandscapeRef.current && !fullscreenAlbumModeRef.current && controlsTarget.get() === 0 &&
+    pageY >= screenOriginY.current + screenHeight * 0.6,
+  [controlsTarget, screenHeight]);
 
-  const lyricsBottomBlurOpacityStyle = useAnimatedStyle(() => {
-    const modeOpacity = interpolate(
-      fullscreenAlbumProgress.value,
-      [0, 0.32],
-      [1, 0],
-      Extrapolation.CLAMP,
+  const lyricsRenderer = showLyricsRenderer ? (
+    <RustLyricsView
+      active={isScreenFocused && (isLandscape || !fullscreenAlbumMode) && (!tour.active || tour.foreground)}
+      demoLyrics={tour.active ? DEMO_LYRICS : undefined}
+      demoPlayback={previewPlayback}
+      demoDurationMs={TOUR_DURATION_MS}
+      showTranslatedText={showTranslatedText}
+      previewPositionMs={scrubPreviewPositionMs ?? pendingCommands?.seekPreviewPositionMs}
+      tapToSeekEnabled={tapToSeekEnabled}
+      autoFollowEnabled={autoFollowEnabled}
+      resumeAutoFollowSignal={resumeAutoFollowSignal}
+      onLinePress={handleLyricLinePress}
+      onLineLongPress={handleLineLongPress}
+      onAutoFollowChange={handleAutoFollowChange}
+      onCreditsTimestampPress={handleSeek}
+      onUserInteraction={handleControlsInteraction}
+      shouldRevealTap={shouldRevealRustTap}
+      onRevealOwnershipChange={setRustOwnsReveal}
+      demoStyle={lyricsStyle}
+      demoInteractive
+    />
+  ) : null;
+
+  const lyricTop = insets.top + TOP_BAR_CONTENT_HEIGHT + LYRICS_WRAP_MARGIN_TOP;
+  // The native renderer viewport stays full size. A masked band travels with
+  // the dock so the last visible line fades out instead of slab-clipping.
+  const lyricsEdgeMaskSolidStyle = useAnimatedStyle(() => {
+    const edge = screenHeight - lyricTop -
+      Math.max(0, screenHeight - dockTop.value) * controlsOpacity.value;
+    const fade = Math.min(
+      Math.max(0, edge),
+      LYRICS_EDGE_FADE_HEIGHT * Math.max(0, Math.min(1, controlsOpacity.value)),
+    );
+    return { height: Math.max(0, edge - fade) };
+  });
+  const lyricsEdgeMaskFadeStyle = useAnimatedStyle(() => {
+    const edge = screenHeight - lyricTop -
+      Math.max(0, screenHeight - dockTop.value) * controlsOpacity.value;
+    const fade = Math.min(
+      Math.max(0, edge),
+      LYRICS_EDGE_FADE_HEIGHT * Math.max(0, Math.min(1, controlsOpacity.value)),
     );
     return {
-      opacity:
-        controlsOpacity.value *
-        modeOpacity *
-        lyricsRestoreOpacity.value,
+      transform: [{ translateY: Math.max(0, edge - fade) }],
+      height: fade,
     };
   });
+  const fillTouchStyle = useAnimatedStyle(() => ({
+    top: screenHeight - Math.max(0, screenHeight - dockTop.value) * controlsOpacity.value,
+  }));
 
+  const controlsCoverage = useDerivedValue(() => ({
+    originY: dockTop.value,
+    top: Math.max(0, screenHeight - dockTop.value) * (1 - controlsOpacity.value),
+    bottom: Math.max(0, screenHeight - dockTop.value),
+  }));
+  const controlsCoverageClipStyle = useAnimatedStyle(() => {
+    const offset = controlsCoverage.value.top;
+    return {
+      top: offset,
+      marginBottom: -36,
+    };
+  });
+  const controlsCoverageContentStyle = useAnimatedStyle(() => ({
+    flexShrink: 0,
+    // Translate pixels only. Negative layout margins would let Yoga's minimum
+    // padding height change the dock's occupied height once offset exceeds it.
+    transform: [{ translateY: -controlsCoverage.value.top }],
+  }));
 
   const fullscreenMenuButtonAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: fullscreenMenuButtonScale.value }],
@@ -1092,19 +1187,17 @@ export default function HomeScreen() {
     topBarTrackPress,
   ]);
 
-  // Skia parity: the lyric surface owns the whole area under the top bar, so
-  // rows keep rendering below the controls dock (bottom padding lives in the
-  // renderer) instead of being clipped above it. The dock gradient fades them.
+  // The fixed child retains the full renderer viewport while its parent clips.
   const lyricsViewportStyle = useMemo(
     () => ({
       position: "absolute" as const,
       left: 0,
       right: 0,
       top: insets.top + TOP_BAR_CONTENT_HEIGHT + LYRICS_WRAP_MARGIN_TOP,
-      bottom: 0,
+      height: Math.max(0, screenHeight - insets.top - TOP_BAR_CONTENT_HEIGHT - LYRICS_WRAP_MARGIN_TOP),
       overflow: "hidden" as const,
     }),
-    [insets.top],
+    [insets.top, screenHeight],
   );
 
   const lyricsChromeOpacityStyle = useAnimatedStyle(() => {
@@ -1129,9 +1222,9 @@ export default function HomeScreen() {
   }));
 
   const handleControlsDockLayout = useCallback((height: number) => {
-    if (fullscreenAlbumModeRef.current || albumArtworkMorphingRef.current) {
-      return;
-    }
+    // The portrait utility slot has constant height through the album morph.
+    // Keep the intrinsic measurement current, including first layout in album
+    // mode and font/safe-area changes that may not emit another layout later.
     setControlsDockHeight(height);
   }, []);
 
@@ -1148,12 +1241,23 @@ export default function HomeScreen() {
   }, []);
 
   return (
-    <View style={styles.screen}>
-      {__DEV__ ? <Pressable accessibilityRole="button" accessibilityLabel="Switch experimental Rust renderer" disabled={tour.active}
-        onPress={() => setRustRenderer(value => !value)}
-        style={{ position: 'absolute', zIndex: 100, top: insets.top + 4, right: 12, padding: 8, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.6)' }}>
-        <Text style={{ color: '#fff', fontSize: 11 }}>{tour.active ? 'Rust unavailable during tour' : rustRenderer ? 'Rust · switch to Skia' : 'Try Rust renderer'}</Text>
-      </Pressable> : null}
+    <View
+      ref={screenRef}
+      style={styles.screen}
+      onLayout={event => {
+        setScreenHeight(event.nativeEvent.layout.height);
+        screenRef.current?.measureInWindow((_x, y) => { screenOriginY.current = y; });
+      }}
+      onTouchStart={() => { controlsTouchActive.current = true; clearControlsIdleTimer(); }}
+      onTouchEnd={event => {
+        controlsTouchActive.current = event.nativeEvent.touches.length > 0;
+        if (!controlsTouchActive.current) scheduleControlsHide();
+      }}
+      onTouchCancel={event => {
+        controlsTouchActive.current = event.nativeEvent.touches.length > 0;
+        if (!controlsTouchActive.current) scheduleControlsHide();
+      }}
+    >
       {isScreenFocused && isPlaying && lyrics.length > 0 ? (
         <LyricsPlaybackWakeLock />
       ) : null}
@@ -1191,11 +1295,12 @@ export default function HomeScreen() {
                     nextDisabled={!tour.active && nextDisabled}
                     playPauseDisabled={!tour.active && playPauseDisabled}
                     seekDisabled={!tour.active && seekDisabled}
-                    previewPlayback={previewPlayback}
+                    previewPlaybackSource={timelinePreviewSource}
+                    pendingCommands={pendingCommands}
                     tourStep={tour.active ? tour.step : undefined}
                     previewTranslated={tour.active ? tour.translated : undefined}
                     layout="overlay"
-                    isPlaying={isPlaying}
+                    isPlaying={controlsPlaying}
                     durationMs={currentTrack?.durationMs ?? 0}
                     onScrubPreview={handleScrubPreview}
                     onPlayPause={handlePlaybackPlayPause}
@@ -1214,11 +1319,12 @@ export default function HomeScreen() {
                     nextDisabled={!tour.active && nextDisabled}
                     playPauseDisabled={!tour.active && playPauseDisabled}
                     seekDisabled={!tour.active && seekDisabled}
-                    previewPlayback={previewPlayback}
+                    previewPlaybackSource={timelinePreviewSource}
+                    pendingCommands={pendingCommands}
                     tourStep={tour.active ? tour.step : undefined}
                     previewTranslated={tour.active ? tour.translated : undefined}
                     layout="landscape-utilities"
-                    isPlaying={isPlaying}
+                    isPlaying={controlsPlaying}
                     durationMs={currentTrack?.durationMs ?? 0}
                     onScrubPreview={handleScrubPreview}
                     showResumeAutoFollow={
@@ -1250,65 +1356,7 @@ export default function HomeScreen() {
                 <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
               ) : showCarPlaceholder ? (
                 <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
-              ) : __DEV__ && rustRenderer && !tour.active ? (
-                <RustLyricsView
-                  active={isScreenFocused && (isLandscape || !fullscreenAlbumMode)}
-                  previewPositionMs={scrubPreviewPositionMs}
-                  tapToSeekEnabled={tapToSeekEnabled}
-                  autoFollowEnabled={autoFollowEnabled}
-                  resumeAutoFollowSignal={resumeAutoFollowSignal}
-                  onLinePress={handleLyricLinePress}
-                  onLineLongPress={handleLineLongPress}
-                  onAutoFollowChange={handleAutoFollowChange}
-                  onUserInteraction={handleControlsInteraction}
-                />
-              ) : lyricsStyle === "amll" ? (
-                <AmllLyricsView
-                  active={isScreenFocused && (!tour.active || tour.foreground)}
-                  demoLyrics={tour.active ? DEMO_LYRICS : undefined}
-                  demoLayout="player"
-                  demoIsPlaying={tour.active ? tour.isPlaying : undefined}
-                  tapToSeekEnabled={tapToSeekEnabled}
-                  showTranslatedText={showTranslatedText}
-                        selectedLineKeys={selectedLineKeys}
-                  previewPositionMs={scrubPreviewPositionMs}
-                  demoPlayback={previewPlayback}
-                  demoDurationMs={TOUR_DURATION_MS}
-                  autoFollowEnabled={autoFollowEnabled}
-                  resumeAutoFollowSignal={resumeAutoFollowSignal}
-                  onLinePress={handleLyricLinePress}
-                  onLineLongPress={handleLineLongPress}
-                  onActiveLineChange={handleActiveLineChange}
-                  onAutoFollowChange={handleAutoFollowChange}
-                  onCreditsTimestampPress={handleSeek}
-                  onUserInteraction={handleControlsInteraction}
-                  fontScale={LANDSCAPE_FONT_SCALE}
-                  landscapeMode
-                />
-              ) : (
-                <SpicyLyricsView
-                  active={isScreenFocused && (!tour.active || tour.foreground)}
-                  demoLyrics={tour.active ? DEMO_LYRICS : undefined}
-                  demoLayout="player"
-                  demoIsPlaying={tour.active ? tour.isPlaying : undefined}
-                  tapToSeekEnabled={tapToSeekEnabled}
-                  showTranslatedText={showTranslatedText}
-                        selectedLineKeys={selectedLineKeys}
-                  previewPositionMs={scrubPreviewPositionMs}
-                  demoPlayback={previewPlayback}
-                  demoDurationMs={TOUR_DURATION_MS}
-                  autoFollowEnabled={autoFollowEnabled}
-                  resumeAutoFollowSignal={resumeAutoFollowSignal}
-                  onLinePress={handleLyricLinePress}
-                  onLineLongPress={handleLineLongPress}
-                  onActiveLineChange={handleActiveLineChange}
-                  onAutoFollowChange={handleAutoFollowChange}
-                  onCreditsTimestampPress={handleSeek}
-                  onUserInteraction={handleControlsInteraction}
-                  fontScale={LANDSCAPE_FONT_SCALE}
-                  landscapeMode
-                />
-              )}
+              ) : lyricsRenderer}
             </SafeAreaView>
           ) : null}
         </View>
@@ -1440,7 +1488,8 @@ export default function HomeScreen() {
                       tint="light"
                       style={styles.fullscreenAlbumIconCapsule}
                     >
-                      <Pressable
+                      <NativeTouchable
+                        accessibilityRole="button"
                         accessibilityLabel="Open player menu"
                         style={({ pressed }) => [
                           styles.fullscreenAlbumIconButton,
@@ -1459,7 +1508,7 @@ export default function HomeScreen() {
                           size={18}
                           color="#F9FAFC"
                         />
-                      </Pressable>
+                      </NativeTouchable>
                     </BlurView>
                   </Reanimated.View>
                 </View>
@@ -1474,8 +1523,40 @@ export default function HomeScreen() {
           pointerEvents={
             fullscreenAlbumMode || albumArtworkMorphing ? "none" : "auto"
           }
+          collapsable={false}
           style={[styles.lyricsWrap, lyricsViewportStyle]}
         >
+          {/* Android's native TextureView requires hardware composition.
+              The mask bitmap still invalidates when the dock mask changes. */}
+          <MaskedView
+            pointerEvents="box-none"
+            style={StyleSheet.absoluteFill}
+            androidRenderingMode="hardware"
+            maskElement={
+              <View
+                pointerEvents="none"
+                accessible={false}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={StyleSheet.absoluteFill}
+                collapsable={false}
+              >
+                <Reanimated.View
+                  style={[styles.lyricsEdgeMaskSolid, lyricsEdgeMaskSolidStyle]}
+                />
+                <Reanimated.View
+                  style={[styles.lyricsEdgeMaskFade, lyricsEdgeMaskFadeStyle]}
+                >
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={_stableMaskColors9}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Reanimated.View>
+              </View>
+            }
+          >
+          <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: Math.max(0, screenHeight - lyricTop) }}>
           <Reanimated.View
             entering={FadeInUp.duration(PLAYER_MODE_TRANSITION_MS).easing(
               PLAYER_MODE_EASE,
@@ -1495,116 +1576,72 @@ export default function HomeScreen() {
                 <ListeningEmptyState mobile={playbackMode === 'mobile'} connected={connectionStatus === 'connected'} signedIn={mobileReady} onConnect={() => router.push({ pathname: '/explore', params: { action: 'scan' } })} onSignIn={() => router.push({ pathname: '/explore', params: { action: 'login' } })} />
               ) : showCarPlaceholder ? (
                 <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
-              ) : __DEV__ && rustRenderer && !tour.active ? (
-                <RustLyricsView
-                  active={isScreenFocused && (isLandscape || !fullscreenAlbumMode)}
-                  previewPositionMs={scrubPreviewPositionMs}
-                  tapToSeekEnabled={tapToSeekEnabled}
-                  autoFollowEnabled={autoFollowEnabled}
-                  resumeAutoFollowSignal={resumeAutoFollowSignal}
-                  onLinePress={handleLyricLinePress}
-                  onLineLongPress={handleLineLongPress}
-                  onAutoFollowChange={handleAutoFollowChange}
-                  onUserInteraction={handleControlsInteraction}
-                />
-              ) : lyricsStyle === "amll" ? (
-                <AmllLyricsView
-                  active={isScreenFocused && (!tour.active || tour.foreground)}
-                  demoLyrics={tour.active ? DEMO_LYRICS : undefined}
-                  demoLayout="player"
-                  demoIsPlaying={tour.active ? tour.isPlaying : undefined}
-                  tapToSeekEnabled={tapToSeekEnabled}
-                  showTranslatedText={showTranslatedText}
-                  selectedLineKeys={selectedLineKeys}
-                  previewPositionMs={scrubPreviewPositionMs}
-                  demoPlayback={previewPlayback}
-                  demoDurationMs={TOUR_DURATION_MS}
-                  autoFollowEnabled={autoFollowEnabled}
-                  resumeAutoFollowSignal={resumeAutoFollowSignal}
-                  onLinePress={handleLyricLinePress}
-                  onLineLongPress={handleLineLongPress}
-                  onActiveLineChange={handleActiveLineChange}
-                  onAutoFollowChange={handleAutoFollowChange}
-                  onCreditsTimestampPress={handleSeek}
-                  onUserInteraction={handleControlsInteraction}
-                />
-              ) : (
-                <SpicyLyricsView
-                  active={isScreenFocused && (!tour.active || tour.foreground)}
-                  demoLyrics={tour.active ? DEMO_LYRICS : undefined}
-                  demoLayout="player"
-                  demoIsPlaying={tour.active ? tour.isPlaying : undefined}
-                  tapToSeekEnabled={tapToSeekEnabled}
-                  showTranslatedText={showTranslatedText}
-                  selectedLineKeys={selectedLineKeys}
-                  previewPositionMs={scrubPreviewPositionMs}
-                  demoPlayback={previewPlayback}
-                  demoDurationMs={TOUR_DURATION_MS}
-                  autoFollowEnabled={autoFollowEnabled}
-                  resumeAutoFollowSignal={resumeAutoFollowSignal}
-                  onLinePress={handleLyricLinePress}
-                  onLineLongPress={handleLineLongPress}
-                  onActiveLineChange={handleActiveLineChange}
-                  onAutoFollowChange={handleAutoFollowChange}
-                  onCreditsTimestampPress={handleSeek}
-                  onUserInteraction={handleControlsInteraction}
-                />
-              )}
+              ) : lyricsRenderer}
             </Reanimated.View>
           </Reanimated.View>
-          {/* ponytail: LinearGradient replaces BlurView — same fade, no GPU blur cost */}
-          <Reanimated.View
-            pointerEvents="none"
-            style={[
-              styles.lyricsBottomBlurWrap,
-              { height: Math.max(0, controlsDockHeight + 58) },
-              lyricsBottomBlurOpacityStyle,
-            ]}
-          >
-            <LinearGradient
-              pointerEvents="none"
-              colors={_stableColors7}
-              style={styles.lyricsBottomBlur}
-            />
-          </Reanimated.View>
+          </View>
+          </MaskedView>
         </Reanimated.View>
       )}
 
-      {!fullscreenAlbumMode && !controlsVisible && (
-        <Pressable
-          style={styles.controlsRevealZone}
-          onPress={handleControlsInteraction}
-          hitSlop={0}
-        />
+      {!fullscreenAlbumMode && (
+        <Reanimated.View style={[styles.fillTouchBlocker, fillTouchStyle]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={handleControlsInteraction}
+            accessible={false} importantForAccessibility="no" />
+        </Reanimated.View>
+      )}
+      {!fullscreenAlbumMode && !controlsVisible && !rustHandlesReveal && (
+        <Reanimated.View pointerEvents="box-none" style={[
+          styles.controlsRevealZone,
+        ]}>
+          <Pressable style={StyleSheet.absoluteFill}
+            onPress={handleControlsInteraction} hitSlop={0}
+            onResponderTerminationRequest={() => false}
+            accessible={false} importantForAccessibility="no" />
+        </Reanimated.View>
       )}
 
       <SafeAreaView
         edges={_stableEdges8}
         style={styles.bottomArea}
+        onLayout={event => {
+          dockLayout.current.y = event.nativeEvent.layout.y;
+          dockTop.value = dockLayout.current.y + dockLayout.current.childY;
+        }}
         pointerEvents={
-          controlsVisible || fullscreenAlbumMode ? "box-none" : "none"
+          controlsInteractive || fullscreenAlbumMode ? "box-none" : "none"
         }
       >
         <Reanimated.View
           pointerEvents={
-            controlsVisible || fullscreenAlbumMode ? "auto" : "none"
+            controlsInteractive || fullscreenAlbumMode ? "box-none" : "none"
           }
-          style={[styles.controlsWrap, controlsStyle]}
+          accessibilityElementsHidden={!controlsInteractive && !fullscreenAlbumMode}
+          importantForAccessibility={!controlsInteractive && !fullscreenAlbumMode ? 'no-hide-descendants' : 'auto'}
+          style={styles.controlsWrap}
           onLayout={(event) => {
-            handleControlsDockLayout(event.nativeEvent.layout.height);
+            dockLayout.current.childY = event.nativeEvent.layout.y;
+            dockTop.value = dockLayout.current.y + dockLayout.current.childY;
           }}
         >
+          <Reanimated.View pointerEvents="box-none"
+            style={[styles.controlsCoverageClip, controlsCoverageClipStyle]}>
+            <Reanimated.View pointerEvents="box-none" style={controlsCoverageContentStyle}
+              onLayout={event => handleControlsDockLayout(event.nativeEvent.layout.height)}>
           <PlaybackControlsDock
-                    controlsDisabled={!tour.active && nativeUnavailable}
-                    previousDisabled={!tour.active && previousDisabled}
-                    nextDisabled={!tour.active && nextDisabled}
-                    playPauseDisabled={!tour.active && playPauseDisabled}
-                    seekDisabled={!tour.active && seekDisabled}
-                    previewPlayback={previewPlayback}
-                    tourStep={tour.active ? tour.step : undefined}
-                    previewTranslated={tour.active ? tour.translated : undefined}
-            isPlaying={isPlaying}
+            controlsDisabled={!tour.active && nativeUnavailable}
+            previousDisabled={!tour.active && previousDisabled}
+            nextDisabled={!tour.active && nextDisabled}
+            playPauseDisabled={!tour.active && playPauseDisabled}
+            seekDisabled={seekDisabled}
+            previewPlaybackSource={timelinePreviewSource}
+            pendingCommands={pendingCommands}
+            tourStep={tour.active ? tour.step : undefined}
+            previewTranslated={tour.active ? tour.translated : undefined}
+            isPlaying={controlsPlaying}
             durationMs={currentTrack?.durationMs ?? 0}
+            controlsProgress={controlsStageProgress}
+            controlsCoverage={controlsCoverage}
             shareSelectionCount={selectedLineKeys.size}
             shareSelectionMode={selectedLineKeys.size > 0}
             onScrubPreview={handleScrubPreview}
@@ -1628,18 +1665,18 @@ export default function HomeScreen() {
             onUserInteraction={handleControlsInteraction}
             fullscreenActions={
               <>
-                <Pressable accessibilityRole="button" accessibilityLabel="Open local vault" disabled={tour.active} hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, pressed && styles.fullscreenBottomButtonPressed]} onPress={() => router.push("/(tabs)/vault")}>
+                <NativeTouchable accessibilityRole="button" accessibilityLabel="Open local vault" disabled={tour.active} hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, pressed && styles.fullscreenBottomButtonPressed]} onPress={() => router.push("/(tabs)/vault")}>
                   <Ionicons name="library-outline" size={20} color="#FFFFFF" />
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Show lyrics" hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, tour.active && tour.step === 'lyrics' && styles.tourHighlight, pressed && styles.fullscreenBottomButtonPressed]} onPress={handleShowLyrics}>
+                </NativeTouchable>
+                <NativeTouchable accessibilityRole="button" accessibilityLabel="Show lyrics" hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, tour.active && tour.step === 'lyrics' && styles.tourHighlight, pressed && styles.fullscreenBottomButtonPressed]} onPress={handleShowLyrics}>
                   <LyricsTypeIcon mode={lyricsTimingMode === "unknown" ? "interpolated" : lyricsTimingMode} size={17} color="#FFFFFF" />
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Share lyrics" disabled={tour.active} hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, pressed && styles.fullscreenBottomButtonPressed]} onPress={openShareLyrics}>
+                </NativeTouchable>
+                <NativeTouchable accessibilityRole="button" accessibilityLabel="Share lyrics" disabled={tour.active} hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, pressed && styles.fullscreenBottomButtonPressed]} onPress={openShareLyrics}>
                   <Ionicons name="share-outline" size={20} color="#FFFFFF" />
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Open settings" disabled={tour.active} hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, pressed && styles.fullscreenBottomButtonPressed]} onPress={() => router.push("/(tabs)/explore")}>
+                </NativeTouchable>
+                <NativeTouchable accessibilityRole="button" accessibilityLabel="Open settings" disabled={tour.active} hitSlop={8} style={({ pressed }) => [styles.fullscreenBottomButton, pressed && styles.fullscreenBottomButtonPressed]} onPress={() => router.push("/(tabs)/explore")}>
                   <Ionicons name="settings-outline" size={20} color="#FFFFFF" />
-                </Pressable>
+                </NativeTouchable>
               </>
             }
             fullscreenAlbumMode={fullscreenAlbumMode}
@@ -1648,16 +1685,18 @@ export default function HomeScreen() {
             }
             fullscreenAlbumProgress={fullscreenAlbumProgress}
           />
+            </Reanimated.View>
+          </Reanimated.View>
         </Reanimated.View>
       </SafeAreaView>
       </>
       ) : null}
 
       {!tour.active && lyrics.length > 0 && !showEmptyState && isSpicyLyricsResponse({ source: lyricsSource, metadata: lyricsMetadata }) ? (
-        <Reanimated.View pointerEvents={fullscreenAlbumMode && !albumArtworkMorphing ? 'none' : 'box-none'}
+        <Reanimated.View pointerEvents={(!isLandscape && !controlsVisible && !fullscreenAlbumMode) || (fullscreenAlbumMode && !albumArtworkMorphing) ? 'none' : 'box-none'}
           style={[styles.lyricsAttributionLayer, !isLandscape && lyricsChromeOpacityStyle]}>
-          <LyricsAttribution metadata={lyricsMetadata} trackId={currentTrack?.id}
-            controlsProgress={controlsOpacity} controlsTarget={controlsTarget} controlsVisible={isLandscape || controlsVisible}
+          <LyricsAttribution metadata={lyricsMetadata} isSpicyResponse trackId={currentTrack?.id}
+            followControlsProgress={!isLandscape} controlsProgress={controlsOpacity} controlsTarget={controlsTarget} controlsVisible={isLandscape || controlsVisible}
             controlsHeight={isLandscape ? 0 : controlsDockHeight}
             bottomInset={insets.bottom} onInteraction={handleControlsInteraction} />
         </Reanimated.View>
@@ -1666,7 +1705,7 @@ export default function HomeScreen() {
       {(Platform.OS === 'ios' || Platform.OS === 'android') && <SpotifyConnectionStrip />}
       {/* Phone-only playback follows either the Spotify app (Android notification access) or Spotify's web session. */}
       {!tour.active && !tour.pending && (playbackMode === 'mobile' && followSpotifyApp
-        ? <SpotifyAppTracker />
+        ? <SpotifyAppTracker ref={spotifyBrowserRef} />
         : Platform.OS === 'ios' || Platform.OS === 'android'
         ? <SpotifyNativeDetector ref={spotifyBrowserRef} />
         : <SpotifyBrowserFallback ref={spotifyBrowserRef} />)}
@@ -1844,24 +1883,15 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.18)",
     opacity: 0.94,
   },
-  lyricsBottomBlurWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: -48,
-    height: 320,
-    zIndex: 7,
-    overflow: "hidden",
-  },
-  lyricsBottomBlur: {
-    ...StyleSheet.absoluteFill,
+  fillTouchBlocker: {
+    position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 5,
   },
   controlsRevealZone: {
+    top: "60%",
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
-    top: "75%",
     zIndex: 20,
   },
   lyricsAttributionLayer: {
@@ -1869,6 +1899,7 @@ const styles = StyleSheet.create({
     zIndex: 21,
   },
   bottomArea: {
+    overflow: "visible",
     position: "absolute",
     left: 0,
     right: 0,
@@ -1877,10 +1908,30 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     zIndex: 6,
   },
+  controlsCoverageClip: {
+    // Natural height stays content + reserve at every offset. Move the clip
+    // below the viewport instead of shrinking its layout around the content.
+    overflow: "hidden",
+    paddingBottom: 36,
+  },
   controlsWrap: {
+    overflow: "visible",
     width: "100%",
     position: "relative",
     backgroundColor: "transparent",
+  },
+  lyricsEdgeMaskSolid: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    backgroundColor: "#000000",
+  },
+  lyricsEdgeMaskFade: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
   },
 });
 
@@ -1897,5 +1948,5 @@ const _stableStyle4 = [
               ];
 const _stableEdges5 = ["top", "left", "right"] as const;
 const _stableEdges6 = ["top", "left", "right"] as const;
-const _stableColors7 = ["transparent", "rgba(0,0,0,0.85)"] as const;
 const _stableEdges8 = ["bottom", "left", "right"] as const;
+const _stableMaskColors9 = ["rgba(0,0,0,1)", "rgba(0,0,0,0)"] as const;

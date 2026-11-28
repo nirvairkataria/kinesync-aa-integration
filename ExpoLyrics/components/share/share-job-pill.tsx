@@ -1,6 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useEffect } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import { NativeTouchable } from '@/components/ui/native-touchable';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { deliverShareFile } from '@/components/share/share-export';
@@ -50,9 +51,9 @@ export function ShareJobPill() {
       {ready ? <Button style={styles.action} onPress={() => void deliver()} accessibilityLabel={job.action === 'save' ? `Save the ${what}` : `Share the ${what}`}>
         <Text style={styles.actionText}>{job.action === 'save' ? 'Save' : 'Share'}</Text>
       </Button> : null}
-      <Pressable onPress={cancelShareJob} hitSlop={10} accessibilityLabel={ready ? 'Dismiss' : `Cancel the ${what}`}>
+      <NativeTouchable onPress={cancelShareJob} hitSlop={10} accessibilityLabel={ready ? 'Dismiss' : `Cancel the ${what}`}>
         <Ionicons name="close" size={18} color={Design.text} />
-      </Pressable>
+      </NativeTouchable>
     </View>
   </Animated.View>;
 }

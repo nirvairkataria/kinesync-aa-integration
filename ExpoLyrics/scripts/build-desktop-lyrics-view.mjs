@@ -1,6 +1,6 @@
-// Copies the app's web lyric renderers into the Desktop Bridge, so the desktop
-// lyrics view draws exactly what the app's WebView draws:
-// - spicy-frame.html and amll-frame.html: the app's renderer pages plus a
+// Builds the Desktop Bridge's lyrics view from the web lyric renderers the app
+// used before it moved to Rust (kept in scripts/desktop-lyrics-view/):
+// - spicy-frame.html and amll-frame.html: the renderer pages plus a
 //   small bridge that turns window messages into the WebView protocol.
 // - lyrics-shared.js: the app's timing detection and line conversion.
 // - fonts/: the app's lyrics font (SF Pro Display), which the pages use.
@@ -140,8 +140,8 @@ const FRAME_STYLE = `<style>
 export async function buildDesktopLyricsView() {
   const files = {};
   for (const [name, entry, exported] of [
-    ['spicy-frame.html', 'components/lyrics/spicy-webview-document.ts', 'SPICY_WEBVIEW_HTML'],
-    ['amll-frame.html', 'components/lyrics/amll-webview-document.ts', 'AMLL_WEBVIEW_HTML'],
+    ['spicy-frame.html', 'scripts/desktop-lyrics-view/spicy-webview-document.ts', 'SPICY_WEBVIEW_HTML'],
+    ['amll-frame.html', 'scripts/desktop-lyrics-view/amll-webview-document.ts', 'AMLL_WEBVIEW_HTML'],
   ]) {
     const code = await bundle(entry, 'cjs');
     const module = { exports: {} };

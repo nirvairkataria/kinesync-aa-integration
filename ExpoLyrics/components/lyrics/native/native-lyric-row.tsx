@@ -98,8 +98,7 @@ export const NativeLyricRowView = memo(function NativeLyricRowView({ row, positi
   const blurValue = useDerivedValue(() => {
     const focus = Math.max(0, presentationWindow.value.focusLineIndex);
     const distance = Math.abs(row.index - focus);
-    // Lyrics read while scrolled away from the song stay sharp.
-    const target = staticLyrics || rowActive.value || referenceScroll.free.value ? 0 : spicy ? Math.min(6.83125, distance * 1.25) : Math.min(5, (distance + (row.index < focus ? 2 : 1)) * 0.8);
+    const target = staticLyrics || rowActive.value ? 0 : spicy ? Math.min(6.83125, distance * 1.25) : Math.min(5, (distance + (row.index < focus ? 2 : 1)) * 0.8);
     return spicy ? target : withTiming(target, { duration: 400, easing: Easing.bezier(0.25, 0.1, 0.25, 1) });
   });
   const opacity = useSharedValue(!spicy && active && !staticLyrics ? 0.85 : 1);

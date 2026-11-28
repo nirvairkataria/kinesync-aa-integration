@@ -1,6 +1,7 @@
 import {
   createLyricsService,
   fetchFromSpicyLyrics,
+  fetchLrcRedExportLyrics,
   isLikelySameTrack,
 } from "@/lib/mobile-lyrics-service";
 import { lookupMobileVaultLyrics, startMobileVaultRefresh, refreshMobileVault } from "@/lib/mobile-lyrics-vault";
@@ -13,6 +14,7 @@ import { usePlaybackStore } from '@/store/playback-store';
 import spicyLyricsConfig from '../../DesktopBridge/src/spicyLyricsConfig.json';
 import type { LyricsPacket, Track } from "@/types/bridge";
 import type { LyricsSourcePreference } from "@/lib/lyrics-sync";
+import { resolveSpotifyTrackMetadata } from "@/lib/spotify-player-actions";
 import {
   refreshMobileMusixmatchToken,
   invalidateMobileMusixmatchToken,
@@ -180,6 +182,11 @@ function toMobileTrack(track: Track) {
     album,
     durationMs,
     spotifyTrackId,
+    isrc: track.isrc,
+    ...(spotifyTrackId
+      ? { resolveTrackMetadata: (requestedSpotifyId: string) =>
+          requestedSpotifyId === spotifyTrackId ? resolveSpotifyTrackMetadata(spotifyTrackId) : undefined }
+      : {}),
   };
 }
 
@@ -189,6 +196,13 @@ function toActiveLyricsPacket(track: Track, packet: Omit<LyricsPacket, "type">):
     ...packet,
     trackId: track.id,
   };
+}
+
+export function fetchLrcRedExportLyricsForTrack(track: Track, isrc?: string) {
+  return fetchLrcRedExportLyrics({
+    ...toMobileTrack(track),
+    isrc: String(isrc || "").trim(),
+  });
 }
 
 export async function fetchMobileLyricsForTrack(

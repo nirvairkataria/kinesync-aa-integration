@@ -67,6 +67,54 @@ function Run($exe, [string[]]$arguments) {
 }
 
 # Leftover Java processes of Gradle or Kotlin (not other Java programs).
+function Build-RustRenderer {
+  $rustToolchain = '1.97.0'
+  $cargoNdk = '4.1.2'
+  if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    Fail 'Rust is not installed. Install it from https://rustup.rs (choose the default install; it asks for the Visual Studio C++ build tools), then open a new terminal.'
+  }
+  Run 'rustup' @('toolchain', 'install', $rustToolchain, '--profile', 'minimal')
+  Run 'rustup' @('target', 'add', '--toolchain', $rustToolchain, 'aarch64-linux-android')
+  $installed = try { (& cargo "+$rustToolchain" ndk --version 2>$null) } catch { '' }
+  if ("$installed".Trim() -ne "cargo-ndk $cargoNdk") {
+    Say "Installing cargo-ndk $cargoNdk (once)"
+    Run 'cargo' @("+$rustToolchain", 'install', 'cargo-ndk', '--version', $cargoNdk, '--locked', '--force')
+  }
+
+  # The same NDK as React Native's Gradle plugin uses.
+  $toml = Get-Content (Join-Path $app 'node_modules\react-native\gradle\libs.versions.toml') -Raw
+  $ndkMatch = [regex]::Match($toml, '(?m)^ndkVersion\s*=\s*"([0-9.]+)"')
+  if (-not $ndkMatch.Success) { Fail 'React Native NDK version not found.' }
+  $ndkVersion = $ndkMatch.Groups[1].Value
+  $env:ANDROID_NDK_HOME = Join-Path $env:ANDROID_HOME "ndk\$ndkVersion"
+  if (-not (Test-Path (Join-Path $env:ANDROID_NDK_HOME 'source.properties'))) {
+    $sdkmanager = Join-Path $env:ANDROID_HOME 'cmdline-tools\latest\bin\sdkmanager.bat'
+    if (-not (Test-Path $sdkmanager)) {
+      Fail "Android NDK $ndkVersion is needed. In Android Studio: Settings > Languages & Frameworks > Android SDK > SDK Tools, tick 'Show Package Details', and install NDK (Side by side) $ndkVersion (and 'Android SDK Command-line Tools')."
+    }
+    Say "Installing Android NDK $ndkVersion (once)"
+    Run $sdkmanager @('--install', "ndk;$ndkVersion")
+  }
+
+  $crate = Join-Path $repo 'native\lyrics-renderer'
+  $env:CARGO_TARGET_DIR = Join-Path $crate 'target'
+  $jni = Join-Path $app 'modules\kinesync-rust-lyrics\android\src\main\jniLibs\arm64-v8a'
+  $copied = Join-Path $jni 'liblyrics_renderer.a'
+  # An unsuccessful rebuild must not leave an old library for Gradle to use.
+  if (Test-Path $copied) { Remove-Item $copied -Force }
+  $cargoArgs = @("+$rustToolchain", 'ndk', '--target', 'arm64-v8a', '--platform', '24',
+    'build', '--manifest-path', (Join-Path $crate 'Cargo.toml'), '--lib', '--release', '--locked')
+  if ($env:KINESYNC_BUILD_KIND -eq 'development') { $cargoArgs += @('--features', 'dev-render-metrics') }
+  Push-Location $crate
+  try { Run 'cargo' $cargoArgs } finally { Pop-Location }
+  $archive = Join-Path $env:CARGO_TARGET_DIR 'aarch64-linux-android\release\liblyrics_renderer.a'
+  if (-not (Test-Path $archive)) { Fail "The Rust build finished but $archive is missing." }
+  Run 'node' @((Join-Path $repo 'scripts\check-release-diagnostics.cjs'), 'rust-archive', $archive, $env:KINESYNC_BUILD_KIND)
+  New-Item -ItemType Directory -Force $jni | Out-Null
+  Copy-Item $archive $copied -Force
+  Say "Rust renderer built: $copied"
+}
+
 function Stop-BuildProcesses($when) {
   # Windows PowerShell stops on a native tool's error output while it is redirected, so allow it here.
   $previous = $ErrorActionPreference
@@ -188,6 +236,14 @@ try {
     if ($Regular) { Say 'Regular KineSync (not Dev): a release build with the JavaScript inside (a few minutes more).' }
     else { Say 'Complete APK: the JavaScript is bundled inside (a few minutes more).' }
   }
+
+  # The lyrics are drawn by the Rust renderer (native/lyrics-renderer): Gradle
+  # links its static library, so it is built first, with the toolchain upstream's
+  # builds pin (scripts/build-rust-lyrics-android.sh does the same on Linux and macOS).
+  # A release build leaves out the development metrics, as upstream's releases do.
+  $env:KINESYNC_BUILD_KIND = if ($Regular) { 'release' } else { 'development' }
+  Step "Building the Rust lyrics renderer ($env:KINESYNC_BUILD_KIND)"
+  Build-RustRenderer
 
   Step 'Generating the Android project (expo prebuild)'
   Run 'npx.cmd' @('expo', 'prebuild', '--clean', '--platform', 'android')

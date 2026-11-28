@@ -57,6 +57,9 @@ async function runVaultSyncChecks() {
     '@/store/playback-store': playbackStore,
     '@/lib/network': { isValidBridgeKey: () => true, parseBridgeWebSocketUrl: value => value },
     '@/lib/bridge-validation': validation,
+    // Playback commands are not part of vault sync.
+    '@/lib/optimistic-playback': { cancelPlaybackCommands() {}, playbackObservationEpoch: () => 0, refreshPlaybackCommands() {},
+      registerPlaybackCommandTransport() { return () => {}; }, submitPlaybackCommand: () => false },
   }, { WebSocket: FakeSocket });
   let stored = null;
   const sync = load('lib/vault-sync.ts', {

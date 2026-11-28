@@ -93,23 +93,162 @@ function checkDemoClocks() {
   assert.equal(h.timers.size, 0); h.unmount();
 
   const p = hooks();
+  const selection = { lyricsStyle: 'spicy',
+    setLyricsStyle(style) { selection.lyricsStyle = style; } };
+  const demoLyrics = [{ lineStartTime: 0, syllables: [{ text: 'Follow the lyrics' }] }];
   const { RendererPreview } = load('components/onboarding/renderer-preview.tsx', { ...p.mocks,
     '@react-native-vector-icons/ionicons': 'Icon', 'expo-blur': { BlurView: 'BlurView' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
-    '@/components/lyrics/amll-lyrics-view': { AmllLyricsView: 'amll' }, '@/components/lyrics/spicy-lyrics-view': { SpicyLyricsView: 'spicy' },
+    '@/components/lyrics/rust/rust-lyrics-view': { RustLyricsView: 'Rust' },
     '@/components/ui/motion-pressable': { MotionPressable: 'Button' }, '@/constants/design': { Design: {} },
-    '@/store/playback-store': { usePlaybackStore: selector => selector({ lyricsStyle: 'spicy', setLyricsStyle() {} }) },
-    '@/lib/onboarding-demo-lyrics': { DEMO_LYRICS: [] },
+    '@/store/playback-store': { usePlaybackStore: selector => selector(selection) },
+    '@/lib/onboarding-demo-lyrics': { DEMO_LYRICS: demoLyrics },
   }, p.globals);
-  let tree = p.run(() => RendererPreview({ active: true }));
-  const anchor = nodes(tree, 'amll')[0].props.demoPlayback;
+  const render = (active = true) => p.run(() => RendererPreview({ active }));
+  let tree = render();
+  const previews = () => nodes(tree, 'Rust');
+  assert.equal(previews().length, 1, 'the foreground preview mounts Rust without backend state');
+  assert.equal(p.timers.size, 1);
+  assert.equal(previews()[0].props.demoStyle, 'spicy');
+  assert.equal(previews()[0].props.demoLyrics, demoLyrics);
+  assert.ok(nodes(tree, 'Text').some(node => node.props.children === 'Follow the lyrics'));
+  const anchor = previews()[0].props.demoPlayback;
+  assert.equal(anchor.anchorMonotonicMs, 1000);
   const writes = p.writes;
-  p.advance(24900); tree = p.run(() => RendererPreview({ active: true }));
-  assert.equal(p.writes, writes); assert.equal(nodes(tree, 'amll')[0].props.demoPlayback, anchor);
-  p.advance(100); tree = p.run(() => RendererPreview({ active: true }));
-  assert.equal(nodes(tree, 'amll')[0].props.demoPlayback.anchorMonotonicMs, 26000);
-  p.run(() => RendererPreview({ active: false })); assert.equal(p.timers.size, 0); p.unmount();
+  p.advance(24900); tree = render();
+  assert.equal(p.writes, writes); assert.equal(previews()[0].props.demoPlayback, anchor);
+  nodes(tree, 'Button').find(node => node.props.accessibilityLabel === 'Choose AMLL').props.onPress();
+  tree = render();
+  assert.equal(previews().length, 1);
+  assert.equal(previews()[0].props.demoStyle, 'amll');
+  assert.equal(previews()[0].props.demoPlayback, anchor, 'switching styles keeps the demo clock');
+  p.advance(100); tree = render();
+  assert.equal(previews()[0].props.demoPlayback.anchorMonotonicMs, 26000);
+  p.foreground('background'); tree = render();
+  assert.equal(previews().length, 0); assert.equal(p.timers.size, 0);
+  p.advance(5000); p.foreground('active'); tree = render();
+  assert.equal(previews()[0].props.demoPlayback.anchorMonotonicMs, 31000);
+  tree = render(false);
+  assert.equal(previews().length, 0); assert.equal(p.timers.size, 0);
+  render(); p.unmount(); assert.equal(p.timers.size, 0);
   console.log('Tour/onboarding: zero 100ms position updates; one timer callback per 25s loop, pause/background cleanup passed.');
+}
+
+async function checkLyricsStylePersistence() {
+  const styleKey = 'kinesync_lyrics_style';
+  const backendKey = 'kinesync_lyrics_renderer_backend';
+  const legacyKey = 'kinesync_use_rust_renderer';
+  const debugKey = 'kinesync_rust_debug_overlay';
+  const preferenceKey = 'kinesync_lyrics_backend_preference';
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  function loadStore(values, development = false, platform = 'web') {
+    const reads = [];
+    const writes = [];
+    const create = initialize => {
+      const set = patch => { state = { ...state, ...patch }; };
+      let state = initialize(set);
+      return { getState: () => state, setState: set };
+    };
+    const { usePlaybackStore } = load('store/playback-store.ts', {
+      'react-native': { Platform: { OS: platform }, AppState: { currentState: 'active' } },
+      '@react-native-async-storage/async-storage': {
+        getItem: async key => {
+          reads.push(key);
+          return values.get(key) ?? null;
+        },
+        setItem: async (key, value) => {
+          writes.push(key);
+          values.set(key, value);
+        },
+        multiRemove: async keys => {
+          for (const key of keys) {
+            writes.push(key);
+            values.delete(key);
+          }
+        },
+      },
+      zustand: { create },
+      '@/lib/lyrics-arrival-trace': {}, '@/lib/translation-settings': {}, '@/lib/lyrics-enrich': {},
+      '@/lib/network': {}, '@/lib/bridge-settings': {}, '@/lib/artwork': {},
+      '@/lib/spotify-detector/timing-diagnostics': {}, '@/lib/playback-source': {},
+    }, { performance, console, __DEV__: development });
+    return { store: usePlaybackStore, reads, writes };
+  }
+
+  const cases = [
+    [null, null, null, 'spicy'],
+    ['amll', 'false', null, 'amll'],
+    ['spicy', 'true', 'skia', 'spicy'],
+    ['native', 'false', 'skia', 'amll'],
+    ['webview', 'false', 'webview', 'spicy'],
+    ['skia', 'false', 'skia', 'spicy'],
+    ['amll', 'false', 'webview', 'amll'],
+    ['rust', 'true', 'rust', 'spicy'],
+    ['native', 'false', 'skia', 'spicy', 'spicy'],
+  ];
+  for (const platform of ['ios', 'android']) for (const [savedStyle, oldRustOptIn, savedBackend, expectedStyle, pendingStyle] of cases) {
+    const values = new Map([[styleKey, savedStyle], [debugKey, 'true']]);
+    if (savedBackend !== null) { values.set(backendKey, savedBackend); values.set(preferenceKey, savedBackend); }
+    if (oldRustOptIn !== null) values.set(legacyKey, oldRustOptIn);
+    const { store, reads, writes } = loadStore(values, false, platform);
+    assert.equal(store.getState().lyricsStyle, 'spicy', 'the style default is available before storage resolves');
+    if (pendingStyle) store.getState().setLyricsStyle(pendingStyle);
+    await flush();
+    assert.equal(store.getState().lyricsStyle, expectedStyle);
+    assert.doesNotMatch(Object.keys(store.getState()).join(' '), /(?:set)?lyrics(?:Renderer)?Backend|useRustRenderer/i);
+    assert.equal(values.get(styleKey), savedStyle === null ? null : expectedStyle);
+    for (const key of [backendKey, legacyKey, preferenceKey]) {
+      assert.equal(reads.includes(key), false, `startup never reads ${key}`);
+      assert.equal(writes.includes(key), true, `startup retires ${key}`);
+      assert.equal(values.has(key), false, `no legacy renderer choice remains in ${key}`);
+    }
+    assert.equal(reads.includes(debugKey), false);
+    assert.equal(Object.hasOwn(store.getState(), 'setShowRustDebugOverlay'), false);
+    assert.equal(Object.hasOwn(store.getState(), 'showRustDebugOverlay'), false);
+    assert.equal(values.get(debugKey), 'true', 'Release cannot write the debug overlay choice');
+    for (const key of ['setSimulatedLatencyMs', 'setPacketDropRate', 'simulatedLatencyMs', 'packetDropRate']) {
+      assert.equal(Object.hasOwn(store.getState(), key), false);
+    }
+    store.getState().setPlaybackCompensationMs(125);
+    assert.equal(store.getState().playbackCompensationMs, 125);
+    if (savedBackend !== null) {
+      const restarted = loadStore(values, false, platform);
+      await flush();
+      assert.equal(restarted.store.getState().lyricsStyle, expectedStyle, 'Migrated style survives restart');
+      assert.doesNotMatch(Object.keys(restarted.store.getState()).join(' '), /(?:set)?lyrics(?:Renderer)?Backend|useRustRenderer/i);
+    }
+  }
+
+  const values = new Map([[debugKey, 'false']]);
+  const { store, reads } = loadStore(values, true);
+  await flush();
+  assert.ok(reads.includes(debugKey));
+  assert.equal(store.getState().showRustDebugOverlay, false);
+  store.getState().setShowRustDebugOverlay(true);
+  assert.equal(values.get(debugKey), 'true');
+  store.getState().setSimulatedLatencyMs(400);
+  store.getState().setPacketDropRate(0.25);
+  assert.equal(store.getState().simulatedLatencyMs, 400);
+  assert.equal(store.getState().packetDropRate, 0.25);
+}
+
+function checkRendererLabGate() {
+  for (const development of [false, true]) {
+    let labLoads = 0;
+    const route = load('app/renderer-lab.tsx', {
+      react: {}, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+      'expo-router': { Redirect: 'Redirect' },
+      get '@/components/lyrics/native/renderer-lab'() {
+        labLoads++;
+        return { RendererLab: 'RendererLab' };
+      },
+    }, { __DEV__: development, process: { env: { EXPO_PUBLIC_LYRICS_LAB: '1' } } }).default;
+    assert.equal(labLoads, 0);
+    const result = route();
+    assert.equal(result.type, development ? 'RendererLab' : 'Redirect');
+    assert.equal(labLoads, Number(development));
+    if (!development) assert.equal(result.props.href, '/');
+  }
 }
 
 function checkNativeClock() {
@@ -169,13 +308,16 @@ async function checkVault() {
   const clearSharedPayloads = () => {};
   const { default: VaultScreen } = load('app/(tabs)/vault.tsx', { ...h.mocks,
     '@shopify/flash-list': { FlashList: 'FlashList' },
+    'react-native-gesture-handler': { ScrollView: 'GestureScrollView' },
     '@react-native-vector-icons/ionicons': 'Icon', 'expo-file-system': {}, 'expo-sharing': {}, 'expo-blur': { BlurView: 'BlurView' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '@/components/ui/motion-pressable': { MotionPressable: 'Button' },
     '@/components/ui/promotional-backdrop': { PromotionalBackdrop: 'Backdrop' }, '@/components/lyrics/bridged-artwork-image': { BridgedArtworkImage: 'Artwork' },
     '@/components/lyrics/desktop-vault-catalog': { DesktopVaultCatalog: 'Desktop' }, '@/lib/vault-sync': { useVaultSyncStatus: () => ({ version: 0 }) }, '@/lib/lyrics-file-export': { exportLyricsFile: async () => {} }, '@/components/lyrics/export-format-sheet': { ExportFormatSheet: 'ExportFormatSheet' }, '@/constants/design': { Design: {} },
     '@/hooks/use-vault-incoming-share': { useVaultIncomingShare: () => ({ resolvedSharedPayloads: [], clearSharedPayloads }) },
-    '@/lib/mobile-lyrics-vault': { readVaultCatalog: async () => catalog, saveMobileVaultLyrics: async entry => saved.push(entry) },
-    '@/lib/lyrics-ttml-import': {}, '@/lib/lyrics-ttml-export': {}, '@/lib/lyrics-policy': {}, '@/store/playback-store': { usePlaybackStore: useStore },
+    '@/lib/mobile-lyrics-vault': { readVaultCatalog: async () => catalog, saveMobileVaultLyrics: async entry => saved.push(entry), getMobileVaultEntry: async () => null },
+    '@/lib/mobile-lyrics-client': { fetchLrcRedExportLyricsForTrack: async () => null },
+    '@/components/lyrics/lyrics-glass-dialog': { LyricsGlassDialog: () => null, LyricsDialogTitle: () => null, LyricsDialogAction: () => null, dialogStyles: {} },
+    '@/lib/lyrics-ttml-import': {}, '@/lib/lyrics-ttml-export': {}, '@/lib/lyrics-policy': { isSpicyLyricsResponse: () => false, assertLyricsExportAllowed: () => {} }, '@/store/playback-store': { usePlaybackStore: useStore },
     '@/lib/vault-files': { getLyricsFolderName: async () => null, syncLyricsFolder: async () => null },
     '@/lib/save-to-device': { saveOrShareFile: async () => {} },
   }, h.globals);
@@ -202,7 +344,7 @@ function checkClosedMenu() {
     get driftOffset() { reads++; return 42; } };
   const { SettingsMenu } = load('components/lyrics/settings-menu.tsx', { ...h.mocks,
     '@react-native-vector-icons/ionicons': 'Icon', 'expo-blur': { BlurView: 'BlurView' },
-    'react-native-gesture-handler': { GestureHandlerRootView: 'Root' },
+    'react-native-gesture-handler': { GestureHandlerRootView: 'Root', ScrollView: 'GestureScrollView' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@/lib/scanner-session': load('lib/scanner-session.ts', {}, h.globals),
     '@/lib/lyrics-timing': { getLyricsTimingLabel: () => 'Line' }, '@/lib/network': {}, '@/lib/bridge-settings': {}, '@/lib/bridge-client': {},
@@ -214,12 +356,12 @@ function checkClosedMenu() {
     'react-native-reanimated': { __esModule: true, default: { View: 'AnimatedView' }, useReducedMotion: () => false,
       FadeInDown: { duration: () => ({ reduceMotion: () => ({}) }) }, ReduceMotion: { System: 0 } },
     '@/store/playback-store': { usePlaybackStore: fn => { selectors.push(fn); return fn(state); } },
-  }, h.globals);
+  }, { ...h.globals, __DEV__: false });
   h.run(() => SettingsMenu({ open: false }));
   const closed = [...selectors];
   for (let i = 0; i < 600; i++) for (const selector of closed) selector(state);
   assert.equal(reads, 0, 'A closed menu cannot read lyric/diagnostic packets on store updates');
-  h.run(() => SettingsMenu({ open: true })); assert.ok(reads >= 4, 'Opening the menu subscribes to current diagnostics');
+  h.run(() => SettingsMenu({ open: true })); assert.ok(reads >= 4, 'Opening the menu subscribes to its current playback data');
   h.unmount();
   console.log('Closed settings: zero lyric/diagnostic reads across 600 playback updates; fresh subscriptions on open passed.');
 }
@@ -237,26 +379,29 @@ function checkTranslationSelector() {
   console.log('Translation selector: 1,000 reads once, zero rescans over 600 playback updates, new/translated background packets passed.');
 }
 
-function checkPlayerNotificationsAndCatalogMerge() {
+function checkPlayerSharingAndCatalogMerge() {
   const source = fs.readFileSync(path.join(root, 'app/(tabs)/index.tsx'), 'utf8');
   const ast = ts.createSourceFile('index.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const callbacks = {};
   function visit(node) {
-    if (ts.isVariableDeclaration(node) && ['handleActiveLineChange', 'openShareLyrics'].includes(node.name.getText(ast)))
+    if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'openShareLyrics')
       callbacks[node.name.getText(ast)] = node.initializer.arguments[0].getText(ast);
     ts.forEachChild(node, visit);
   }
   visit(ast);
-  const lyrics = Array.from({ length: 20 }, (_, id) => ({ id }));
+  const lyrics = Array.from({ length: 20 }, (_, id) => ({
+    id, lineStartTime: id * 1000, lineEndTime: (id + 1) * 1000, syllables: [],
+  }));
+  const layout = load('lib/lyrics-layout.ts', {});
   const pushed = [];
-  const context = { result: {}, activeLineIndex: { current: -1 }, resolvedArtworkUrl: 'art', router: { push: route => pushed.push(route) },
+  const context = { result: {}, resolvedArtworkUrl: 'art', router: { push: route => pushed.push(route) },
     usePlayerTourStore: { getState: () => ({ active: false }) },
-    usePlaybackStore: { getState: () => ({ lyrics }) }, setActiveLineIndex() { throw new Error('Line notifications cannot trigger a player render'); } };
+    getPlaybackWindowState: layout.getPlaybackWindowState, performance: { now: () => 1500 },
+    projectPosition: require('../lib/rust-lyrics-protocol').projectPosition,
+    usePlaybackStore: { getState: () => ({ lyrics, anchorPositionMs: 7000, anchorMonotonicMs: 1000, isPlaying: true }) } };
   for (const [name, callback] of Object.entries(callbacks)) vm.runInNewContext(ts.transpileModule(`result.${name} = ${callback}`, {}).outputText, context);
-  for (let i = 0; i < 600; i++) context.result.handleActiveLineChange(i % 20);
-  context.result.handleActiveLineChange(7);
   context.result.openShareLyrics();
-  assert.equal(pushed[0].params.line, '7', 'Sharing reads the most recent line without React state');
+  assert.equal(pushed[0].params.line, '7', 'Sharing derives the current line without renderer notifications');
 
   const catalog = fs.readFileSync(path.join(root, 'components/lyrics/desktop-vault-catalog.tsx'), 'utf8');
   const catalogAst = ts.createSourceFile('desktop.tsx', catalog, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -275,7 +420,7 @@ function checkPlayerNotificationsAndCatalogMerge() {
   const merged = mergeContext.merge(previous);
   assert.equal(merged.length, 1100); assert.equal(merged[900], previous[900], 'Overlapping pages retain the first version');
   assert.ok(reads <= (previous.length + incoming.length) * 2, 'Catalog pagination cannot perform quadratic duplicate scans');
-  console.log('Player line notifications: no React state writes; sharing stays current. Desktop pagination: linear duplicate checks over 1,200 entries passed.');
+  console.log('Player sharing uses the live position without renderer notifications. Desktop pagination: linear duplicate checks over 1,200 entries passed.');
 }
 
 function checkCanvasPresentation() {
@@ -304,5 +449,5 @@ function checkCanvasPresentation() {
   console.log('Native canvas: 100 line cues issue scroll/active notifications with zero React presentation updates; clip fallback and stale packets passed.');
 }
 
-(async () => { checkDemoClocks(); checkNativeClock(); checkCueTimeline(); await checkVault(); checkClosedMenu(); checkTranslationSelector(); checkPlayerNotificationsAndCatalogMerge(); checkCanvasPresentation(); })()
+(async () => { checkDemoClocks(); await checkLyricsStylePersistence(); checkRendererLabGate(); checkNativeClock(); checkCueTimeline(); await checkVault(); checkClosedMenu(); checkTranslationSelector(); checkPlayerSharingAndCatalogMerge(); checkCanvasPresentation(); })()
   .catch(error => { console.error(error); process.exitCode = 1; });

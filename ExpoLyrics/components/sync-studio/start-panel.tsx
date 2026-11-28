@@ -1,7 +1,8 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { File } from 'expo-file-system';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { NativeTouchable } from '@/components/ui/native-touchable';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { extractTtmlMetadata, parseTtmlToLyrics } from '@/lib/lyrics-ttml-import';
@@ -54,10 +55,10 @@ export function StartPanel({ drafts, onOpen, onDiscardDraft }: {
       {drafts.map((draft, index) => {
         const done = progress(draft);
         return <View key={draft.id ?? index} style={[styles.draft, index > 0 && styles.draftDivider]}>
-          <Pressable style={styles.grow} onPress={() => onOpen(draft)} accessibilityRole="button" accessibilityLabel={`Continue ${draft.title || 'Untitled'}`}>
+          <NativeTouchable style={styles.grow} onPress={() => onOpen(draft)} accessibilityRole="button" accessibilityLabel={`Continue ${draft.title || 'Untitled'}`}>
             <Text style={styles.songTitle} numberOfLines={1}>{draft.title || 'Untitled'}</Text>
             <Text style={styles.muted} numberOfLines={1}>{draft.artist ? `${draft.artist} · ` : ''}{done.wordTimed}/{done.lines} lines word-synced · {ago(draft.updatedAt)}</Text>
-          </Pressable>
+          </NativeTouchable>
           <Button style={styles.iconPrimary} accessibilityLabel={`Continue ${draft.title || 'Untitled'}`} onPress={() => onOpen(draft)}>
             <Ionicons name="play" size={18} color={Design.accentInk} />
           </Button>

@@ -4,6 +4,225 @@
 // This file is evaluated by ../index.js in a shared compatibility context.
 // Keep behavior changes deliberate; most code here was moved verbatim from src/lyricsService.js.
 
+const lyricsTrackMetadata = Symbol("lyricsTrackMetadata");
+const directLyricsTrackMetadata = new WeakMap();
+const lyricsRecordingAliasStates = new WeakMap();
+const lyricsTextMatchFields = ["title", "artist", "durationMs"];
+
+function normalizeLyricsTrackIsrc(value) {
+  return typeof value === "string" ? isValidIsrc(value) : "";
+}
+
+function hasLyricsTrackMetadata(track, field) {
+  if (field === "isrc") return Boolean(normalizeLyricsTrackIsrc(track.isrc));
+  if (field === "durationMs") return Number.isFinite(Number(track.durationMs)) && Number(track.durationMs) > 0;
+  return Boolean(typeof track[field] === "string" ? track[field].trim() : track[field]);
+}
+
+function recordingAliasIdentityFields(raw) {
+  const { normalizeIsrc, normalizeSpotifyTrackId } = require("./lyricsRecordingIdentity");
+  const metadata = raw?.metadata;
+  const sources = [raw, metadata, metadata?.fetchOrigin, raw?.external_ids];
+  const collect = (values, normalize) => [...new Set(values
+    .filter(value => value != null && String(value).trim())
+    .map(value => normalize(value) || String(value).trim()))].sort();
+  return {
+    isrc: collect(sources.flatMap(source => [
+      source?.isrc, source?.trackIsrc, source?.track_isrc,
+      ...(Array.isArray(source?.track_isrcs) ? source.track_isrcs : []),
+    ]), normalizeIsrc),
+    spotifyTrackId: collect(sources.flatMap(source => [
+      source?.spotifyTrackId, source?.spotify_track_id, source?.spotifyId,
+    ]), normalizeSpotifyTrackId),
+  };
+}
+
+function recordingAliasIdentitiesConflict(left, right) {
+  return new Set([...left.isrc, ...right.isrc]).size > 1 ||
+    new Set([...left.spotifyTrackId, ...right.spotifyTrackId]).size > 1;
+}
+
+function reconcileRecordingAliasRows(rows, getSourceId, getEvidence) {
+  const groups = new Map();
+  for (const row of rows) {
+    const id = getSourceId(row);
+    if (!id || groups.get(id) === null) continue;
+    const previous = groups.get(id);
+    const evidence = getEvidence(row);
+    if (!evidence || (previous && (
+      previous.signature !== evidence.signature ||
+      recordingAliasIdentitiesConflict(previous.ids, evidence.ids)
+    ))) {
+      groups.set(id, null);
+      continue;
+    }
+    if (previous) {
+      // Keep populated fields from either row so a later row cannot mask them.
+      previous.ids.isrc = previous.ids.isrc.length ? previous.ids.isrc : evidence.ids.isrc;
+      previous.ids.spotifyTrackId = previous.ids.spotifyTrackId.length
+        ? previous.ids.spotifyTrackId : evidence.ids.spotifyTrackId;
+    } else {
+      groups.set(id, evidence);
+    }
+  }
+  return [...groups.values()].filter(Boolean).map(evidence => evidence.value);
+}
+
+function lyricsRecordingInputKey(track) {
+  return JSON.stringify([
+    track?.trackId, String(track?.spotifyTrackId || "").trim(),
+    normalizeLyricsTrackIsrc(track?.isrc) || normalizeLyricsTrackIsrc(track?.external_ids?.isrc),
+    recordingAliasIdentityFields(track),
+    String(track?.title || "").trim(), String(track?.artist || "").trim(),
+    track?.artists, Number(track?.durationMs || 0),
+  ]);
+}
+
+function attachLyricsTrackMetadata(track, { spotifyAccessToken = "", getSpotifyAccessToken = null } = {}) {
+  const spotifyTrackId = String(track?.spotifyTrackId || "").trim();
+  const attached = track?.[lyricsTrackMetadata];
+  if (attached) {
+    const key = lyricsRecordingInputKey(track);
+    if (key === attached.inputKey || key === attached.snapshotKey) return track;
+  }
+
+  const base = {
+    ...track,
+    spotifyTrackId,
+    isrc: normalizeLyricsTrackIsrc(track?.isrc) || normalizeLyricsTrackIsrc(track?.external_ids?.isrc),
+    ...(Array.isArray(track?.artists) ? { artists: Object.freeze([...track.artists]) } : {}),
+    ...(track?.external_ids ? { external_ids: Object.freeze({ ...track.external_ids }) } : {}),
+  };
+  const context = { base, snapshot: base, details: null, pending: null, spotifyAccessToken, getSpotifyAccessToken };
+  context.inputKey = lyricsRecordingInputKey(base);
+  context.snapshotKey = context.inputKey;
+  lyricsRecordingAliasStates.set(context, { searches: new Map(), pending: null });
+  base[lyricsTrackMetadata] = context;
+  return Object.freeze(base);
+}
+
+async function loadLyricsTrackMetadata(context) {
+  const { base, spotifyAccessToken, getSpotifyAccessToken } = context;
+  const requestedSpotifyId = base.spotifyTrackId;
+  let timer;
+  let expired = false;
+  try {
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(() => {
+        expired = true;
+        resolve(null);
+      }, KUGOU_TRACK_ISRC_TIMEOUT_MS);
+    });
+    const request = Promise.resolve().then(async () => {
+      if (typeof base.resolveTrackMetadata === "function") return base.resolveTrackMetadata(requestedSpotifyId);
+      if (typeof base.resolveIsrc === "function") return { isrc: await base.resolveIsrc() };
+      // Read the raw ID before accepting metadata (Spotify can relink tracks).
+      const token = spotifyAccessToken || (typeof getSpotifyAccessToken === "function" ? await getSpotifyAccessToken() : "");
+      if (!token || expired) return null;
+      const catalog = await fetchSpotifyWebApiTrackById(requestedSpotifyId, token);
+      if (!catalog) return null;
+      return {
+        id: catalog.id,
+        title: catalog.name,
+        artist: formatSpotifyWebApiTrackArtists(catalog),
+        artists: Array.isArray(catalog.artists) ? catalog.artists.map(artist => artist?.name) : [],
+        album: catalog.album?.name,
+        durationMs: catalog.duration_ms,
+        isrc: catalog.external_ids?.isrc,
+      };
+    });
+    const metadata = await Promise.race([request, deadline]);
+    if (!metadata || typeof metadata !== "object") return;
+    if (recordingAliasIdentitiesConflict(recordingAliasIdentityFields(base), recordingAliasIdentityFields(metadata))) {
+      context.recordingIdentityConflict = true;
+    }
+    if ([metadata.spotifyTrackId, metadata.id].some(id => id != null && id !== requestedSpotifyId) ||
+        require("./lyricsRecordingIdentity").compareAuthoritativeIdentity(base, metadata) === false) {
+      context.recordingIdentityConflict = true;
+      return;
+    }
+    const details = {};
+    for (const field of ["title", "artist", "album", "artworkUrl"]) {
+      if (typeof metadata[field] === "string" && metadata[field].trim()) details[field] = metadata[field].trim();
+    }
+    if (hasLyricsTrackMetadata(metadata, "durationMs")) details.durationMs = Number(metadata.durationMs);
+    const isrc = normalizeLyricsTrackIsrc(metadata.isrc);
+    if (isrc) details.isrc = isrc;
+    if (Array.isArray(metadata.artists)) {
+      const artists = metadata.artists.filter(name => typeof name === "string" && name.trim()).map(name => name.trim());
+      if (artists.length) {
+        details.artists = Object.freeze(artists);
+        details.artist ||= artists.join(", ");
+      }
+    }
+    if (!Object.keys(details).length) return;
+    context.details = Object.freeze(details);
+    context.snapshot = mergeLyricsTrackMetadata(base, context.details);
+    context.snapshotKey = lyricsRecordingInputKey(context.snapshot);
+  } catch {
+    // A failed lookup is shared for this record. Providers can still match by text or ID.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function mergeLyricsTrackMetadata(track, details) {
+  const snapshot = { ...track, metadataEnrichment: details };
+  for (const field of Object.keys(details)) {
+    if (!hasLyricsTrackMetadata(snapshot, field)) snapshot[field] = details[field];
+  }
+  return Object.freeze(snapshot);
+}
+
+async function resolveLyricsTrackMetadata(track, requiredFields, options = {}) {
+  let wrapped = track?.[lyricsTrackMetadata] ? attachLyricsTrackMetadata(track, options) : null;
+  if (!wrapped) {
+    // Standalone provider calls can share an input object without retaining it.
+    const previous = track && directLyricsTrackMetadata.get(track);
+    const inputs = track && Object.entries(track);
+    const inputKey = lyricsRecordingInputKey(track);
+    if (previous && previous.token === (options.spotifyAccessToken || "") &&
+        inputs.length === previous.inputs.length &&
+        inputs.every(([key, value], index) => key === previous.inputs[index][0] && value === previous.inputs[index][1]) &&
+        previous.inputKey === inputKey) {
+      wrapped = previous.wrapped;
+    } else {
+      wrapped = attachLyricsTrackMetadata(track, options);
+      if (track && typeof track === "object") directLyricsTrackMetadata.set(track, {
+        wrapped, inputs, token: options.spotifyAccessToken || "", inputKey,
+      });
+    }
+  }
+
+  const context = wrapped[lyricsTrackMetadata];
+  const current = () => {
+    if (wrapped === context.base) return context.snapshot;
+    const { details } = context;
+    const isrc = normalizeLyricsTrackIsrc(wrapped.isrc) || normalizeLyricsTrackIsrc(wrapped.external_ids?.isrc);
+    const input = isrc === wrapped.isrc ? wrapped : { ...wrapped, isrc };
+    return details ? mergeLyricsTrackMetadata(input, details) : input;
+  };
+  const snapshot = current();
+  if (requiredFields.every(field => hasLyricsTrackMetadata(snapshot, field))) return snapshot;
+  if (!context.base.spotifyTrackId ||
+      !(typeof context.base.resolveTrackMetadata === "function" ||
+        typeof context.base.resolveIsrc === "function" || context.spotifyAccessToken ||
+        typeof context.getSpotifyAccessToken === "function")) return snapshot;
+  context.pending ||= loadLyricsTrackMetadata(context);
+  await context.pending;
+  return current();
+}
+
+async function resolveVerifiedRecordingAliases(snapshot) {
+  const context = snapshot[lyricsTrackMetadata];
+  const ids = recordingAliasIdentityFields(snapshot);
+  if (context.recordingIdentityConflict || recordingAliasIdentitiesConflict(ids, ids)) return [];
+  const state = lyricsRecordingAliasStates.get(context);
+  state.pending ||= discoverKugouRecordingAliases(snapshot).catch(() => Object.freeze([]));
+  const aliases = await state.pending;
+  return context.recordingIdentityConflict ? [] : aliases;
+}
+
 const SOURCE_FETCHERS = {
   "local-vault": fetchFromLocalVault,
   "lrc-red": fetchFromLrcRed,
@@ -56,11 +275,17 @@ function mergeLyricsMetadata(...metadataList) {
     if (metadata.spicyApi && typeof metadata.spicyApi === "object") {
       merged.spicyApi = { ...metadata.spicyApi };
     }
+    if (metadata.fetchOrigin && typeof metadata.fetchOrigin === "object") {
+      merged.fetchOrigin = { ...metadata.fetchOrigin };
+    }
     if (metadata.ttml && typeof metadata.ttml === "object") {
       merged.ttml = { ...metadata.ttml };
     }
     if (metadata.instrumental) {
       merged.instrumental = true;
+    }
+    if (metadata.untimed) {
+      merged.untimed = true;
     }
     if (metadata.credits && typeof metadata.credits === "object") {
       merged.credits = {
@@ -109,14 +334,15 @@ async function probeLyricsSource(
 
   try {
     const safeTrack = {
-      trackId: String(track?.trackId || "probe-track"),
+      ...track,
+      trackId: track?.[lyricsTrackMetadata] ? track.trackId : String(track?.trackId || "probe-track"),
       title: String(track?.title || "").trim(),
       artist: String(track?.artist || "").trim(),
       durationMs: Number(track?.durationMs || 0),
       spotifyTrackId: String(track?.spotifyTrackId || "").trim(),
       album: String(track?.album || "").trim(),
     };
-    if (!safeTrack.title || !safeTrack.artist) {
+    if ((!safeTrack.title || !safeTrack.artist) && !safeTrack.spotifyTrackId) {
       return {
         ok: false,
         requestedSource: String(source || ""),
@@ -127,7 +353,7 @@ async function probeLyricsSource(
       };
     }
 
-    const matchTrack = await buildLyricsMatchTrack(safeTrack, {
+    const matchTrack = attachLyricsTrackMetadata(safeTrack, {
       spotifyAccessToken: String(spotifyAccessToken || "").trim(),
     });
 
@@ -472,15 +698,16 @@ async function finalizeFetchedLyricsResult(result) {
   if (!result) {
     return null;
   }
+  // Validated lyricsfile syllables already reconstruct each line exactly.
+  if (result.metadata?.untimed || result.source === "lrclib-word") return result;
+
+  // Resolved TTML already has separate vocal lanes with source timing.
+  if (result.metadata?.ttml?.parentheticalBackgroundResolved) return result;
 
   if (result.lyrics?.length) {
-    mergeCensorshipSyllablesInLyrics(result.lyrics);
     const source = String(result.source || "").toLowerCase();
-    if (
-      !isSpicyKaraokeSource(result.source) &&
-      !source.includes("local-vault") &&
-      !source.includes("lrc-red")
-    ) {
+    mergeCensorshipSyllablesInLyrics(result.lyrics);
+    if (!isSpicyKaraokeSource(result.source) && !source.includes("local-vault")) {
       result.lyrics = extractParenthesisToBackground(result.lyrics);
     }
     // Several sources interleave a Chinese translation after each lyric line.
@@ -493,6 +720,9 @@ async function finalizeFetchedLyricsResult(result) {
 
 function getLyricsTimingTier(sourceLabel) {
   const source = String(sourceLabel || "").toLowerCase();
+  if (source.includes("plain") || source.includes("untimed")) {
+    return 0;
+  }
   if (source.includes("spicy-lyrics-static")) {
     return 0;
   }
@@ -500,6 +730,7 @@ function getLyricsTimingTier(sourceLabel) {
     return 1;
   }
   if (
+    source.includes("lrclib-word") ||
     source.includes("richsync") ||
     source.includes("musicu-qrc") ||
     source.includes("kugou-krc") ||
@@ -607,6 +838,12 @@ function getSourcePriorityBucket(sourceLabel) {
   if (source.includes("spicy-lyrics-static")) {
     return 180;
   }
+  if (source.includes("lrclib-word")) {
+    return 500;
+  }
+  if (source.includes("lrclib-plain")) {
+    return 40;
+  }
   if (source.includes("lrclib")) {
     return 320;
   }
@@ -647,6 +884,7 @@ function spicyLyricsFailFeaturedVariantCheck(track, result) {
       source: "spicy",
       spicyDeclaredTitles: result?.metadata?.spicyVariantTitles,
       qqReferenceFingerprint: result?.metadata?.qqReferenceFingerprint,
+      candidateIdentity: result?.metadata?.fetchOrigin,
     })
   );
 }
@@ -654,6 +892,7 @@ function spicyLyricsFailFeaturedVariantCheck(track, result) {
 function isValidLyricsCandidate(track, candidate) {
   if (!candidate?.lyrics?.length || spicyLyricsFailFeaturedVariantCheck(track, candidate)) return false;
   if (String(candidate.source || "").includes("local-vault")) return true;
+  if (candidate.metadata?.untimed || String(candidate.source || "").toLowerCase().includes("plain")) return true;
   if (isSpicyStaticSource(candidate.source)) return true;
   return candidate.lyrics.every(line =>
     Number.isFinite(line?.lineStartTime) && Number.isFinite(line?.lineEndTime) &&
@@ -690,6 +929,7 @@ async function fetchBestSyncedLyrics(
   let safeMusixmatchUserToken = String(musixmatchUserToken || "").trim();
   const safeSpotifyWebToken = String(spotifyWebToken || "").trim();
   const safeSpotifyAccessToken = String(spotifyAccessToken || "").trim();
+  track = attachLyricsTrackMetadata(track, { spotifyAccessToken: safeSpotifyAccessToken });
   const hasSpotifyTrackId = Boolean(String(track?.spotifyTrackId || "").trim());
   const attemptOrder = getSourceAttemptOrder(preferredSource, {
     hasMusixmatchUserToken: Boolean(safeMusixmatchUserToken) || typeof resolveMusixmatchUserToken === "function",
@@ -849,7 +1089,7 @@ async function fetchBestSyncedLyrics(
       const pendingWinner = best && [...pending].some(source => autoCandidateCouldOutrank(track, best, source));
       if (best && !pendingWinner) {
         const transientSuperiorFailure = [...outcomes.values()].some(outcome => !outcome.ok &&
-          !outcome.instrumental && outcome.failureReason !== `${outcome.source}:no-match` &&
+          !outcome.instrumental && !outcome.permanentNoMatch && outcome.failureReason !== `${outcome.source}:no-match` &&
           autoCandidateCouldOutrank(track, best, outcome.source));
         if (!finalCached && !transientSuperiorFailure) {
           finalCached = true;
@@ -891,7 +1131,10 @@ async function fetchBestSyncedLyrics(
           if (!isValidLyricsCandidate(track, candidate)) return { source, ok: false, failureReason: `${source}:invalid-candidate` };
           cacheSourceResult(source, candidate);
           return { source, ok: true, result: candidate };
-        } catch (error) { return { source, ok: false, failureReason: classifySourceFailure(source, error) }; }
+        } catch (error) {
+          return { source, ok: false, failureReason: classifySourceFailure(source, error),
+            permanentNoMatch: error?.sourceFailureKind === "permanent-no-match" && error.sourceFailureSource === source };
+        }
       }).then(outcome => {
         clearTimeout(timer);
         pending.delete(source);

@@ -1,12 +1,20 @@
 //! Offline fixture and timing model. Milliseconds, half-open active intervals.
 use std::ops::Range;
 
+#[cfg(any(target_os = "android", test))]
+mod android_fonts;
 pub mod appearance;
 mod auxiliary;
 mod credits;
 pub mod ffi;
+#[cfg(test)]
+mod fps_budget;
+#[cfg(feature = "dev-frame-trace")]
+mod frame_trace;
 pub mod gpu;
 mod interlude;
+#[cfg(any(target_os = "ios", test))]
+mod ios_fonts;
 pub mod live;
 pub mod motion;
 pub mod scene;
@@ -235,6 +243,15 @@ pub fn window(lines: &[Line], time: f64) -> Window {
     }
     let previous = last_started(lines, time);
     let next = first_upcoming(lines, time);
+    window_without_active(previous, next, covered_end, time)
+}
+
+pub(crate) fn window_without_active(
+    previous: i32,
+    next: Option<(usize, f64)>,
+    covered_end: f64,
+    time: f64,
+) -> Window {
     if previous >= 0
         && let Some((next_index, next_start)) = next
         && time >= covered_end
@@ -558,3 +575,5 @@ mod background_tests;
 
 #[cfg(test)]
 mod cold_prepare_tests;
+#[cfg(test)]
+mod credits_switch_tests;

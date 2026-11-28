@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { AppState, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 
@@ -10,6 +10,7 @@ import {
   notifySpotifyTokenRefreshed,
   refreshNotificationAccess,
   resyncSpotifyApp,
+  spotifyAppControls,
   startSpotifyAppTracking,
   useSpotifyTokenRequest,
 } from "@/lib/spotify-app";
@@ -22,6 +23,7 @@ import {
   SPOTIFY_WEBVIEW_ORIGIN_WHITELIST,
 } from "@/lib/spotify-browser";
 import { useSpotifySessionStore } from "@/store/spotify-session-store";
+import type { SpotifyBrowserFallbackHandle } from "@/components/lyrics/spotify-browser-fallback";
 
 const TOKEN_PAGE_URL = "https://open.spotify.com/";
 const TOKEN_PAGE_USER_AGENT =
@@ -46,7 +48,17 @@ function hasValidToken() {
  * not kept running: a hidden page opens only to sign-in check and refresh the
  * Spotify token used by id-based lyric sources, then closes again.
  */
-export function SpotifyAppTracker() {
+/**
+ * Follows the Spotify app on the phone. Its handle is the player's playback
+ * source, the same shape as the Spotify browser's: the controls go to the app.
+ */
+export const SpotifyAppTracker = forwardRef<SpotifyBrowserFallbackHandle>(function SpotifyAppTracker(_props, ref) {
+  useImperativeHandle(ref, () => ({
+    ...spotifyAppControls,
+    resyncPlayback: () => resyncSpotifyApp(hasValidToken),
+    openBrowser: () => {},
+    reload: () => {},
+  }), []);
   const [tokenPageOpen, setTokenPageOpen] = useState(false);
   const lastAttemptRef = useRef(0);
   // Once Spotify reports no session, wait for a sign-in instead of retrying.
@@ -149,7 +161,7 @@ export function SpotifyAppTracker() {
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   hidden: { position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden", left: -10, top: -10 },

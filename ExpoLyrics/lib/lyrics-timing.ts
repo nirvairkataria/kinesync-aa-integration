@@ -36,6 +36,40 @@ function hasMeaningfulTiming(lyrics: LyricLine[]) {
   });
 }
 
+/** A timed renderer must hide plain data even when no untimed flag exists. */
+export function shouldHideTimedRenderer(
+  lyrics: LyricLine[],
+  lyricsSource: string,
+  untimed?: boolean,
+) {
+  return Boolean(untimed) || detectLyricsTimingMode(lyrics, lyricsSource) === "static";
+}
+
+/** Keep only rows the Rust protocol can safely serialize. */
+export function selectTimedLyricLines(lyrics: LyricLine[]) {
+  return lyrics.filter((line) => {
+    const lineStart = Number(line.lineStartTime);
+    const lineEnd = Number(line.lineEndTime);
+    if (!Number.isFinite(lineStart) || !Number.isFinite(lineEnd) || lineEnd <= lineStart) {
+      return false;
+    }
+    if (!Array.isArray(line.syllables)) {
+      return false;
+    }
+    const backgroundOnly = line.syllables.length === 0;
+    const syllables = backgroundOnly ? line.backgroundSyllables : line.syllables;
+    if (!Array.isArray(syllables) || !syllables.length) {
+      return false;
+    }
+    return syllables.every((syllable) => {
+      const start = Number(syllable.startTime);
+      const end = Number(syllable.endTime);
+      return Number.isFinite(start) && Number.isFinite(end) && end >= start &&
+        (backgroundOnly ? start >= 0 && Boolean(syllable.text.trim()) : Boolean(syllable.text));
+    });
+  });
+}
+
 export function detectLyricsTimingMode(
   lyrics: LyricLine[],
   lyricsSource: string,
@@ -65,6 +99,7 @@ export function detectLyricsTimingMode(
     source.includes("qrc") ||
     source.includes("yrc") ||
     source.includes("kugou-krc") ||
+    source === "lrclib-word" ||
     source.includes("spicy-lyrics-syllable")
   ) {
     return "karaoke";

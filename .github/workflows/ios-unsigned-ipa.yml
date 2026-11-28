@@ -29,6 +29,10 @@ jobs:
   ios-unsigned-ipa:
     runs-on: xcode-27
     timeout-minutes: 120
+    env:
+      RUST_CACHE_WITHIN_BUDGET: 'false'
+      KINESYNC_BUILD_KIND: release
+      RELEASE_MARKETING_VERSION: '1.3.0'
 
     steps:
       - name: Checkout
@@ -37,6 +41,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
+        id: node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -53,31 +58,152 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
           [[ $(xcrun --sdk iphoneos --show-sdk-version) == 27.* ]]
+          echo "DERIVED_DATA_PATH=$RUNNER_TEMP/kinesync-ios-release-derived" >> "$GITHUB_ENV"
+
+      - name: Identify CocoaPods release downloads
+        id: pod_key
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          echo "CP_CACHE_DIR=$RUNNER_TEMP/kinesync-release-cocoapods" >> "$GITHUB_ENV"
+          version=$(pod --version)
+          [[ -n "$version" ]]
+          # Hash app.json before it receives the per-run iOS build number.
+          pod_inputs=$(git ls-files -z -- ExpoLyrics/package-lock.json ExpoLyrics/patches ExpoLyrics/app.json 'ExpoLyrics/modules/*.podspec' |
+            xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+          prefix="ios-release-pod-downloads-v2-${RUNNER_OS}-${RUNNER_ARCH}-${version}-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=${prefix}${pod_inputs}" >> "$GITHUB_OUTPUT"
 
       - name: Set shared release version
         working-directory: ExpoLyrics
         run: |
-          version=$(node ../scripts/release-version.js)
+          version=$(node ../scripts/release-version.js "$RELEASE_MARKETING_VERSION")
           node scripts/stamp-ios-release-version.js "${version}" "${GITHUB_RUN_NUMBER}"
+
+      - name: Set up the iOS Release Rust toolchain
+        id: rust_identity
+        run: |
+          set -euo pipefail
+          config() { node -p 'require("./scripts/ios-dev-ci/config.json").rust[process.argv[1]]' "$1"; }
+          toolchain=$(config toolchain)
+          target=$(config target)
+          target_dir="$RUNNER_TEMP/kinesync-release-cargo"
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          rustup toolchain install "$toolchain" --profile minimal --target "$target" --component llvm-tools-preview
+          {
+            echo "toolchain=$toolchain"
+            echo "target=$target"
+            echo "target_dir=$target_dir"
+            echo "cargo_home=$RUNNER_TEMP/kinesync-release-cargo-home"
+            echo "sdk=$sdk"
+            echo "deployment=$(config iosDeploymentTarget)"
+            echo "rustflags=$(config rustflags)"
+            echo "opt_level=$(config optLevel)"
+            echo "debug_info=$(config debugInfo)"
+            echo "lto=$(config lto)"
+            echo "debug_assertions=$(config debugAssertions)"
+            echo "incremental=${CARGO_INCREMENTAL:-}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Identify iOS Release compiler caches
+        id: compiler_key
+        continue-on-error: true
+        env:
+          TARGET_DIR: ${{ steps.rust_identity.outputs.target_dir }}
+        run: |
+          set -euo pipefail
+          rust_inputs=$(shasum -a 256 scripts/ios-dev-ci/config.json scripts/ios-dev-ci/build-rust-device.sh | shasum -a 256 | cut -d' ' -f1)
+          relative_target_dir=$(node -p 'require("node:path").relative("native/lyrics-renderer", process.argv[1])' "$TARGET_DIR")
+          compiler_identity=$( (xcodebuild -version && xcrun --sdk iphoneos --show-sdk-build-version && xcrun --sdk iphoneos clang --version) | shasum -a 256 | cut -d' ' -f1 )
+          echo "relative_target_dir=$relative_target_dir" >> "$GITHUB_OUTPUT"
+          echo "compiler=$compiler_identity" >> "$GITHUB_OUTPUT"
+          echo "rust_prefix=ios-release-rust-v2-${compiler_identity}-${rust_inputs}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache iOS Release Rust dependencies and target work
+        id: rust
+        if: steps.compiler_key.outcome == 'success' && steps.compiler_key.outputs.rust_prefix != ''
+        continue-on-error: true
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.rust_identity.outputs.toolchain }}
+          RUST_DEVICE_TARGET: ${{ steps.rust_identity.outputs.target }}
+          CARGO_HOME: ${{ steps.rust_identity.outputs.cargo_home }}
+          CARGO_TARGET_DIR: ${{ steps.rust_identity.outputs.target_dir }}
+          SDKROOT: ${{ steps.rust_identity.outputs.sdk }}
+          IPHONEOS_DEPLOYMENT_TARGET: ${{ steps.rust_identity.outputs.deployment }}
+          RUSTFLAGS: ${{ steps.rust_identity.outputs.rustflags }}
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ steps.rust_identity.outputs.opt_level }}
+          CARGO_PROFILE_RELEASE_DEBUG: ${{ steps.rust_identity.outputs.debug_info }}
+          CARGO_PROFILE_RELEASE_LTO: ${{ steps.rust_identity.outputs.lto }}
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: ${{ steps.rust_identity.outputs.debug_assertions }}
+          KINESYNC_ORIGINAL_INCREMENTAL: ${{ steps.rust_identity.outputs.incremental }}
+        with:
+          prefix-key: ${{ steps.compiler_key.outputs.rust_prefix }}
+          # Rust Cache resolves the RHS from the crate, even with an absolute LHS.
+          workspaces: native/lyrics-renderer -> ${{ steps.compiler_key.outputs.relative_target_dir }}
+          env-vars: SDKROOT IPHONEOS_DEPLOYMENT_TARGET DEVELOPER_DIR AR ARFLAGS CPPFLAGS LDFLAGS KINESYNC_ORIGINAL_INCREMENTAL
+          cache-targets: true
+          cache-all-crates: true
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: false
+          # The runner evaluates action inputs again for the success-only post.
+          save-if: ${{ env.RUST_CACHE_WITHIN_BUDGET == 'true' }}
+
+      - name: Clear unconfirmed iOS Release Rust restore
+        if: steps.rust.outcome != 'skipped' && (steps.rust.outcome != 'success' || steps.rust.outputs.cache-hit != 'true')
+        env:
+          CARGO_HOME: ${{ steps.rust_identity.outputs.cargo_home }}
+          CARGO_TARGET_DIR: ${{ steps.rust_identity.outputs.target_dir }}
+        run: rm -rf -- "${CARGO_TARGET_DIR:?}" "${CARGO_HOME:?}/registry" "$CARGO_HOME/git"
+
+      - name: Prepare Rust lyrics framework for iOS Release
+        env:
+          KINESYNC_IOS_BUILD_KIND: release
+          CARGO_HOME: ${{ steps.rust_identity.outputs.cargo_home }}
+          CARGO_TARGET_DIR: ${{ steps.rust_identity.outputs.target_dir }}
+          IPHONEOS_DEPLOYMENT_TARGET: ${{ steps.rust_identity.outputs.deployment }}
+          RUSTFLAGS: ${{ steps.rust_identity.outputs.rustflags }}
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ steps.rust_identity.outputs.opt_level }}
+          CARGO_PROFILE_RELEASE_DEBUG: ${{ steps.rust_identity.outputs.debug_info }}
+          CARGO_PROFILE_RELEASE_LTO: ${{ steps.rust_identity.outputs.lto }}
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: ${{ steps.rust_identity.outputs.debug_assertions }}
+          KINESYNC_ORIGINAL_INCREMENTAL: ${{ steps.rust_identity.outputs.incremental }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KINESYNC_ORIGINAL_INCREMENTAL" ]]; then
+            export CARGO_INCREMENTAL="$KINESYNC_ORIGINAL_INCREMENTAL"
+          else
+            unset CARGO_INCREMENTAL
+          fi
+          export CI_EVIDENCE_DIR="$RUNNER_TEMP/kinesync-release-evidence"
+          export RUST_PREBUILT_DIR="$RUNNER_TEMP/kinesync-release-framework"
+          export RUST_DEVICE_KEY="$(node scripts/ios-dev-ci/ci.cjs rust-key)"
+          mkdir -p "$CI_EVIDENCE_DIR"
+          bash scripts/ios-dev-ci/build-rust-device.sh
+          node scripts/ios-dev-ci/rust-device.cjs validate
+
+      - name: Restore CocoaPods release downloads
+        id: pods
+        if: steps.pod_key.outcome == 'success' && steps.pod_key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ env.CP_CACHE_DIR }}/Pods/Release
+            ${{ env.CP_CACHE_DIR }}/Pods/Specs/Release
+            ${{ env.CP_CACHE_DIR }}/Pods/VERSION
+          key: ${{ steps.pod_key.outputs.key }}
+          restore-keys: ${{ steps.pod_key.outputs.prefix }}
+
+      - name: Clear incomplete CocoaPods restore
+        if: steps.pods.outcome != 'skipped' && (steps.pods.outcome != 'success' || steps.pods.outputs.cache-matched-key == '')
+        run: rm -rf -- "${CP_CACHE_DIR:?}/Pods"
 
       - name: Expo prebuild (iOS)
         working-directory: ExpoLyrics
         run: npx expo prebuild --clean --platform ios
-
-      # Prebuild wipes ios/ on every run, so pod downloads and the full native
-      # compile restart from zero without these. DerivedData lives outside ios/
-      # (see DERIVED_DATA_PATH below) at a path that is stable across fresh
-      # runner VMs, which is what makes the restore reusable.
-      - name: Restore DerivedData and CocoaPods caches
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ${{ github.workspace }}/../kinesync-ios-derived
-            ${{ env.HOME }}/.cocoapods
-            ${{ env.HOME }}/Library/Caches/CocoaPods
-          key: ios-caches-${{ runner.os }}-${{ hashFiles('ExpoLyrics/ios/Podfile.lock', 'ExpoLyrics/package-lock.json', 'ExpoLyrics/app.json') }}
-          restore-keys: |
-            ios-caches-${{ runner.os }}-
 
       - name: Verify Spotify login and app types
         working-directory: ExpoLyrics
@@ -86,9 +212,37 @@ jobs:
           npm run test:security
           npx tsc --noEmit
 
-      - name: Build Release and locate .app
+      - name: Identify Release DerivedData compiler cache
+        id: derived_key
+        if: steps.compiler_key.outcome == 'success' && steps.compiler_key.outputs.compiler != ''
+        continue-on-error: true
         env:
-          DERIVED_DATA_PATH: ${{ github.workspace }}/../kinesync-ios-derived
+          COMPILER: ${{ steps.compiler_key.outputs.compiler }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f ExpoLyrics/ios/Podfile.lock ]]; then exit 0; fi
+          inputs=(ExpoLyrics/ios/Podfile ExpoLyrics/ios/Podfile.lock)
+          if [[ -f ExpoLyrics/ios/Podfile.properties.json ]]; then inputs+=(ExpoLyrics/ios/Podfile.properties.json); fi
+          pod_inputs=$(shasum -a 256 "${inputs[@]}" | shasum -a 256 | cut -d' ' -f1)
+          echo "key=ios-release-derived-compiler-v1-${RUNNER_OS}-${RUNNER_ARCH}-${COMPILER}-${GITHUB_SHA}-${pod_inputs}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Release DerivedData compiler caches
+        id: derived
+        if: steps.derived_key.outcome == 'success' && steps.derived_key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          # Compiler caches only. Xcode must produce all app and Pod products.
+          path: |
+            ${{ env.DERIVED_DATA_PATH }}/ModuleCache.noindex
+            ${{ env.DERIVED_DATA_PATH }}/SDKStatCaches.noindex
+          key: ${{ steps.derived_key.outputs.key }}
+
+      - name: Clear incomplete Release DerivedData restore
+        if: steps.derived.outcome != 'skipped' && (steps.derived.outcome != 'success' || steps.derived.outputs.cache-matched-key == '')
+        run: rm -rf -- "${DERIVED_DATA_PATH:?}/ModuleCache.noindex" "$DERIVED_DATA_PATH/SDKStatCaches.noindex"
+
+      - name: Build Release and locate .app
         run: |
           set -euo pipefail
           node <<'NODE'
@@ -237,6 +391,122 @@ jobs:
           fs.writeFileSync(marker, chosen, "utf8");
           NODE
 
+      - name: Verify Release Rust lyrics registration and linkage
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { releaseSymbols } = require('./scripts/ios-dev-ci/rust-device.cjs');
+
+          const ios = 'ExpoLyrics/ios';
+          const app = fs.realpathSync(fs.readFileSync(path.join(ios, '.ci_built_app'), 'utf8').trim());
+          const run = (tool, args, input) => execFileSync(tool, args, {
+            encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, input,
+          });
+          const extract = (bundle, key) =>
+            run('plutil', ['-extract', key, 'raw', '-o', '-', path.join(bundle, 'Info.plist')]).trim();
+          const expectedVersion = process.env.RELEASE_MARKETING_VERSION;
+          const expectedBuild = process.env.GITHUB_RUN_NUMBER;
+          const plugins = path.join(app, 'PlugIns');
+          const extensions = fs.existsSync(plugins)
+            ? fs.readdirSync(plugins).filter(name => name.endsWith('.appex')).map(name => path.join(plugins, name))
+            : [];
+          for (const bundle of [app, ...extensions]) {
+            const version = extract(bundle, 'CFBundleShortVersionString');
+            const build = extract(bundle, 'CFBundleVersion');
+            if (version !== expectedVersion || !/^[1-9]\d*$/.test(build) || build !== expectedBuild) {
+              throw new Error(`Unexpected version in ${bundle}: ${version} (${build}), expected ${expectedVersion} (${expectedBuild})`);
+            }
+            console.log(`${path.basename(bundle)}: ${version} (${build})`);
+          }
+          const executable = extract(app, 'CFBundleExecutable');
+          const image = path.join(app, executable);
+          execFileSync(process.execPath, ['scripts/check-release-diagnostics.cjs', 'ios', app, image], { stdio: 'inherit' });
+          const evidence = 'ExpoLyrics/ios-release-evidence';
+          fs.mkdirSync(evidence, { recursive: true });
+          const save = (file, data) => fs.writeFileSync(path.join(evidence, file), data);
+
+          const provider = fs.readFileSync(path.join(ios, 'Pods/Target Support Files', `Pods-${executable}`, 'ExpoModulesProvider.swift'), 'utf8');
+          save('ExpoModulesProvider.swift', provider);
+          const registrations = provider.match(/^  public override func getModuleClasses\(\)[^\n]*\{\n([\s\S]*?)^  \}/m)?.[1].trim();
+          // Expo duplicates common registrations in both branches when other modules are debug-only.
+          const debug = registrations?.match(/^#if (?:EXPO_CONFIGURATION_DEBUG|DEBUG)\n([\s\S]*?)\n[ \t]*#else\n([\s\S]*?)\n[ \t]*#endif$/);
+          const branches = debug ? debug.slice(1) : [registrations];
+          if (!branches.every(branch => branch && /^return \[[^#]*\]$/.test(branch.trim()) &&
+              /^\s*\(module: KineSyncRustLyricsModule\.self,/m.test(branch))) {
+            throw new Error('Generated ExpoModulesProvider lacks unconditional KineSyncRustLyricsModule registration');
+          }
+
+          if (/\b(?:DevMenuModule|DevMenuPreferences|DevLauncherModule)\.self\b/.test(branches.at(-1))) {
+            throw new Error('Release ExpoModulesProvider registers Expo development tools');
+          }
+
+          const nm = run('xcrun', ['nm', '-arch', 'arm64', '-U', image]);
+          save('app-nm.txt', nm);
+          if (/\b_kr_frame_trace_\w+\s*$/m.test(nm)) {
+            throw new Error('Release app Mach-O contains Rust frame trace symbols');
+          }
+          const swift = nm.split('\n').filter(line => line.includes('KineSyncRustLyrics')).join('\n');
+          const demangled = run('xcrun', ['swift-demangle'], `${swift}\n`);
+          save('app-rust-demangled-nm.txt', demangled);
+          if (!/(?:type metadata(?: accessor)?|nominal type descriptor) for KineSyncRustLyrics\.KineSyncRustLyricsModule\s*$/m.test(demangled) &&
+              !/\b_OBJC_CLASS_\$_(?:_TtC18KineSyncRustLyrics24)?KineSyncRustLyricsModule\s*$/m.test(nm)) {
+            throw new Error('Release app Mach-O lacks the Swift or Objective-C identity of KineSyncRustLyricsModule');
+          }
+          for (const symbol of releaseSymbols) {
+            if (!new RegExp(`\\b[Tt]\\s+_${symbol}$`, 'm').test(nm)) {
+              throw new Error(`Release app Mach-O lacks defined Rust FFI symbol ${symbol}`);
+            }
+          }
+
+          const loads = new Map();
+          const system = file => file.startsWith('/usr/lib/') || file.startsWith('/System/Library/');
+          function expand(file, loader) {
+            return path.normalize(file.replace(/^@loader_path\//, `${path.dirname(loader)}/`)
+              .replace(/^@executable_path\//, `${app}/`));
+          }
+          function resolve(file) {
+            if (system(file)) return file;
+            if (!file.startsWith(`${app}/`) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return;
+            const real = fs.realpathSync(file);
+            if (real.startsWith(`${app}/`)) return real;
+          }
+          function verifyLoads(loader, inheritedRpaths = [], chain = []) {
+            if (chain.includes(loader)) return;
+            if (!loads.has(loader)) {
+              const output = run('xcrun', ['otool', '-arch', 'arm64', '-l', loader]);
+              fs.appendFileSync(path.join(evidence, 'app-load-commands.txt'), output + '\n');
+              const blocks = output.split(/\nLoad command \d+\n/).slice(1);
+              if (!blocks.length) throw new Error(`No arm64 Mach-O load commands in ${loader}`);
+              const rpaths = [];
+              const dependencies = [];
+              for (const block of blocks) {
+                const command = block.match(/^\s*cmd (LC_\S+)/)?.[1];
+                const isRpath = command === 'LC_RPATH';
+                if (!isRpath && !/^LC_(?:LOAD(?:_WEAK|_UPWARD)?|REEXPORT|LAZY_LOAD)_DYLIB$/.test(command)) continue;
+                const value = block.match(/^\s*(?:path|name) (.+) \(offset \d+\)$/m)?.[1];
+                if (!value) throw new Error(`Cannot read ${command} in ${loader}`);
+                if (isRpath) rpaths.push(expand(value, loader));
+                else dependencies.push(value);
+              }
+              loads.set(loader, { rpaths, dependencies });
+            }
+            const { rpaths: ownRpaths, dependencies } = loads.get(loader);
+            const rpaths = [...ownRpaths, ...inheritedRpaths];
+            for (const dependency of dependencies) {
+              const candidates = dependency.startsWith('@rpath/')
+                ? rpaths.map(rpath => path.join(rpath, dependency.slice('@rpath/'.length)))
+                : [expand(dependency, loader)];
+              const resolved = candidates.map(resolve).find(Boolean);
+              if (!resolved) throw new Error(`Missing dylib dependency ${dependency} loaded by ${loader}`);
+              if (!system(resolved)) verifyLoads(resolved, rpaths, [...chain, loader]);
+            }
+          }
+          verifyLoads(image);
+          NODE
+
       - name: Package IPA (Payload + zip)
         run: |
           set -euo pipefail
@@ -264,9 +534,100 @@ jobs:
           path: |
             ExpoLyrics/KineSync-iOS-unsigned.ipa
             ExpoLyrics/ios-release-version.txt
+            ExpoLyrics/ios-release-evidence/
           if-no-files-found: error
           # The IPA is already a zip; recompressing only burns minutes.
           compression-level: 0
+
+      - name: Bound iOS Release Rust cache
+        if: success() && steps.rust.outcome == 'success' && steps.compiler_key.outputs.rust_prefix != ''
+        continue-on-error: true
+        env:
+          CARGO_HOME: ${{ steps.rust_identity.outputs.cargo_home }}
+          CARGO_TARGET_DIR: ${{ steps.rust_identity.outputs.target_dir }}
+        run: |
+          set -euo pipefail
+          kib=0
+          for path in "$CARGO_TARGET_DIR" "$CARGO_HOME/registry" "$CARGO_HOME/git"; do
+            if [[ -d "$path" ]]; then
+              size=$(du -sk "$path" | cut -f1)
+              kib=$(( kib + size ))
+            fi
+          done
+          echo "iOS Release Rust files before Rust Cache pruning: $kib KiB (save limit: 1572864 KiB)"
+          if (( kib <= 1572864 )); then echo 'RUST_CACHE_WITHIN_BUDGET=true' >> "$GITHUB_ENV"; fi
+
+      - name: Bound CocoaPods download cache
+        id: pod_size
+        continue-on-error: true
+        if: success() && steps.pod_key.outputs.key != '' && steps.pods.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          root="${CP_CACHE_DIR:?}/Pods"
+          if [[ ! -d "$root/Release" || ! -d "$root/Specs/Release" || ! -f "$root/VERSION" ]]; then exit 0; fi
+          kib=$(du -sk "$root/Release" "$root/Specs/Release" "$root/VERSION" | awk '{sum += $1} END {print sum+0}')
+          echo "CocoaPods release downloads: $kib KiB (save limit: 393216 KiB)"
+          if (( kib <= 393216 )); then echo 'within-budget=true' >> "$GITHUB_OUTPUT"; fi
+
+      - name: Save CocoaPods release downloads
+        id: save_pods
+        if: success() && steps.pod_size.outcome == 'success' && steps.pod_key.outputs.key != '' && steps.pod_size.outputs.within-budget == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ env.CP_CACHE_DIR }}/Pods/Release
+            ${{ env.CP_CACHE_DIR }}/Pods/Specs/Release
+            ${{ env.CP_CACHE_DIR }}/Pods/VERSION
+          key: ${{ steps.pod_key.outputs.key }}
+
+      - name: Bound Release DerivedData compiler caches
+        id: derived_size
+        continue-on-error: true
+        if: success() && steps.derived_key.outputs.key != '' && steps.derived.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          kib=0
+          for path in "$DERIVED_DATA_PATH/ModuleCache.noindex" "$DERIVED_DATA_PATH/SDKStatCaches.noindex"; do
+            if [[ -d "$path" ]]; then
+              size=$(du -sk "$path" | cut -f1)
+              kib=$(( kib + size ))
+            fi
+          done
+          echo "Release DerivedData compiler caches: $kib KiB (save limit: 262144 KiB)"
+          if (( kib > 0 && kib <= 262144 )); then echo 'within-budget=true' >> "$GITHUB_OUTPUT"; fi
+
+      - name: Save Release DerivedData compiler caches
+        id: save_derived
+        if: success() && steps.derived_size.outcome == 'success' && steps.derived_key.outputs.key != '' && steps.derived_size.outputs.within-budget == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ env.DERIVED_DATA_PATH }}/ModuleCache.noindex
+            ${{ env.DERIVED_DATA_PATH }}/SDKStatCaches.noindex
+          key: ${{ steps.derived_key.outputs.key }}
+
+      - name: Summarize iOS Release cache evidence
+        continue-on-error: true
+        if: always()
+        env:
+          NPM_HIT: ${{ steps.node.outputs.cache-hit }}
+          RUST_HIT: ${{ steps.rust.outputs.cache-hit }}
+          POD_HIT: ${{ steps.pods.outputs.cache-hit }}
+          POD_MATCHED: ${{ steps.pods.outputs.cache-matched-key }}
+          POD_SAVE: ${{ steps.save_pods.outcome }}
+          DERIVED_HIT: ${{ steps.derived.outputs.cache-hit }}
+          DERIVED_SAVE: ${{ steps.save_derived.outcome }}
+        run: |
+          {
+            echo '### iOS Release cache evidence'
+            printf 'npm exact hit: %s\n\n' "${NPM_HIT:-unknown}"
+            printf 'Rust registry and targets exact hit: %s\n\n' "${RUST_HIT:-unknown}"
+            printf 'Rust save within size budget: %s. See Rust cache post step.\n\n' "$RUST_CACHE_WITHIN_BUDGET"
+            printf 'CocoaPods downloads exact hit: %s. Matched key: %s. Save step: %s.\n\n' "${POD_HIT:-miss or unavailable}" "${POD_MATCHED:-none}" "${POD_SAVE:-unavailable}"
+            printf 'Release DerivedData compiler cache exact hit: %s. Save step: %s.\n' "${DERIVED_HIT:-miss or unavailable}" "${DERIVED_SAVE:-unavailable}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   publish-ios-release:
     name: Publish iOS assets

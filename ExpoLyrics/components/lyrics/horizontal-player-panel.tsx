@@ -1,8 +1,8 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { BlurView } from "expo-blur";
 import { Image } from 'expo-image';
-import { memo, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { memo, useState, type ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
 import Reanimated, {
   FadeIn,
   FadeOut,
@@ -12,6 +12,7 @@ import Reanimated, {
 } from "react-native-reanimated";
 
 import { AnimatedBridgedArtwork } from "@/components/lyrics/animated-bridged-artwork";
+import { NativeTouchable } from "@/components/ui/native-touchable";
 import { LyricsTypeIconButton } from "@/components/lyrics/lyrics-type-icon-button";
 import { MarqueeText } from "@/components/ui/marquee-text";
 import {
@@ -20,6 +21,8 @@ import {
   ICON_BUTTON_PRESS_SCALE,
 } from "@/lib/icon-button-press-animation";
 import type { LyricsTimingMode } from "@/lib/lyrics-timing";
+
+import { fitLandscapeArtwork } from "@/constants/player-layout";
 
 type HorizontalPlayerPanelProps = {
   title: string;
@@ -52,6 +55,9 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
   controlsOverlay,
   utilityRow,
 }: HorizontalPlayerPanelProps) {
+  const [panelHeight, setPanelHeight] = useState<number | null>(null);
+  const [metadataHeight, setMetadataHeight] = useState(100);
+  const coverSize = panelHeight === null ? artworkSize : fitLandscapeArtwork(artworkSize, panelHeight, metadataHeight);
   const menuScale = useSharedValue(1);
   const menuAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: menuScale.value }],
@@ -63,11 +69,11 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
   }));
 
   return (
-    <View style={[styles.box, { width: artworkSize }]}>
-      <Pressable
+    <View style={[styles.box, { width: artworkSize }]} onLayout={event => setPanelHeight(event.nativeEvent.layout.height)}>
+      <NativeTouchable
         style={[
           styles.artworkPressable,
-          { width: artworkSize, height: artworkSize },
+          { width: coverSize, height: coverSize },
         ]}
         onPress={onArtworkPress}
         accessibilityRole="button"
@@ -103,9 +109,9 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
             </View>
           </Reanimated.View>
         ) : null}
-      </Pressable>
+      </NativeTouchable>
 
-      <View style={styles.metaSection}>
+      <View style={styles.metaSection} onLayout={event => setMetadataHeight(event.nativeEvent.layout.height)}>
         <MarqueeText style={styles.title}>{title}</MarqueeText>
         <MarqueeText style={styles.artist}>{artist}</MarqueeText>
 
@@ -126,7 +132,7 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
           <View style={styles.actionSlot}>
             <Reanimated.View style={menuAnimatedStyle}>
               <BlurView intensity={34} tint="light" style={styles.iconCapsule}>
-                <Pressable
+                <NativeTouchable
                   accessibilityRole="button"
                   hitSlop={5}
                   accessibilityLabel="Open player menu"
@@ -147,7 +153,7 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
                     size={17}
                     color="#F9FAFC"
                   />
-                </Pressable>
+                </NativeTouchable>
               </BlurView>
             </Reanimated.View>
           </View>
@@ -160,9 +166,14 @@ export const HorizontalPlayerPanel = memo(function HorizontalPlayerPanel({
 const styles = StyleSheet.create({
   box: {
     alignSelf: "center",
+    flex: 1,
+    justifyContent: "center",
+    paddingVertical: 12,
     gap: 8,
   },
   artworkPressable: {
+    alignSelf: "center",
+    flexShrink: 0,
     borderRadius: 18,
     overflow: "hidden",
     backgroundColor: "rgba(255,255,255,0.08)",
@@ -191,6 +202,7 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   metaSection: {
+    flexShrink: 0,
     gap: 4,
     width: "100%",
   },

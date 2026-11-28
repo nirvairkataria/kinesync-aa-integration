@@ -30,7 +30,7 @@ const bundled = await build({
 const applied = [];
 const state = {
   connectionStatus: 'disconnected',
-  currentTrack: { id: 'spotify:track:a', title: 'Song', artist: '', album: '', durationMs: 200000 },
+  currentTrack: { id: 'spotify:track:a', title: 'Song', artist: 'Artist', album: '', durationMs: 0 },
   setLyrics: (lyrics, source) => applied.push(source),
   setLyricsMetadata() {},
   setLyricsStatusMessage() {},
@@ -47,10 +47,10 @@ const sync = await import(`data:text/javascript;base64,${Buffer.from(bundled.out
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const lyricsPacket = (source) => ({ type: 'lyrics', trackId: state.currentTrack.id, lyrics: [{ lineStartTime: 0, lineEndTime: 1, syllables: [] }], source });
 
-// The detector fills in artist/album/Spotify ID while the request is in flight.
+// The detector fills in the album, duration and Spotify ID while the request is in flight.
 void sync.refreshLyricsForCurrentTrack('auto');
 await flush();
-state.currentTrack = { ...state.currentTrack, artist: 'Artist', album: 'Album', durationMs: 200123, spotifyTrackId: '1'.repeat(22) };
+state.currentTrack = { ...state.currentTrack, album: 'Album', durationMs: 200123, spotifyTrackId: '1'.repeat(22) };
 respond(lyricsPacket('kugou-krc'));
 await flush(); await flush();
 assert.deepEqual(applied, ['kugou-krc'], 'lyrics for the same song are applied despite metadata changes');

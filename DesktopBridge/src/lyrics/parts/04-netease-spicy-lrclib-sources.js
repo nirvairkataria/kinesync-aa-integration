@@ -4,7 +4,9 @@
 // This file is evaluated by ../index.js in a shared compatibility context.
 // Keep behavior changes deliberate; most code here was moved verbatim from src/lyricsService.js.
 
-async function fetchFromNetease(track) {
+async function fetchFromNetease(track, { spotifyAccessToken = "" } = {}) {
+  track = await resolveLyricsTrackMetadata(track, lyricsTextMatchFields, { spotifyAccessToken });
+  if (!track.title?.trim() || !track.artist?.trim()) return null;
   const queryVariants = buildQueryVariants(track).slice(0, MAX_QUERY_VARIANTS);
   const rawSongs = [];
   await Promise.all(queryVariants.map(async query => {
@@ -140,10 +142,18 @@ function createSpicyFetchProfiler() {
   };
 }
 
+function createSpicyNoMatch(stage) {
+  const error = createSourceStageNoMatchError("spicy", stage);
+  error.sourceFailureKind = "permanent-no-match";
+  error.sourceFailureSource = "spicy-lyrics";
+  return error;
+}
+
 async function fetchFromSpicyLyrics(
   track,
   { spicyLyricsPublishableKey = process.env.SPICY_LYRICS_PUBLISHABLE_KEY || "" } = {},
 ) {
+  track = await resolveLyricsTrackMetadata(track, ["spotifyTrackId"]);
   const profile = createSpicyFetchProfiler();
   const publishableKey = spicyLyricsPublishableKey;
 
@@ -162,7 +172,7 @@ async function fetchFromSpicyLyrics(
       candidateCount: 0,
     });
     profile.finish({ ok: false, failedStep: "2-spotify-id-resolve" });
-    throw createSourceStageNoMatchError("spicy", "spotify-track-lookup");
+    throw createSpicyNoMatch("spotify-track-lookup");
   }
 
   spicyDebugLog("Spicy source candidate Spotify IDs", {
@@ -193,7 +203,7 @@ async function fetchFromSpicyLyrics(
       continue;
     }
     if (!spicyLyricsData) {
-      lastNoMatchError = createSourceStageNoMatchError("spicy", "backend");
+      lastNoMatchError = createSpicyNoMatch("backend");
       continue;
     }
 
@@ -210,10 +220,7 @@ async function fetchFromSpicyLyrics(
       elapsedMs: Date.now() - parseStartedAt,
     });
     if (!lyrics.length) {
-      lastNoMatchError = createSourceStageNoMatchError(
-        "spicy",
-        "payload-parse",
-      );
+      lastHardError = createSourceStageError("spicy", "payload-parse", new Error("No parseable lyrics"));
       continue;
     }
     const songwriters = extractSpicySongwriters(spicyLyricsData);
@@ -222,11 +229,29 @@ async function fetchFromSpicyLyrics(
       track,
       spicyMetadata.titles,
     );
+    const { compareAuthoritativeIdentity } = require("./lyricsRecordingIdentity");
+    const spicyIdentity = {
+      isrc: String(spicyLyricsData?.ids?.isrc || "").trim(),
+      spotifyTrackId,
+    };
+    const identityComparison = compareAuthoritativeIdentity(track, spicyIdentity);
+    const identityMatched = identityComparison === true;
+    if (identityComparison === false) {
+      profile.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
+        spotifyTrackId,
+        declaredTitleMatch,
+        mismatch: true,
+        identityConflict: true,
+      });
+      lastNoMatchError = createSpicyNoMatch("identity-conflict");
+      continue;
+    }
     const variantStartedAt = Date.now();
     if (
       featuredVariantLyricsMismatch(track, lyrics, {
         source: "spicy",
         spicyDeclaredTitles: spicyMetadata.titles,
+        candidateIdentity: spicyIdentity,
       })
     ) {
       profile.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
@@ -244,10 +269,7 @@ async function fetchFromSpicyLyrics(
           160,
         ),
       });
-      lastNoMatchError = createSourceStageNoMatchError(
-        "spicy",
-        "featured-variant-mismatch",
-      );
+      lastNoMatchError = createSpicyNoMatch("featured-variant-mismatch");
       continue;
     }
     profile.mark(`5-variant-heuristics#${candidateIndex + 1}`, {
@@ -258,6 +280,7 @@ async function fetchFromSpicyLyrics(
     });
     let qqReferenceFingerprint = "";
     if (
+      !identityMatched &&
       shouldUseQqFingerprintForSpicyVariantCheck(track) &&
       declaredTitleMatch !== true
     ) {
@@ -288,10 +311,7 @@ async function fetchFromSpicyLyrics(
             track,
           ).slice(0, 160),
         });
-        lastNoMatchError = createSourceStageNoMatchError(
-          "spicy",
-          "featured-variant-mismatch",
-        );
+        lastNoMatchError = createSpicyNoMatch("featured-variant-mismatch");
         continue;
       }
     } else {
@@ -306,10 +326,19 @@ async function fetchFromSpicyLyrics(
     }
 
     const fetchedAt = Date.now();
+    const spicyOrigin = spicyLyricsData.kinesyncSpicyOrigin || {
+      provider: "Spicy Lyrics",
+      source: "spicy-lyrics-api",
+      host: "api.spicylyrics.org",
+      url: `${SPICY_LYRICS_API_URL}/v1/lyrics/${spotifyTrackId}`,
+      spotifyTrackId,
+      isrc: String(spicyLyricsData?.ids?.isrc || "").trim(),
+    };
     const candidate = {
       lyrics,
       source: sourceLabel,
       metadata: {
+        fetchOrigin: { ...spicyOrigin },
         spicyApi: { fetchedAt, expiresAt: fetchedAt + 30 * 24 * 60 * 60 * 1000 },
         ...(songwriters.length ? { credits: { songwriters } } : {}),
         ...(spicyMetadata.attribution
@@ -378,16 +407,86 @@ async function fetchFromSpicyLyrics(
   if (lastNoMatchError) {
     throw lastNoMatchError;
   }
-  throw createSourceStageNoMatchError("spicy", "backend");
+  throw createSpicyNoMatch("backend");
 }
 
-async function fetchFromLrcLib(track) {
-  const endpoints = [
-    { url: "https://lrclib.net/api/search", mode: "search" },
-    { url: "https://www.lrclib.net/api/search", mode: "search" },
-    { url: "https://lrclib.net/api/get", mode: "get" },
-    { url: "https://www.lrclib.net/api/get", mode: "get" },
-  ];
+function parseLyricsFile(text) {
+  // Bound the source and expanded line text in UTF-16 code units.
+  const maxTextLength = 1024 * 1024;
+  if (typeof text !== "string" || text.length > maxTextLength || !text.trim()) return null;
+
+  let document;
+  try {
+    const { load, CORE_SCHEMA } = require("js-yaml");
+    document = load(text, { schema: CORE_SCHEMA, maxDepth: 32, maxTotalMergeKeys: 0 });
+  } catch {
+    return null;
+  }
+
+  // Inspect only the supported record shape. Collection aliases in scalar
+  // fields and recursive or unsupported structures fail these shape checks.
+  const isMapping = value => value && typeof value === "object" && !Array.isArray(value);
+  const hasOnlyKeys = (value, keys) => isMapping(value) &&
+    Object.keys(value).every(key => keys.includes(key));
+  const isTime = value => Number.isFinite(value) && value >= 0;
+  if (!hasOnlyKeys(document, ["version", "metadata", "lines", "plain"]) ||
+      document.version !== "1.0" ||
+      (document.plain !== undefined && typeof document.plain !== "string") ||
+      (document.metadata !== undefined && (!isMapping(document.metadata) ||
+        Object.values(document.metadata).some(value => value !== null && typeof value === "object"))) ||
+      !Array.isArray(document.lines) || !document.lines.length || document.lines.length > 4000) {
+    return null;
+  }
+
+  const lyrics = [];
+  let previousLineStart = 0;
+  let wordCount = 0;
+  let textLength = 0;
+  let hasFinerTiming = false;
+  for (const line of document.lines) {
+    if (!hasOnlyKeys(line, ["text", "start_ms", "end_ms", "words"])) return null;
+    const { text: lineText, start_ms: lineStartTime, end_ms: lineEndTime, words } = line;
+    if (typeof lineText !== "string") return null;
+    textLength += lineText.length;
+    if (textLength > maxTextLength || !lineText.trim() ||
+        !isTime(lineStartTime) || lineStartTime < previousLineStart ||
+        !isTime(lineEndTime) || lineEndTime <= lineStartTime ||
+        !Array.isArray(words) || !words.length) {
+      return null;
+    }
+    wordCount += words.length;
+    if (wordCount > 20000) return null;
+
+    const syllables = [];
+    let offset = 0;
+    let previousEnd = lineStartTime;
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index];
+      if (!hasOnlyKeys(word, ["text", "start_ms", "end_ms"]) ||
+          typeof word.text !== "string" || !word.text.length ||
+          !lineText.startsWith(word.text, offset) || !word.text.trim() ||
+          !isTime(word.start_ms) || word.start_ms < previousEnd) {
+        return null;
+      }
+      const endTime = word.end_ms === undefined
+        ? (index + 1 < words.length ? words[index + 1]?.start_ms : lineEndTime)
+        : word.end_ms;
+      if (!isTime(endTime) || endTime <= word.start_ms || endTime > lineEndTime) return null;
+      syllables.push({ text: word.text, startTime: word.start_ms, endTime });
+      hasFinerTiming ||= word.start_ms !== lineStartTime || endTime !== lineEndTime;
+      previousEnd = endTime;
+      offset += word.text.length;
+    }
+    if (offset !== lineText.length) return null;
+    previousLineStart = lineStartTime;
+    lyrics.push({ lineStartTime, lineEndTime, syllables });
+  }
+  return hasFinerTiming ? lyrics : null;
+}
+
+async function fetchFromLrcLib(track, { spotifyAccessToken = "" } = {}) {
+  track = await resolveLyricsTrackMetadata(track, lyricsTextMatchFields, { spotifyAccessToken });
+  if (!track.title?.trim() || !track.artist?.trim()) return null;
   const rawTitle = String(track?.title || "").trim();
   const rawArtist = String(track?.artist || "").trim();
   const titleWithoutCommonSuffix = rawTitle
@@ -468,119 +567,98 @@ async function fetchFromLrcLib(track) {
     }
   }
 
+  for (const title of titleVariants) queryVariants.push({ q: title });
+
   const candidates = [];
   const seenCandidates = new Set();
   let lastError = null;
-  let sawSuccessfulResponse = false;
-  let sawNotFoundResponse = false;
 
-  for (const endpoint of endpoints) {
-    for (const params of queryVariants) {
-      try {
-        const payload = await fetchJsonWithRetry(
-          endpoint.url,
-          {
-            params,
-            timeoutMs: 12_000,
-            headers: {
-              Accept: "application/json",
-              "User-Agent":
-                "KineSyncDesktopBridge/1.0 (+https://github.com)",
-            },
-          },
-          { attempts: 3, backoffMs: 500 },
-        );
-        sawSuccessfulResponse = true;
-        const batch =
-          endpoint.mode === "get" ? (payload ? [payload] : []) : payload;
-        for (const item of Array.isArray(batch) ? batch : []) {
-          const key = `${String(item?.id || "")}|${normalizeText(
-            item?.trackName || item?.name || "",
-          )}|${normalizeText(item?.artistName || "")}|${String(
-            item?.durationMs || item?.duration || "",
-          )}`;
-          if (!key || seenCandidates.has(key)) {
-            continue;
-          }
-          seenCandidates.add(key);
-          candidates.push(item);
-        }
-      } catch (error) {
-        const message = String(error?.message || "").toLowerCase();
-        if (message.includes("http 404")) {
-          sawNotFoundResponse = true;
-          continue;
-        }
-        lastError = error;
-      }
+  const { recordingIdentityMatches } = require("./lyricsRecordingIdentity");
+  const candidateDurationMs = item => Number(item?.durationMs || Number(item?.duration) * 1000);
+  const matchesRecording = item => recordingIdentityMatches(
+    track, item?.trackName || item?.name, item?.artistName, candidateDurationMs(item),
+  );
+  const matchedTrack = item => ({
+    id: item.id, title: item.trackName || item.name, artist: item.artistName,
+    durationMs: candidateDurationMs(item),
+  });
+  const requests = ["search", "get"].flatMap(mode => queryVariants
+    .filter(query => mode === "search" || (query.track_name && query.artist_name))
+    .map(query => ({ mode, query })));
+  async function lookup({ mode, query }) {
+    const params = mode === "get" && track.durationMs > 0
+      ? { ...query, duration: track.durationMs / 1000 } : query;
+    try {
+      const payload = await fetchJsonWithRetry(
+        `https://lrclib.net/api/${mode}`,
+        { params, timeoutMs: 8_000, headers: {
+          Accept: "application/json",
+          "User-Agent": "KineSyncDesktopBridge/1.0 (+https://github.com)",
+        } },
+        { attempts: 1 },
+      );
+      return mode === "get" ? (payload ? [payload] : []) : Array.isArray(payload) ? payload : [];
+    } catch (error) {
+      if (!/^HTTP 404\b/i.test(String(error?.message))) lastError = error;
+      return [];
     }
   }
-
-  if (
-    !candidates.length &&
-    !sawSuccessfulResponse &&
-    !sawNotFoundResponse &&
-    lastError
-  ) {
-    throw lastError || new Error("Failed to reach LrcLib API");
+  function addCandidates(batch) {
+    for (const item of batch) {
+      if (!item || typeof item !== "object") continue;
+      const key = `${String(item.id || "")}|${normalizeText(item.trackName || item.name || "")}|${normalizeText(item.artistName || "")}|${String(item.durationMs || item.duration || "")}`;
+      if (seenCandidates.has(key)) continue;
+      seenCandidates.add(key);
+      candidates.push(item);
+    }
   }
+  // Keep canonical search-before-get order for deduplication and ranking,
+  // regardless of which requests finish first.
+  const batches = await mapWithConcurrency(requests, 4, lookup);
+  batches.forEach(addCandidates);
 
-  const ranked = candidates
-    .map((item) => ({
-      item,
-      score: scoreCandidate(
-        track,
-        item?.trackName || item?.name || "",
-        item?.artistName || "",
-      ),
-    }))
-    .sort((a, b) => b.score - a.score);
-
-  if (!ranked.length) {
-    return null;
-  }
-
+  const identityMatches = candidates.filter(matchesRecording).map(item => ({
+    item,
+    delta: Math.abs(Number(track.durationMs || 0) - candidateDurationMs(item)),
+  })).sort((a, b) => Number(!a.item.syncedLyrics) - Number(!b.item.syncedLyrics) ||
+    a.delta - b.delta || Number(a.item.id) - Number(b.item.id));
+  const ranked = candidates.map((item) => ({
+    item,
+    score: scoreCandidate(track, item?.trackName || item?.name || "", item?.artistName || ""),
+  })).sort((a, b) => b.score - a.score);
   const lrclibMinScore = Math.max(3.5, MATCH_ACCEPTANCE_THRESHOLD - 1);
-  const likelyLrcLibCandidates = ranked
-    .filter(
-      (candidate) =>
-        candidate.score >= lrclibMinScore &&
-        isLikelySameTrack(
-          track,
-          candidate.item?.trackName || candidate.item?.name || "",
-          candidate.item?.artistName || "",
-          (() => {
-            const raw = Number(
-              candidate.item?.durationMs || candidate.item?.duration || 0,
-            );
-            if (!Number.isFinite(raw) || raw <= 0) {
-              return 0;
-            }
-            return raw < 10_000 ? raw * 1000 : raw;
-          })(),
-        ),
-    )
-    .slice(0, 8);
+  const scoredFallback = ranked.filter((candidate) =>
+    candidate.score >= lrclibMinScore &&
+    isLikelySameTrack(track, candidate.item?.trackName || candidate.item?.name || "",
+      candidate.item?.artistName || "", candidateDurationMs(candidate.item)),
+  ).slice(0, 8);
 
-  for (const candidate of likelyLrcLibCandidates) {
-    if (
-      candidate.item?.instrumental === true ||
-      String(candidate.item?.instrumental || "").toLowerCase() === "true"
-    ) {
-      return {
-        lyrics: [],
-        source: "lrclib-instrumental",
-        metadata: { instrumental: true },
-      };
+  const likelyLrcLibCandidates = identityMatches.length ? identityMatches : scoredFallback;
+  for (const { item } of likelyLrcLibCandidates) {
+    if (item.instrumental === true || String(item.instrumental || "").toLowerCase() === "true") {
+      return { lyrics: [], source: "lrclib-instrumental", metadata: { instrumental: true } };
     }
-    if (!candidate.item?.syncedLyrics) {
-      continue;
-    }
-    const lyrics = parseLrc(candidate.item.syncedLyrics);
+    const wordLyrics = item.hasWordSync === true ? parseLyricsFile(item.lyricsfile) : null;
+    const lyrics = wordLyrics || (item.syncedLyrics ? parseLrc(item.syncedLyrics) : []);
     if (lyrics.length) {
-      return { lyrics, source: "lrclib-fallback" };
+      return { lyrics, source: wordLyrics ? "lrclib-word" : "lrclib-fallback", metadata: { matchedTrack: matchedTrack(item) } };
     }
   }
+  // Plain lyrics are a last-resort candidate. They stay untimed so callers can
+  // keep looking for a timed result and never pass them to a timed renderer.
+  for (const entry of likelyLrcLibCandidates) {
+    const item = entry.item || entry;
+    const plain = String(item?.plainLyrics || "").trim();
+    if (!plain) continue;
+    const lines = plain.split(/\r?\n/).map(text => text.trim()).filter(Boolean)
+      .map(text => ({ lineStartTime: 0, lineEndTime: 0,
+        syllables: [{ text, startTime: 0, endTime: 0 }] }));
+    if (lines.length) {
+      return { lyrics: lines, source: "lrclib-plain", metadata: { untimed: true,
+        matchedTrack: { id: item.id, title: item.trackName || item.name, artist: item.artistName, durationMs: candidateDurationMs(item) } } };
+    }
+  }
+  if (lastError) throw lastError;
   return null;
 }
 

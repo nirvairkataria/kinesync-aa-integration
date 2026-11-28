@@ -5,6 +5,7 @@ import { create } from 'zustand';
 
 import { refreshLyricsForCurrentTrack } from '@/lib/lyrics-sync';
 import { resolveSpotifyCatalogMatch } from '@/lib/mobile-lyrics-client';
+import { setPlaybackRouteOverride } from '@/lib/optimistic-playback';
 import { usePlaybackStore } from '@/store/playback-store';
 import type { PlaybackPacket } from '@/types/bridge';
 
@@ -90,6 +91,20 @@ export const spotifyAppControls = {
   skipPrevious: () => native?.sendCommand('previous'),
   seekTo: (positionMs: number) => native?.sendCommand('seek', Math.max(0, positionMs)),
 };
+
+// Following the Spotify app, the player's commands go to it, not to the
+// Spotify web connection (which may not even be signed in).
+setPlaybackRouteOverride({
+  active: isFollowingSpotifyApp,
+  submit: (command) => {
+    if (command === 'toggle') spotifyAppControls.togglePlayPause();
+    else if (command.type === 'seek') spotifyAppControls.seekTo(command.positionMs);
+    else if (command.type === 'next') spotifyAppControls.skipNext();
+    else if (command.type === 'previous') spotifyAppControls.skipPrevious();
+    else if (command.type === 'play') native?.sendCommand(command.playing ? 'play' : 'pause');
+    return true;
+  },
+});
 
 // --- Spotify token for the catalog lookup (finds the track ID Spicy Lyrics needs) ---
 

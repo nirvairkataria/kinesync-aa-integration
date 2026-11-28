@@ -27,13 +27,15 @@ pub(crate) const ALPHA: f64 = 0.56;
 
 pub(crate) struct Footer {
     scene: Scene,
-    /// Footer text top, relative to the list content origin.
-    pub(crate) text_top: f64,
-    /// Footer block bottom, relative to the list content origin.
-    pub(crate) bottom: f64,
+    /// Footer text top below the final row bottom (margin plus padding).
+    pub(crate) inset: f64,
+    /// Footer block bottom below the final row bottom. Row heights change as
+    /// lazy layout measures them, so absolute tops are derived at use.
+    pub(crate) tail: f64,
     pub(crate) height: f64,
     x: f64,
     width: f64,
+    profiles: Vec<(Rect, i32)>,
 }
 
 /// Visible credit lines in Skia order, plus the byte length of the bold
@@ -71,14 +73,13 @@ fn lines(credits: &Credits) -> Vec<(String, usize)> {
     result
 }
 
-/// Build the footer after the last row. `top` is the content bottom; the
+/// Build the footer (placed relative to the final row at draw). `top` is the content bottom; the
 /// returned scene excludes the container margins and alpha (applied at draw).
 pub(crate) fn build(
     credits: &Credits,
     settings: &Settings,
     width: u32,
     scale: f32,
-    top: f64,
     fonts: &mut Fonts,
 ) -> Option<Footer> {
     let rows = lines(credits);
@@ -98,6 +99,7 @@ pub(crate) fn build(
     let mut layouts = LayoutContext::<()>::new();
     let mut scene = Scene::new();
     let mut cursor = 0.0;
+    let mut profiles = Vec::new();
     for (text, bold) in rows {
         let mut builder = layouts.ranged_builder(&mut fonts.context, &text, 1.0, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::Source(
@@ -148,21 +150,59 @@ pub(crate) fn build(
                 }
             }
         }
+        let profile = if text.starts_with("Made By: ") {
+            -3
+        } else if text.starts_with("Uploaded By: ") {
+            -4
+        } else {
+            0
+        };
+        if profile != 0 {
+            profiles.push((
+                Rect::new(
+                    0.0,
+                    cursor,
+                    block_width,
+                    cursor + f64::from(layout.height()),
+                ),
+                profile,
+            ));
+        }
         cursor += f64::from(layout.height());
     }
-    let text_top = top + MARGIN_TOP * dpr + PADDING_TOP * dpr;
+    let inset = MARGIN_TOP * dpr + PADDING_TOP * dpr;
     Some(Footer {
         scene,
-        text_top,
-        bottom: text_top + cursor + PADDING_BOTTOM * dpr,
+        inset,
+        tail: inset + cursor + PADDING_BOTTOM * dpr,
         height: cursor,
         x,
         width: block_width,
+        profiles,
     })
 }
 
 impl Footer {
-    /// Draw at `y` (surface px). Returns the protected band contribution.
+    pub(crate) fn hit_test(&self, x: f64, local_y: f64, scale: f64) -> i32 {
+        let point = vello::kurbo::Point::new(x - self.x, local_y);
+        if let Some((_, target)) = self.profiles.iter().find(|(rect, _)| rect.contains(point)) {
+            return *target;
+        }
+        if Rect::new(
+            -PADDING_HORIZONTAL * scale,
+            -PADDING_TOP * scale,
+            self.width + PADDING_HORIZONTAL * scale,
+            self.height + PADDING_BOTTOM * scale,
+        )
+        .contains(point)
+        {
+            -2
+        } else {
+            -1
+        }
+    }
+
+    /// Draw ordinary RGBA at `y` (surface px). Returns visible text bounds.
     pub(crate) fn draw(
         &self,
         scene: &mut Scene,
@@ -204,8 +244,81 @@ pub(crate) fn valid(credits: &Credits) -> bool {
                 && a.maker
                     .as_deref()
                     .is_none_or(|v| text(v) && !v.contains('\0'))
+                && a.maker_url
+                    .as_deref()
+                    .is_none_or(|v| text(v) && !v.contains('\0'))
+                && a.uploader_url
+                    .as_deref()
+                    .is_none_or(|v| text(v) && !v.contains('\0'))
                 && a.uploader
                     .as_deref()
                     .is_none_or(|v| text(v) && !v.contains('\0'))
         })
+}
+
+/// Static Skia empty branch, shaped without a timed row or playback anchor.
+pub(crate) fn empty_scene(
+    empty: &crate::live::EmptyState,
+    width: u32,
+    height: u32,
+    scale: f32,
+    fonts: &mut Fonts,
+) -> Scene {
+    let dpr = f64::from(scale);
+    let mut context = LayoutContext::<()>::new();
+    let mut paragraphs = Vec::new();
+    let mut total = 0.0;
+    for (text, size, weight, alpha) in [
+        (&empty.title, 22.0, 700.0, 1.0),
+        (&empty.subtitle, 13.0, 600.0, ALPHA),
+    ] {
+        let mut builder = context.ranged_builder(&mut fonts.context, text, 1.0, true);
+        builder.push_default(StyleProperty::FontFamily(FontFamily::Source(
+            "'SF Pro Display', sans-serif".into(),
+        )));
+        builder.push_default(StyleProperty::FontSize((size * dpr) as f32));
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
+        if size == 13.0 {
+            builder.push_default(StyleProperty::LineHeight(LineHeight::Absolute(
+                (18.0 * dpr) as f32,
+            )));
+        }
+        let mut layout = builder.build(text);
+        layout.break_all_lines(Some((f64::from(width) - 56.0 * dpr).max(1.0) as f32));
+        layout.align(Alignment::Center, AlignmentOptions::default());
+        total += f64::from(layout.height());
+        paragraphs.push((layout, alpha));
+    }
+    let mut scene = Scene::new();
+    let mut y = (f64::from(height) - total) / 2.0;
+    for (layout, alpha) in paragraphs {
+        for line in layout.lines() {
+            for item in line.items() {
+                if let PositionedLayoutItem::GlyphRun(gr) = item {
+                    let run = gr.run();
+                    scene
+                        .draw_glyphs(run.font())
+                        .font_size(run.font_size())
+                        .normalized_coords(
+                            &run.normalized_coords()
+                                .iter()
+                                .map(|c| c.to_bits())
+                                .collect::<Vec<_>>(),
+                        )
+                        .transform(Affine::translate((28.0 * dpr, y)))
+                        .brush(Color::new([1.0, 1.0, 1.0, alpha as f32]))
+                        .draw(
+                            Fill::NonZero,
+                            gr.positioned_glyphs().map(|g| Glyph {
+                                id: g.id,
+                                x: g.x,
+                                y: g.y,
+                            }),
+                        );
+                }
+            }
+        }
+        y += f64::from(layout.height());
+    }
+    scene
 }

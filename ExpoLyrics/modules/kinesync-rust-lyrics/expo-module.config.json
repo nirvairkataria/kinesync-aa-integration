@@ -1,12 +1,17 @@
 {
   "platforms": [
-    "apple"
+    "apple",
+    "android"
   ],
   "apple": {
     "modules": [
       "KineSyncRustLyricsModule"
     ],
-    "swiftModuleName": "KineSyncRustLyrics",
-    "debugOnly": true
+    "swiftModuleName": "KineSyncRustLyrics"
+  },
+  "android": {
+    "modules": [
+      "dev.kineticron.rustlyrics.KineSyncRustLyricsModule"
+    ]
   }
 }

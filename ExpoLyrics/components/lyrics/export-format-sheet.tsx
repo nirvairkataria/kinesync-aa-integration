@@ -1,5 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useEffect, useState } from 'react';
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- the sheet's buttons sit in an RN Modal, outside the gesture-handler root
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';

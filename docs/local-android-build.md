@@ -18,7 +18,14 @@ signs it with the same test key so it installs over the GitHub builds.
    Android SDK's ninja 1.10, which cannot use long paths ("Filename longer
    than 260 characters"). The old one is kept as `ninja.exe.old`.
    Cloning to a short path such as `C:\ks` still helps.
-4. Put the test signing key at `%USERPROFILE%\.kinesync\test.keystore`
+4. Install [Rust](https://rustup.rs) with its default choices. It asks for
+   the Visual Studio C++ build tools: let it install them. The lyrics are
+   drawn by KineSync's Rust renderer, which the script builds for the phone
+   first. It fetches the Rust version and `cargo-ndk` the builds pin, and the
+   Android NDK React Native uses, the first time (a few minutes, once). If the
+   NDK cannot be installed by itself, install "NDK (Side by side)" in Android
+   Studio's SDK Manager (SDK Tools, with "Show Package Details" ticked).
+5. Put the test signing key at `%USERPROFILE%\.kinesync\test.keystore`
    (create the `.kinesync` folder). It is the same key as the
    `ANDROID_TEST_KEYSTORE_BASE64` secret. Keep it out of the repository.
    Without it the APK still builds, but Android will only install it after
@@ -27,8 +34,8 @@ signs it with the same test key so it installs over the GitHub builds.
 ## Building
 
 Double-click `scripts\build-android-dev.cmd`, or make a desktop shortcut to it.
-It pulls the latest code, installs packages when they changed, runs
-`expo prebuild`, builds with Gradle, runs the Android Auto unit tests and signs
+It pulls the latest code, installs packages when they changed, builds the
+Rust lyrics renderer, runs `expo prebuild`, builds with Gradle, runs the Android Auto unit tests and signs
 the APK. The result is `ExpoLyrics\KineSync-Android-dev.apk`.
 
 The first build takes 10 to 20 minutes. Later builds reuse Gradle's cache.

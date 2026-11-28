@@ -109,9 +109,8 @@ for (const file of ['android/build.gradle', 'android/src/main/AndroidManifest.xm
   assert.equal(check.status, 1, `${file} is committed, not ignored`);
 }
 
-// The player behind the card rests while it is open, and the card's lyrics never pinch-zoom.
+// The player behind the card rests while it is open.
 assert.match(read('app/(tabs)/index.tsx'), /const isScreenFocused = screenFocused && !floatingCardCovering;/);
-assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /pinchEnabled=\{false\}/);
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /onPress=\{playerControls\.togglePlayPause\}/);
 // The card looks like the player: the same moving artwork blur, and a tapped line seeks there.
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /<ArtworkBackground uri=\{artwork\} playing=\{playing\} active \/>/);
@@ -126,6 +125,5 @@ assert.match(read('app/(tabs)/index.tsx'), /registerPlayerControls\(\{ togglePla
 assert.match(read('components/floating-lyrics/floating-lyrics-root.tsx'), /<NavigationContainerRefContext\.Provider value=\{standInContainer\}><NavigationContext\.Provider value=\{alwaysFocused\}>/);
 assert.match(fs.readFileSync(path.join(root, 'node_modules/expo-router/build/useFocusEffect.js'), 'utf8'), /if \(!navigation \|\| !optionalNavigation\)/,
   'expo-router still gates focus effects on a container (update the stand-ins if this changes)');
-assert.match(read('components/lyrics/native/native-lyrics-view.tsx'), /const pinchable = !demoLyrics && pinchEnabled;/);
 
 console.log('Floating lyrics checks passed: off by default, permission flow, full stop when off, card covering state, resumed React Native only for the open card.');

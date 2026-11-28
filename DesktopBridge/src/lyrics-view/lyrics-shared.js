@@ -102,7 +102,7 @@
     if (source.includes("spicy-lyrics-line")) {
       return "interpolated";
     }
-    if (source.includes("musicu-qrc") || source.includes("qrc") || source.includes("yrc") || source.includes("kugou-krc") || source.includes("spicy-lyrics-syllable")) {
+    if (source.includes("musicu-qrc") || source.includes("qrc") || source.includes("yrc") || source.includes("kugou-krc") || source === "lrclib-word" || source.includes("spicy-lyrics-syllable")) {
       return "karaoke";
     }
     if (source.includes("interpolated")) {

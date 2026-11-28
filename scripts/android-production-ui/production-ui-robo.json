@@ -1,0 +1,249 @@
+"roboscript": {"executionMode":{"strict":true,"notify":false},"postscript":{"terminate":true}}
+[
+  {
+    "eventType": "WAIT",
+    "delayTime": 7000
+  },
+  {
+    "eventType": "TAKE_SCREENSHOT",
+    "screenshotName": "01-first-screen"
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "text": "Skip"
+      }
+    ],
+    "optional": true
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescriptionRegex": "^Skip player tour$"
+      }
+    ],
+    "optional": true
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescriptionRegex": "^Open player menu$"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.RadioButton",
+        "contentDescriptionRegex": "^AMLL lyrics renderer(?:, selected)?$"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "TAKE_SCREENSHOT",
+    "screenshotName": "02-amll-option"
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.RadioButton",
+        "contentDescriptionRegex": "^Spicy Lyrics lyrics renderer(?:, selected)?$"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "TAKE_SCREENSHOT",
+    "screenshotName": "03-spicy-option"
+  },
+  {
+    "eventType": "ELEMENT_SCROLL_INTO_VIEW",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.ScrollView"
+      }
+    ],
+    "childElementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescriptionRegex": "^(?:.*,\\s*)?Settings(?:\\s*,.*)?$"
+      }
+    ]
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescriptionRegex": "^(?:.*,\\s*)?Settings(?:\\s*,.*)?$"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "ELEMENT_SCROLL_INTO_VIEW",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.ScrollView"
+      }
+    ],
+    "childElementDescriptors": [
+      {
+        "className": "android.widget.RadioButton",
+        "contentDescription": "Mobile-Only"
+      }
+    ]
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.RadioButton",
+        "contentDescription": "Mobile-Only"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "ASSERTION",
+    "contextDescriptor": {
+      "condition": "element_checked",
+      "elementDescriptors": [
+        {
+          "className": "android.widget.RadioButton",
+          "contentDescription": "Mobile-Only"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "ELEMENT_SCROLL_INTO_VIEW",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.ScrollView"
+      }
+    ],
+    "childElementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescription": "Advanced"
+      }
+    ]
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescription": "Advanced"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "ELEMENT_SCROLL_INTO_VIEW",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.ScrollView"
+      }
+    ],
+    "childElementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescription": "Save mobile API settings"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "ASSERTION",
+    "contextDescriptor": {
+      "condition": "element_present",
+      "elementDescriptors": [
+        {
+          "className": "android.widget.Button",
+          "contentDescription": "Save mobile API settings"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "TAKE_SCREENSHOT",
+    "screenshotName": "04-advanced"
+  },
+  {
+    "eventType": "PRESSED_BACK"
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescriptionRegex": "^Open player menu$"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "VIEW_CLICKED",
+    "elementDescriptors": [
+      {
+        "className": "android.widget.Button",
+        "contentDescriptionRegex": "^Close player menu$"
+      }
+    ]
+  },
+  {
+    "eventType": "WAIT",
+    "delayTime": 1800
+  },
+  {
+    "eventType": "TAKE_SCREENSHOT",
+    "screenshotName": "05-player-return"
+  }
+]

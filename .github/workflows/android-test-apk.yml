@@ -28,6 +28,9 @@ jobs:
   build-android-test-apk:
     name: Build Android test APK
     runs-on: ubuntu-24.04
+    env:
+      # A release build, as upstream's android-apk.yml makes (no dev client, no diagnostics).
+      KINESYNC_BUILD_KIND: release
     # Publishes the APK as a release (contents: write); the workflow default stays read.
     permissions:
       contents: write
@@ -82,6 +85,22 @@ jobs:
           sudo swapon /swap-build
           df -h /
           free -h
+
+      # The lyrics are drawn by the Rust renderer (native/lyrics-renderer). Gradle
+      # links its static library, built here for arm64-v8a with the toolchain
+      # upstream's android-apk.yml pins. No cache: it would use storage.
+      - name: Build the Rust lyrics renderer
+        run: |
+          set -euo pipefail
+          ndk_version=$(node -e 'const fs = require("fs"); const source = fs.readFileSync("ExpoLyrics/node_modules/react-native/gradle/libs.versions.toml", "utf8"); const match = source.match(/^ndkVersion\s*=\s*"([0-9.]+)"/m); if (!match) throw new Error("React Native NDK version not found"); process.stdout.write(match[1]);')
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [[ -z "${sdkmanager_bin}" ]]; then sdkmanager_bin="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"; fi
+          "${sdkmanager_bin}" --install "ndk;${ndk_version}" > /dev/null
+          export ANDROID_NDK_HOME="${sdk_root}/ndk/${ndk_version}"
+          rustup toolchain install 1.97.0 --profile minimal
+          cargo +1.97.0 install cargo-ndk --version 4.1.2 --locked
+          bash scripts/build-rust-lyrics-android.sh arm64-v8a
 
       - name: Unit tests and release build
         working-directory: ExpoLyrics/android

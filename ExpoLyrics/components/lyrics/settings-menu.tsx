@@ -5,13 +5,12 @@ import { BlurView } from "expo-blur";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { GestureHandlerRootView, ScrollView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ComponentProps, ReactNode } from "react";
 import { getLyricsTimingLabel } from "@/lib/lyrics-timing";
@@ -375,7 +374,7 @@ function StatusPanel({
         <Text style={styles.statusMetaText}>{timingLabel}</Text>
       </View>
 
-      {!mobileOnly && connectionStatus === "connected" && (
+      {__DEV__ && !mobileOnly && connectionStatus === "connected" && (
         <Text style={styles.statusBridgeTiming} numberOfLines={2}>
           Bridge pipeline {Math.max(0, bridgePipelineMs)} ms · forward bias{" "}
           {Math.max(0, bridgeForwardBiasMs)} ms · native extrap{" "}
@@ -424,7 +423,7 @@ export const SettingsMenu = memo(function SettingsMenu({
     [lyrics, lyricsSource],
   );
   const latencyMs = usePlaybackStore((state) => open ? Math.max(0, state.driftOffset) : 0);
-  const bridgeTiming = usePlaybackStore((state) => open ? state.bridgeTiming : EMPTY_TIMING);
+  const bridgeTiming = usePlaybackStore((state) => __DEV__ && open ? state.bridgeTiming : EMPTY_TIMING);
   // A picked source stays lit (it carries on to the next songs). On Auto,
   // the source in use is lit.
   const activeSource = useMemo(
@@ -468,14 +467,10 @@ export const SettingsMenu = memo(function SettingsMenu({
             closeScanner();
             bridgeClient.reconnectNow();
           })
-          .catch((error) => {
+          .catch(() => {
             if (!scannerSession.isCurrent(run)) return;
             scanHandled.current = false;
-            setScanError(
-              error instanceof Error
-                ? error.message
-                : "Could not save bridge settings.",
-            );
+            setScanError("Couldn’t save bridge settings. Try scanning again.");
           });
         return;
       }
@@ -576,7 +571,7 @@ export const SettingsMenu = memo(function SettingsMenu({
               contentContainerStyle={styles.scrollContent}
               showsVerticalScrollIndicator={false}
             >
-<MenuSection title="Lyrics renderer">
+<MenuSection title="Lyrics style">
                 {RENDERER_OPTIONS.map((option) => (
                   <RendererOption
                     key={option.id}
