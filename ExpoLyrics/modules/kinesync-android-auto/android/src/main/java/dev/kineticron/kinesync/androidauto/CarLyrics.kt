@@ -21,7 +21,12 @@ data class CarLine(
   val backgroundUnits: List<CarUnit> = emptyList(),
 )
 
-data class CarLyricsData(val trackId: String, val synced: Boolean, val lines: List<CarLine>) {
+/**
+ * The car's lyrics. `rust` is the same lines as the Rust renderer's track packet
+ * (the phone's prepareRustTrack JSON, sent while a car is connected), empty when
+ * there is none: the car then draws them itself (CanvasLyricsRenderer).
+ */
+data class CarLyricsData(val trackId: String, val synced: Boolean, val lines: List<CarLine>, val rust: String = "") {
   companion object {
     val EMPTY = CarLyricsData("", false, emptyList())
 
@@ -34,7 +39,7 @@ data class CarLyricsData(val trackId: String, val synced: Boolean, val lines: Li
         parsed.add(CarLine(line.optLong("s"), line.optLong("e"), line.optString("t"), line.optString("tr"), units(line.optJSONArray("u")),
           line.optString("b"), units(line.optJSONArray("bu"))))
       }
-      return CarLyricsData(root.optString("trackId"), root.optString("timing") == "synced", parsed)
+      return CarLyricsData(root.optString("trackId"), root.optString("timing") == "synced", parsed, root.optString("rust"))
     }
 
     private fun units(json: org.json.JSONArray?): List<CarUnit> {

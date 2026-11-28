@@ -11,7 +11,7 @@ import android.view.Surface
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
 
-/** Draws the lyrics on the car screen. The placeholder is CanvasLyricsRenderer; the Rust renderer will be another. */
+/** Draws the lyrics on the car screen: CarRustLyricsRenderer (Rust lines over CanvasLyricsRenderer's background and song row). */
 interface CarLyricsRenderer {
   /**
    * Draw one frame of `lyrics` at the song position `playback` gives for
@@ -36,6 +36,16 @@ interface CarLyricsRenderer {
   fun markLine(index: Int, nowMs: Long) {}
   /** Stop scrolling and follow the song again (after a jump). */
   fun follow() {}
+}
+
+/**
+ * Draws the lyric lines inside `rect`, the list's place under the song row,
+ * for CanvasLyricsRenderer (which draws the background and the song row).
+ * Returns whether it needs the next frame, or null when it cannot draw these
+ * lyrics: the canvas renderer then draws them itself.
+ */
+interface CarLyricsLayer {
+  fun draw(canvas: android.graphics.Canvas, rect: android.graphics.RectF, lyrics: CarLyricsData, playback: CarPlayback, nowMs: Long): Boolean?
 }
 
 /**

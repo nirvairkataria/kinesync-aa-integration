@@ -1,0 +1,256 @@
+package dev.kineticron.kinesync.androidauto
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.hardware.HardwareBuffer
+import android.media.Image
+import android.media.ImageReader
+import android.os.Build
+import android.os.SystemClock
+import android.text.TextPaint
+import android.util.Log
+import android.view.Surface
+import androidx.annotation.RequiresApi
+import dev.kineticron.rustlyrics.RustSurfaceRenderer
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * The car's lyric lines drawn by KineSync's Rust renderer, the phone's own:
+ * the same look, motion and glow, from the same track packet the phone
+ * prepares (CarLyricsData.rust).
+ *
+ * Rust draws into a buffer of its own (an ImageReader) the size of the list's
+ * place, and that frame is drawn onto the car screen over the background and
+ * song row (CanvasLyricsRenderer). Drawing straight onto the car's surface
+ * would put lines under Android Auto's buttons, since Rust fills its whole
+ * surface. Whenever Rust cannot draw (an older Android, no Rust packet, a
+ * failure), draw returns null and the canvas renderer draws the lines.
+ *
+ * Runs on the car's render thread. RustSurfaceRenderer hands each call to the
+ * Rust worker thread the phone's renderer uses, so the two never overlap.
+ */
+class CarRustLyrics(context: Context) : CarLyricsLayer {
+  private val rust = RustSurfaceRenderer(context.applicationContext)
+  private var reader: ImageReader? = null
+  private var readerWidth = 0
+  private var readerHeight = 0
+  private var image: Image? = null
+  private var frame: Bitmap? = null
+  private val framePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+  private val hintPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF.toInt() }
+
+  /** Logical units per pixel: the list reads like the phone in landscape (about this many logical units tall). */
+  private var scale = 1f
+  private var packet = ""
+  private var textScale = 0f
+  private var generation = 0L
+  private var sequence = 0L
+  private var sentPlayback: CarPlayback? = null
+  private var following = true
+  private var lastTouchMs = 0L
+  private var markedAtMs = 0L
+  private val rect = RectF()
+  /** Whether the last frame's lines were Rust's: touch goes to Rust then. */
+  @Volatile var drawing = false
+    private set
+
+  override fun draw(canvas: Canvas, rect: RectF, lyrics: CarLyricsData, playback: CarPlayback, nowMs: Long): Boolean? {
+    drawing = false
+    if (Build.VERSION.SDK_INT < 29 || rust.failed || lyrics.rust.isEmpty()) return null
+    val width = rect.width().toInt()
+    val height = rect.height().toInt()
+    if (width < 32 || height < 32) return null
+    this.rect.set(rect)
+    if (!prepare(width, height)) return null
+    if (!sendTrack(lyrics.rust)) return null
+    sendPlayback(playback, nowMs)
+    // Scrolled away: follow the song again after a few seconds without touch.
+    if (!following && nowMs - lastTouchMs > FOLLOW_AFTER_MS) {
+      rust.setFollowing(true)
+      following = true
+    }
+    rust.render(RustSurfaceRenderer.nowMs() + FRAME_AHEAD_MS)
+    if (rust.failed) return fail("render")
+    takeFrame()
+    val bitmap = frame ?: return true.also { drawing = true }
+    canvas.drawBitmap(bitmap, null, rect, framePaint)
+    drawHint(canvas, rect, nowMs)
+    drawing = true
+    return rust.animating || !following || nowMs - markedAtMs < MARK_MS
+  }
+
+  /** A buffer the list's size, with Rust drawing into it. A new size starts over. */
+  @RequiresApi(Build.VERSION_CODES.Q)
+  private fun prepare(width: Int, height: Int): Boolean {
+    if (reader != null && width == readerWidth && height == readerHeight) return true
+    releaseReader()
+    scale = max(1f, height / LOGICAL_HEIGHT)
+    val next = try {
+      ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3,
+        HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+    } catch (error: Exception) {
+      Log.w(TAG, "No buffer for the Rust renderer", error)
+      return fail("buffer") ?: false
+    }
+    reader = next
+    readerWidth = width
+    readerHeight = height
+    if (!rust.attach(next.surface, width, height, scale)) return fail("attach") ?: false
+    Log.i(TAG, "Rust renderer on the car screen: ${width}x$height at scale $scale")
+    packet = ""
+    sentPlayback = null
+    following = true
+    return true
+  }
+
+  /** The phone's packet, with the car's text size. A new packet is a new generation. */
+  private fun sendTrack(json: String): Boolean {
+    val size = CarLyricsState.textScale
+    if (json == packet && size == textScale) return true
+    val adjusted = try {
+      val root = JSONObject(json)
+      generation++
+      root.put("generation", generation)
+      root.optJSONObject("settings")?.let { it.put("font_scale", it.optDouble("font_scale", 1.0) * size) }
+      root.toString()
+    } catch (error: Exception) {
+      Log.w(TAG, "Bad Rust packet", error)
+      return false
+    }
+    if (!rust.setTrack(adjusted)) return fail("track") ?: false
+    packet = json
+    textScale = size
+    sentPlayback = null
+    following = true
+    return true
+  }
+
+  /** The song clock, in Rust's clock: the snapshot's position, at the moment it arrived. */
+  private fun sendPlayback(playback: CarPlayback, nowMs: Long) {
+    val previous = sentPlayback
+    if (previous === playback) return
+    val nativeMs = RustSurfaceRenderer.nowMs() - (SystemClock.elapsedRealtime() - playback.receivedAtMs)
+    // A seek (the position somewhere the clock did not run to) jumps instead of gliding.
+    val snap = previous == null || abs(playback.positionMs - previous.positionAt(playback.receivedAtMs)) > SNAP_MS
+    rust.setAnchor(generation, ++sequence, playback.positionMs.toDouble(), nativeMs, playback.playing, snap)
+    sentPlayback = playback
+  }
+
+  /** The newest frame Rust finished. The one before it is let go only once replaced. */
+  @RequiresApi(Build.VERSION_CODES.Q)
+  private fun takeFrame() {
+    val next = try { reader?.acquireLatestImage() } catch (_: Exception) { null } ?: return
+    val buffer = next.hardwareBuffer
+    val bitmap = buffer?.let { Bitmap.wrapHardwareBuffer(it, ColorSpace.get(ColorSpace.Named.SRGB)) }
+    buffer?.close()
+    if (bitmap == null) {
+      next.close()
+      return
+    }
+    image?.close()
+    image = next
+    frame = bitmap
+  }
+
+  /** After the first tap on a line: how to jump there (Rust has no line highlight to show it). */
+  private fun drawHint(canvas: Canvas, rect: RectF, nowMs: Long) {
+    if (nowMs - markedAtMs >= MARK_MS) return
+    hintPaint.textSize = rect.height() * 0.06f
+    val text = "Tap the line again to jump there"
+    canvas.drawText(text, rect.left + (rect.width() - hintPaint.measureText(text)) / 2f, rect.bottom - hintPaint.textSize * 0.8f, hintPaint)
+  }
+
+  fun scrollBy(fingerDy: Float, nowMs: Long) {
+    lastTouchMs = nowMs
+    if (following) { rust.setFollowing(false); following = false }
+    rust.scrollBy(-fingerDy / scale.toDouble())
+  }
+
+  fun fling(fingerVelocityY: Float, nowMs: Long) {
+    lastTouchMs = nowMs
+    if (rust.fling(-fingerVelocityY / scale / 1000.0)) following = true
+  }
+
+  fun lineAt(x: Float, y: Float): Int {
+    if (!rect.contains(x, y)) return -1
+    return rust.hitTest(((x - rect.left) / scale).toDouble(), ((y - rect.top) / scale).toDouble())
+  }
+
+  fun markLine(nowMs: Long) {
+    markedAtMs = nowMs
+    lastTouchMs = nowMs
+  }
+
+  fun follow() {
+    markedAtMs = 0L
+    rust.setFollowing(true)
+    following = true
+  }
+
+  private fun fail(what: String): Boolean? {
+    Log.w(TAG, "Rust renderer failed ($what): the car draws the lyrics itself")
+    releaseReader()
+    return null
+  }
+
+  private fun releaseReader() {
+    rust.detach()
+    frame = null
+    image?.close()
+    image = null
+    reader?.close()
+    reader = null
+    readerWidth = 0
+    readerHeight = 0
+  }
+
+  fun release() {
+    releaseReader()
+    packet = ""
+    drawing = false
+  }
+
+  private companion object {
+    const val TAG = "KineSyncAndroidAuto"
+    /** About a phone held sideways. */
+    const val LOGICAL_HEIGHT = 360f
+    const val FRAME_AHEAD_MS = 16.0
+    const val FOLLOW_AFTER_MS = 3000L
+    const val MARK_MS = 3000L
+    const val SNAP_MS = 1000L
+  }
+}
+
+/**
+ * The car screen's renderer: CanvasLyricsRenderer for the background, the
+ * song row and messages, with the lyric lines from the Rust renderer
+ * (CarRustLyrics), and the canvas lines whenever Rust cannot draw them.
+ */
+class CarRustLyricsRenderer(context: Context) : CarLyricsRenderer {
+  private val canvasRenderer = CanvasLyricsRenderer(context)
+  private val rust = CarRustLyrics(context).also { canvasRenderer.layer = it }
+
+  override fun draw(surface: Surface, width: Int, height: Int, area: Rect, lyrics: CarLyricsData, playback: CarPlayback, artwork: String, nowMs: Long) =
+    canvasRenderer.draw(surface, width, height, area, lyrics, playback, artwork, nowMs)
+
+  override fun frameIntervalMs() = canvasRenderer.frameIntervalMs()
+
+  override fun scrollBy(dy: Float, nowMs: Long) = if (rust.drawing) rust.scrollBy(dy, nowMs) else canvasRenderer.scrollBy(dy, nowMs)
+  override fun fling(velocityY: Float, nowMs: Long) = if (rust.drawing) rust.fling(velocityY, nowMs) else canvasRenderer.fling(velocityY, nowMs)
+  override fun lineAt(x: Float, y: Float) = if (rust.drawing) rust.lineAt(x, y) else canvasRenderer.lineAt(x, y)
+  override fun markLine(index: Int, nowMs: Long) = if (rust.drawing) rust.markLine(nowMs) else canvasRenderer.markLine(index, nowMs)
+  override fun follow() { rust.follow(); canvasRenderer.follow() }
+
+  override fun release() {
+    rust.release()
+    canvasRenderer.release()
+  }
+}

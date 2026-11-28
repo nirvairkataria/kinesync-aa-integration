@@ -10,6 +10,8 @@ import {
   makeAndroidAutoPlayback,
 } from '@/lib/android-auto-snapshot';
 import { installBackupTimers } from '@/lib/android-auto-timers';
+import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
+import { LANDSCAPE_FONT_SCALE } from '@/constants/player-layout';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type TransportEvent = {
@@ -126,6 +128,17 @@ function handleTransport(event: TransportEvent) {
   }
 }
 
+let rustGeneration = 0;
+/** The Rust renderer's track packet for the car (lib/rust-lyrics-preparation.ts), or '' when it cannot be made. */
+function carRustPacket(state: ReturnType<typeof usePlaybackStore.getState>, trackId: string) {
+  try {
+    return prepareRustTrack(trackId, ++rustGeneration, state.lyrics, state.lyricsStyle === 'amll' ? 'amll' : 'spicy',
+      LANDSCAPE_FONT_SCALE, true, state.showTranslatedText);
+  } catch {
+    return '';
+  }
+}
+
 function now() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
@@ -147,7 +160,12 @@ export function startAndroidAutoSync() {
     module.updatePlayback(JSON.stringify(snapshot));
   };
   const publishLyrics = () => {
-    module.updateLyrics(JSON.stringify(makeAndroidAutoLyrics(usePlaybackStore.getState())));
+    const state = usePlaybackStore.getState();
+    const lyrics = makeAndroidAutoLyrics(state);
+    // While a car is connected the car draws the lines with the Rust renderer,
+    // from the same track packet the phone's lyrics view prepares (sideways).
+    const rust = isAndroidAutoConnected() && lyrics.timing === 'synced' ? carRustPacket(state, lyrics.trackId) : '';
+    module.updateLyrics(JSON.stringify(rust ? { ...lyrics, rust } : lyrics));
   };
 
   let artwork: string | null = null;
@@ -162,21 +180,21 @@ export function startAndroidAutoSync() {
   // stays as it was. JS keeps running for the car while it is connected.
   if (module.consumeCarStart?.()) setTimeout(() => module.moveAppToBack?.(), 500);
 
+  useAndroidAutoStore.setState({ carConnected: module.isCarConnected() });
   // Lyrics first so the first playback snapshot already has its lines.
   publishLyrics();
   publishPlayback();
   publishArtwork();
-  useAndroidAutoStore.setState({ carConnected: module.isCarConnected() });
 
   const unsubscribeStore = usePlaybackStore.subscribe((next, previous) => {
-    if (androidAutoLyricsChanged(next, previous)) publishLyrics();
+    if (androidAutoLyricsChanged(next, previous) || next.lyricsStyle !== previous.lyricsStyle) publishLyrics();
     if (androidAutoPlaybackChanged(next, previous)) publishPlayback();
     if (next.currentTrack !== previous.currentTrack || next.connectionStatus !== previous.connectionStatus || next.playbackMode !== previous.playbackMode) publishArtwork();
   });
   const connection = module.addListener('onCarConnectionChange', ({ connected }) => {
     useAndroidAutoStore.setState({ carConnected: Boolean(connected) });
-    // Re-anchor native timing from the latest store state on (re)connect.
-    if (connected) publishPlayback();
+    // Re-send the lyrics (with the Rust packet now) and re-anchor native timing on (re)connect.
+    if (connected) { publishLyrics(); publishPlayback(); }
   });
   const transport = module.addListener('onTransportCommand', handleTransport);
 

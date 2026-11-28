@@ -54,9 +54,10 @@ class LyricsSession : Session() {
 }
 
 class LyricsScreen(carContext: CarContext) : Screen(carContext) {
-  // The placeholder renderer. KineSync's Rust renderer replaces it once its
-  // Android version is ready: it draws onto any Surface, as this one does.
-  private val surface = CarLyricsSurface(CanvasLyricsRenderer(carContext)).also {
+  // The lyric lines come from KineSync's Rust renderer (the phone's), over the
+  // background and song row the canvas renderer draws; the canvas draws the
+  // lines too whenever Rust cannot (CarRustLyrics).
+  private val surface = CarLyricsSurface(CarRustLyricsRenderer(carContext)).also {
     it.onLineDoubleTapped = ::jumpToLine
   }
   private val main = Handler(Looper.getMainLooper())

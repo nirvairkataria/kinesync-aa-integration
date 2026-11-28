@@ -27,10 +27,11 @@ internal class RustOwner(
   companion object {
     // Shared so an old owner retires before a rapid remount creates a new surface.
     private val thread = HandlerThread("kinesync-rust-lyrics", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
-    private val worker = Handler(thread.looper)
+    // Internal: this fork's RustSurfaceRenderer (Android Auto) shares the worker.
+    internal val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var fonts: Pair<ByteArray, ByteArray>? = null
-    private fun loadFonts(context: Context): Pair<ByteArray, ByteArray>? {
+    internal fun loadFonts(context: Context): Pair<ByteArray, ByteArray>? {
       fonts?.let { return it }
       return try {
         val a = context.applicationContext.assets

@@ -114,6 +114,9 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
   private var drawnLeft = 0f
   private var drawnRight = 0f
   private val headerRect = RectF()
+  private val listRect = RectF()
+  /** Draws the lyric lines instead of this renderer, when set and able (see CarLyricsLayer). */
+  var layer: CarLyricsLayer? = null
   /** Where each line should be, reused between frames. */
   private var targetsBuffer = FloatArray(0)
 
@@ -198,6 +201,18 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
       val layout = cached(message, messagePaint, textWidth, 3)
       drawLayout(canvas, layout, left, (listTop + listBottom) / 2f - layout.height / 2f)
       return moving
+    }
+
+    // Another renderer can draw the lyric lines in the list's place (CarRustLyrics:
+    // the phone's Rust renderer), over this background and song row.
+    layer?.let { lyricsLayer ->
+      listRect.set(area.left.toFloat(), listTop, area.right.toFloat(), listBottom)
+      val again = lyricsLayer.draw(canvas, listRect, lyrics, playback, nowMs)
+      if (again != null) {
+        blocks = emptyList()
+        builtFor = null
+        return moving || again
+      }
     }
 
     rebuild(lyrics, textWidth, big)

@@ -131,7 +131,16 @@ assert.match(read('modules/kinesync-android-auto/android/src/main/res/xml/kinesy
 const kotlin = (file) => read(`modules/kinesync-android-auto/android/src/main/java/dev/kineticron/kinesync/androidauto/${file}`);
 assert.match(kotlin('KineSyncCarAppService.kt'), /HostValidator\.ALLOW_ALL_HOSTS_VALIDATOR/, 'the Desktop Head Unit and any car');
 assert.match(kotlin('KineSyncCarAppService.kt'), /getCarService\(AppManager::class\.java\)\.setSurfaceCallback\(surface\)/);
-assert.match(kotlin('KineSyncCarAppService.kt'), /CarLyricsSurface\(CanvasLyricsRenderer\(carContext\)\)/, 'the placeholder renderer, behind CarLyricsRenderer');
+assert.match(kotlin('KineSyncCarAppService.kt'), /CarLyricsSurface\(CarRustLyricsRenderer\(carContext\)\)/, 'the car draws its lines with Rust, behind CarLyricsRenderer');
+// Rust's lines: the phone's packet, drawn in the list's place over the canvas background and song row, with the canvas lines as the fallback.
+assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation project\(':kinesync-rust-lyrics'\)/);
+assert.match(kotlin('CanvasLyricsRenderer.kt'), /val again = lyricsLayer\.draw\(canvas, listRect, lyrics, playback, nowMs\)\s+if \(again != null\)/, 'the canvas draws the lines when Rust cannot');
+assert.match(kotlin('CarRustLyrics.kt'), /if \(Build\.VERSION\.SDK_INT < 29 \|\| rust\.failed \|\| lyrics\.rust\.isEmpty\(\)\) return null/);
+assert.match(kotlin('CarRustLyrics.kt'), /Bitmap\.wrapHardwareBuffer\(/, 'the Rust frame is drawn onto the car screen');
+const rustSurface = read('modules/kinesync-rust-lyrics/android/src/main/java/dev/kineticron/rustlyrics/RustSurfaceRenderer.kt');
+assert.match(rustSurface, /RustOwner\.worker\.post/, 'car Rust calls run on the phone renderer\'s worker thread, never at the same time');
+assert.match(read('lib/android-auto.ts'), /isAndroidAutoConnected\(\) && lyrics\.timing === 'synced' \? carRustPacket\(state, lyrics\.trackId\) : ''/, 'the Rust packet is prepared only while a car is connected');
+assert.match(read('lib/android-auto.ts'), /if \(connected\) \{ publishLyrics\(\); publishPlayback\(\); \}/);
 assert.match(kotlin('CarLyricsSurface.kt'), /if \(again\) scheduleFrame\(\)/, 'frames only while needed');
 assert.match(kotlin('CarLyricsSurface.kt'), /HandlerThread\("KineSyncCarRender", Process\.THREAD_PRIORITY_DISPLAY\)/, 'car frames draw on their own thread, not the main thread the phone app uses');
 // Touch handlers are optional overrides, so the compiler does not notice one going missing.

@@ -25,6 +25,12 @@ class CarLyricsTest {
     assertEquals("", lyrics.lines[0].background)
   }
 
+  @Test fun carriesTheRustPacketWhenSent() {
+    val withRust = CarLyricsData.parse("""{"trackId":"t","timing":"synced","lines":[],"rust":"{\"generation\":1}"}""")
+    assertEquals("{\"generation\":1}", withRust.rust)
+    assertEquals("", CarLyricsData.parse("""{"trackId":"t","timing":"synced","lines":[]}""").rust)
+  }
+
   @Test fun theActiveLineIsTheLastStarted() {
     val lines = CarLyricsData.parse(lyricsJson).lines
     assertEquals(-1, CarLyricsTiming.activeLine(lines, 500))

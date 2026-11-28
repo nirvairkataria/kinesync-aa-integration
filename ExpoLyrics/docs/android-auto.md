@@ -88,13 +88,20 @@ Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSO
 - `CarLyricsSurface` takes the screen Android Auto gives it and runs the frames:
   every display frame while the song plays and the screen shows, one frame
   when something changes otherwise. The clock runs natively between snapshots.
-- `CarLyricsRenderer` draws. `CanvasLyricsRenderer` is a placeholder in plain
-  Android drawing that comes close to the phone's look, with `CarArtwork` for
-  the blurred cover, the phone's SF Pro Display font from `assets/fonts`, and
-  `SpicyMotion`, a port of the phone's Spicy word and dot motion (the same
-  curves, springs and constants as `components/lyrics/native/`). KineSync's Rust renderer draws onto any Android `Surface`,
-  so once its Android version is ready it replaces the placeholder as another
-  `CarLyricsRenderer`, and nothing else changes.
+- `CarLyricsRenderer` draws. `CarRustLyricsRenderer` draws the lyric lines
+  with KineSync's Rust renderer, the phone's own, from the same track packet
+  the phone prepares (`prepareRustTrack`, sent with the lyrics while a car is
+  connected). Rust draws into a buffer the size of the list's place
+  (`CarRustLyrics`), and that frame goes onto the car screen over the blurred
+  cover and song row that `CanvasLyricsRenderer` draws, so no line ends up
+  under Android Auto's buttons. Its calls run on the phone renderer's Rust
+  thread (`RustSurfaceRenderer` in `kinesync-rust-lyrics`), never at the same
+  time. When Rust cannot draw (Android before 10, a failure),
+  `CanvasLyricsRenderer` draws the lines itself, in plain Android drawing with
+  `SpicyMotion`, a port of the phone's Spicy word and dot motion.
+- Touch on Rust's lines: a swipe scrolls them, and Rust follows the song again
+  after a fling near the playing line or a few seconds after the last touch.
+  The first tap on a line shows how to jump there, and a second tap jumps.
 
 ### In the background
 

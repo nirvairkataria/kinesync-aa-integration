@@ -63,7 +63,9 @@ app. Leave it out of pull requests to Kineticron/KineSync:
 `ExpoLyrics/docs/android-auto.md`, their hooks in `ExpoLyrics/app/(tabs)/index.tsx`,
 `ExpoLyrics/providers/bridge-provider.tsx` and
 `ExpoLyrics/components/lyrics/spotify-native-detector.tsx`, the
-`test:android-auto` script and the unit-test task in
+`test:android-auto` script, the car's Rust lines (`RustSurfaceRenderer.kt` in
+`ExpoLyrics/modules/kinesync-rust-lyrics/android/`, and `RustOwner`'s worker
+and font loader made `internal` for it), and the unit-test task in
 `.github/workflows/android-development-build.yml`.
 
 ## Local Android build

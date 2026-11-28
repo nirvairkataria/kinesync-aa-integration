@@ -30,6 +30,8 @@ dependencies {
   // HeadlessJsTaskContext keeps KineSync's JS timers running while Android Auto
   // is connected and the phone UI is in the background.
   implementation 'com.facebook.react:react-android'
+  // KineSync's Rust lyrics renderer (the phone's), for the car's lyric lines (CarRustLyrics).
+  implementation project(':kinesync-rust-lyrics')
 
   testImplementation 'junit:junit:4.13.2'
   // Android's org.json is a stub in local unit tests.
