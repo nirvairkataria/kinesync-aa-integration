@@ -70,6 +70,11 @@ function Run($exe, [string[]]$arguments) {
 function Build-RustRenderer {
   $rustToolchain = '1.97.0'
   $cargoNdk = '4.1.2'
+  # Installed after this terminal opened: PATH does not have it yet, so look where rustup installs.
+  $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+  if (-not (Get-Command rustup -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $cargoBin 'rustup.exe'))) {
+    $env:Path = "$cargoBin;$env:Path"
+  }
   if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
     Fail 'Rust is not installed. Install it from https://rustup.rs (choose the default install; it asks for the Visual Studio C++ build tools), then open a new terminal.'
   }
