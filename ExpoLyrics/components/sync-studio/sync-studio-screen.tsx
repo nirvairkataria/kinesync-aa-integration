@@ -2,8 +2,9 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { File } from 'expo-file-system';
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- most of this screen's controls sit in RN Modals, which lie outside the gesture-handler root
-import { Alert, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- this screen's own buttons predate the rule; its Modals are GestureModals, so gesture-handler buttons work in them too
+import { Alert, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { GestureModal } from '@/components/ui/gesture-modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeAmllLyricsView } from '@/components/lyrics/native-amll-lyrics-view';
 import { NativeSpicyLyricsView } from '@/components/lyrics/native-spicy-lyrics-view';
@@ -543,7 +544,7 @@ function LeadInModal({ open, value, onClose, onChange }: { open: boolean; value:
     onChange(next);
   }, [onChange, steps]);
   const fraction = draft / LEAD_IN_MAX_MS;
-  return <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
+  return <GestureModal visible={open} transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Lead-in: {(draft / 1000).toFixed(2)} s</Text>
@@ -572,7 +573,7 @@ function LeadInModal({ open, value, onClose, onChange }: { open: boolean; value:
         <Button style={styles.primary} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
       </Pressable>
     </Pressable>
-  </Modal>;
+  </GestureModal>;
 }
 
 function Header({ title, subtitle, onBack, actions }: { title: string; subtitle?: string; onBack: () => void; actions?: React.ReactNode }) {
@@ -635,7 +636,7 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
   /** "Add below…" opens its three choices in place. */
   const [adding, setAdding] = useState(false);
   useEffect(() => { setAdding(false); }, [index]);
-  return <Modal visible={row != null} transparent animationType="fade" onRequestClose={onClose}>
+  return <GestureModal visible={row != null} transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       {row && index != null ? <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle} numberOfLines={2}>{instrumental ? '♪ Instrumental' : lineText(row)}</Text>
@@ -669,7 +670,7 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
         <MenuItem icon="trash-outline" label="Delete line" danger onPress={act(() => apply((p) => deleteLine(p, index)))} />
       </Pressable> : null}
     </Pressable>
-  </Modal>;
+  </GestureModal>;
 }
 
 const WORD_NUDGE_MS = 250;
@@ -783,7 +784,7 @@ function WordTimingModal({ index, project, apply, onClose }: {
   // Hear exactly the picked words: an open end runs to the next word's start, or the line's end.
   const endOf = (i: number) => row.words[i].end ?? row.words[i + 1]?.start ?? row.end ?? (row.words[i].start ?? 0) + 1000;
   const latest = picked.filter((i) => row.words[i].start != null).map(endOf).sort((a, b) => b - a)[0] ?? null;
-  return <Modal visible transparent animationType="fade" onRequestClose={done}>
+  return <GestureModal visible transparent animationType="fade" onRequestClose={done}>
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} onPress={done} accessibilityLabel="Close" />
       <View style={styles.sheet}>
@@ -851,7 +852,7 @@ function WordTimingModal({ index, project, apply, onClose }: {
         </View>
       </View>
     </KeyboardAvoidingView>
-  </Modal>;
+  </GestureModal>;
 }
 
 /**
@@ -891,7 +892,7 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
     const word = groups[g];
     setCaret(Math.max(1, characters(row.words[word.from].text).length));
   };
-  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+  return <GestureModal visible transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Split syllables</Text>
@@ -963,7 +964,7 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
         </View>
       </Pressable>
     </Pressable>
-  </Modal>;
+  </GestureModal>;
 }
 
 /** Lines stage → "Adjust timing": type or nudge the line's start and end, and hear just that line. */
@@ -975,7 +976,7 @@ function LineTimingModal({ index, project, apply, onClose }: {
   const start = rowStart(row);
   const end = row.end ?? row.words.at(-1)?.end ?? null;
   const wordSynced = row.words.some((word) => word.start != null);
-  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+  return <GestureModal visible transparent animationType="fade" onRequestClose={onClose}>
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
       <View style={styles.sheet}>
@@ -994,7 +995,7 @@ function LineTimingModal({ index, project, apply, onClose }: {
         </View>
       </View>
     </KeyboardAvoidingView>
-  </Modal>;
+  </GestureModal>;
 }
 
 /** Pick a run of words on a main line (tap the first and the last) and move them to an ad-lib. */
@@ -1012,7 +1013,7 @@ function AdLibPicker({ index, project, onClose, onConfirm, onAllBracketed }: {
   const all = range != null && range.to - range.from + 1 >= row.words.length;
   // Lines elsewhere in the song with bracketed parts (dry run).
   const songWide = extractAllBracketed(project).lines;
-  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+  return <GestureModal visible transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Which words are the ad-lib?</Text>
@@ -1039,7 +1040,7 @@ function AdLibPicker({ index, project, onClose, onConfirm, onAllBracketed }: {
         </View>
       </Pressable>
     </Pressable>
-  </Modal>;
+  </GestureModal>;
 }
 
 type SimilarKind = 'timing' | 'splits';
@@ -1087,7 +1088,7 @@ function ScriptModal({ index, project, apply, onClose, onDone }: {
       Alert.alert('Script not changed', error instanceof Error ? error.message : String(error));
     }
   };
-  return <Modal visible transparent animationType="fade" onRequestClose={busy ? undefined : onClose}>
+  return <GestureModal visible transparent animationType="fade" onRequestClose={busy ? undefined : onClose}>
     <Pressable style={styles.backdrop} onPress={busy ? undefined : onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Hindi / English script</Text>
@@ -1113,7 +1114,7 @@ function ScriptModal({ index, project, apply, onClose, onDone }: {
         </View>
       </Pressable>
     </Pressable>
-  </Modal>;
+  </GestureModal>;
 }
 
 function SimilarLinesModal({ request, project, onClose, onConfirm, onPickInList }: {
@@ -1155,7 +1156,7 @@ function SimilarLinesModal({ request, project, onClose, onConfirm, onPickInList 
     check: 'Include lines already split differently',
     allOwn: 'the other matches are split differently. Tick the box to replace their splits',
   };
-  return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+  return <GestureModal visible transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>{copy.title}</Text>
@@ -1178,7 +1179,7 @@ function SimilarLinesModal({ request, project, onClose, onConfirm, onPickInList 
         </View>
       </Pressable>
     </Pressable>
-  </Modal>;
+  </GestureModal>;
 }
 
 function MenuItem({ icon, label, onPress, danger }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; danger?: boolean }) {
@@ -1192,7 +1193,7 @@ function TextEditModal({ edit, onClose, onSave }: { edit: { value: string; inser
   const [value, setValue] = useState('');
   useEffect(() => { setValue(edit?.value ?? ''); }, [edit]);
   // The sheet sits at the top so the keyboard never covers what is being typed.
-  return <Modal visible={edit != null} transparent animationType="fade" onRequestClose={onClose}>
+  return <GestureModal visible={edit != null} transparent animationType="fade" onRequestClose={onClose}>
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.sheet}>
         <Text style={styles.sheetTitle}>{edit?.insert === 'adlib' ? 'New ad-lib' : edit?.insert ? 'New line' : 'Edit line'}</Text>
@@ -1205,7 +1206,7 @@ function TextEditModal({ edit, onClose, onSave }: { edit: { value: string; inser
         </View>
       </View>
     </KeyboardAvoidingView>
-  </Modal>;
+  </GestureModal>;
 }
 
 function Stepper({ label, value, onChange, step, min, max, format }: {
@@ -1226,7 +1227,7 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
   settings: ReturnType<typeof useSyncStudio>['settings']; onSettings: ReturnType<typeof useSyncStudio>['updateSettings'];
   onProject: (patch: Partial<StudioProject>) => void; onShift: (delta: number) => void;
 }) {
-  return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+  return <GestureModal visible={open} transparent animationType="slide" onRequestClose={onClose}>
     <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView style={styles.settingsSheet} contentContainerStyle={styles.settingsContent} keyboardShouldPersistTaps="handled">
         <Text style={styles.sheetTitle}>Sync settings</Text>
@@ -1258,7 +1259,7 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
         <Button style={styles.primary} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
       </ScrollView>
     </KeyboardAvoidingView>
-  </Modal>;
+  </GestureModal>;
 }
 
 const styles = StyleSheet.create({

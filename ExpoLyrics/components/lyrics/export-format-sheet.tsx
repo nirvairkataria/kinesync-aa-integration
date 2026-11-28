@@ -1,7 +1,8 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useEffect, useState } from 'react';
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- the sheet's buttons sit in an RN Modal, outside the gesture-handler root
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- this screen's own buttons predate the rule; its Modals are GestureModals, so gesture-handler buttons work in them too
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { GestureModal } from '@/components/ui/gesture-modal';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import type { LyricsFileFormat } from '@/lib/lyrics-file-export';
@@ -52,7 +53,7 @@ export function ExportFormatSheet({ visible, onClose, onExport, busy = false }: 
     onExport(format);
   };
 
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={busy ? undefined : onClose}>
+  return <GestureModal visible={visible} transparent animationType="fade" onRequestClose={busy ? undefined : onClose}>
     <Pressable style={styles.backdrop} onPress={busy ? undefined : onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.title}>Export lyrics</Text>
@@ -74,7 +75,7 @@ export function ExportFormatSheet({ visible, onClose, onExport, busy = false }: 
         </View>
       </Pressable>
     </Pressable>
-  </Modal>;
+  </GestureModal>;
 }
 
 const styles = StyleSheet.create({
