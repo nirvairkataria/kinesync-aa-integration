@@ -196,9 +196,20 @@ Say "Node $(node --version), SDK $env:ANDROID_HOME, Java $env:JAVA_HOME"
 if (-not $NoPull) {
   Step 'Getting the latest code'
   Push-Location $repo
+  $scriptBefore = (Get-FileHash $PSCommandPath).Hash
   & git pull --ff-only
   if ($LASTEXITCODE -ne 0) { Say 'git pull failed (local changes?), building what is checked out.' Yellow }
   Pop-Location
+  # This window still runs the script as it was before the pull: if the pull
+  # changed it, start the new one (without pulling again) and stop this one.
+  if ((Get-FileHash $PSCommandPath).Hash -ne $scriptBefore) {
+    Say 'The build script itself was updated: running the new version.' Yellow
+    $script:log.Close()
+    $again = @{ NoPull = $true }
+    foreach ($name in $PSBoundParameters.Keys) { if ($name -ne 'NoPull') { $again[$name] = $PSBoundParameters[$name] } }
+    & $PSCommandPath @again
+    exit $LASTEXITCODE
+  }
 }
 
 Push-Location $app
