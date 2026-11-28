@@ -114,24 +114,18 @@ class KineSyncRustLyricsView(context: Context, appContext: AppContext) : ExpoVie
           dragging = true; takeOwnership()
           parent?.requestDisallowInterceptTouchEvent(true)
         }
-        if (dragging) {
-          val dy = ev.y - lastY
-          owner?.scrollBy(-dy / density.toDouble()); markDirty(); lifecycle()
-        }
+        // The drag itself comes from JS (this fork: rust-lyrics-view.tsx), which
+        // gets every move; this view did not, and the lyrics never scrolled.
         lastY = ev.y
       }
       MotionEvent.ACTION_UP -> {
         velocity?.addMovement(ev)
         touchActive = false
-        if (dragging) {
-          velocity?.computeCurrentVelocity(1000, maxFling)
-          fling(-(velocity?.yVelocity ?: 0f) / density.toDouble() / 1000.0)
-        }
+        // The release fling comes from JS too.
         velocity?.recycle(); velocity = null; dragging = false
       }
       MotionEvent.ACTION_CANCEL -> {
         touchActive = false
-        if (dragging) fling(0.0)
         velocity?.recycle(); velocity = null; dragging = false
       }
     }

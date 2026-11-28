@@ -93,6 +93,11 @@ next merge:
   override in upstream's `lib/optimistic-playback.ts`, and
   `SpotifyAppTracker` is the player's playback source (its ref), so the
   player's own handlers stay as upstream has them.
+- Rust lyrics drag on Android: the drag and its release fling go from JS
+  (`components/lyrics/rust/rust-lyrics-view.tsx`) to the native view, which
+  no longer scrolls from its own touch stream
+  (`KineSyncRustLyricsView.kt`). The native view did not get the moves on a
+  phone, so the lyrics never scrolled. Drop this if upstream fixes it.
 - A few upstream checks were adapted to this fork's features (share screen,
   Android Auto, vault sync, the Chinese translation filter). Each change says
   why in a comment.

@@ -153,8 +153,10 @@ export const RustLyricsView = memo(function RustLyricsView({ active, previewPosi
   const gesture = useMemo(() => createRustLyricsGesture({
     hitTest: (y, x) => native.current ? native.current.hitTest(x, y) : Promise.resolve(-1),
     // UIKit pan recognizer drives drag/fling directly on the native owner.
-    scrollBy: () => {},
-    fling: () => {},
+    // Android (this fork): the native view did not get the drag's moves, so
+    // the lyrics never scrolled. JS has every move: it drives the drag there.
+    scrollBy: dy => { if (Platform.OS === 'android') send(view => view.scrollBy(dy)); },
+    fling: velocity => { if (Platform.OS === 'android') send(view => view.fling(velocity)); },
     setFollowing: setFollow,
     tapEnabled: () => latest.current.tapToSeekEnabled,
     shouldRevealTap: pageY => latest.current.shouldRevealTap?.(pageY) ?? false,
@@ -174,7 +176,7 @@ export const RustLyricsView = memo(function RustLyricsView({ active, previewPosi
     onLineLongPress: index => { const line = latest.current.lyrics[index]; if (line) latest.current.onLineLongPress?.(line); },
     onAutoFollowChange: enabled => latest.current.onAutoFollowChange?.(enabled),
     onUserInteraction: () => latest.current.onUserInteraction?.(),
-  }), [setFollow]);
+  }), [send, setFollow]);
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
