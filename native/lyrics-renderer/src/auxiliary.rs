@@ -1508,6 +1508,7 @@ mod tests {
                 style: Style::Spicy,
                 font_scale: 1.0,
                 landscape: false,
+                compact: false,
             },
             1.0,
             true,
@@ -1606,6 +1607,7 @@ mod tests {
             style: Style::Spicy,
             font_scale: 1.0,
             landscape: false,
+            compact: false,
         };
         let p = Policy::voice(&settings, 2.0, true, 50.0, 300.0);
         assert!((p.size - 28.0).abs() < 0.0001);
@@ -1714,6 +1716,7 @@ mod tests {
             style: Style::Spicy,
             font_scale: 1.0,
             landscape: false,
+            compact: false,
         };
         let fixture = data();
         let (mut track, fixture_time, _) = track(&fixture["packets"][0], true);
@@ -1947,6 +1950,7 @@ mod tests {
             style: Style::Spicy,
             font_scale: 1.0,
             landscape: false,
+            compact: false,
         };
         let fixture = data();
         let (track, _, _) = track(&fixture["packets"][0], true);
@@ -1985,6 +1989,7 @@ mod tests {
             style: Style::Spicy,
             font_scale: 1.0,
             landscape: false,
+            compact: false,
         };
         let fixture = data();
         let (track, time, _) = track(&fixture["packets"][0], true);
@@ -2049,6 +2054,7 @@ mod tests {
                 style: Style::Spicy,
                 font_scale: 1.0,
                 landscape: false,
+                compact: false,
             },
             1.0,
             true,
@@ -2134,6 +2140,7 @@ mod tests {
             style: Style::Amll,
             font_scale: 1.0,
             landscape: false,
+            compact: false,
         };
         let p = Policy::voice(&settings, 1.0, true, 36.0, 300.0);
         let t = Translation::prepare(
@@ -2185,6 +2192,7 @@ mod tests {
             style: Style::Spicy,
             font_scale: 1.0,
             landscape: false,
+            compact: false,
         };
         let p = Policy::voice(&settings, 1.0, false, 33.6, 250.0);
         let mut t = Translation::prepare(

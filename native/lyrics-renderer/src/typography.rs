@@ -27,6 +27,10 @@ pub struct Settings {
     pub style: Style,
     pub font_scale: f32,
     pub landscape: bool,
+    /// This fork's Android Auto car screen: lines use the whole width and sit
+    /// closer together (the phone's spacing is made for a tall portrait screen).
+    #[serde(default)]
+    pub compact: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -324,13 +328,17 @@ impl Settings {
         } else {
             (if self.landscape { 32.0 } else { 36.0 }) * 1.2 * self.font_scale
         };
-        let padding = if spicy {
+        let padding = if self.compact {
+            14.0
+        } else if spicy {
             if self.landscape { 14.0 } else { 28.0 }
         } else {
             (if self.landscape { 28.0 } else { 22.0 }) + if w <= 500.0 { 20.0 } else { font }
         };
         let lane = (w - 2.0 * padding).max(1.0)
-            * if spicy {
+            * if self.compact {
+                1.0
+            } else if spicy {
                 if self.landscape { 0.9 } else { 0.88 }
             } else {
                 1.0
@@ -359,7 +367,13 @@ impl Settings {
             lane_width: lane * dpr,
             text_width: text.max(1.0) * dpr,
             x: x * dpr,
-            row_padding: if spicy { 12.0 * dpr } else { font * 0.4 * dpr },
+            row_padding: if self.compact {
+                font * 0.12 * dpr
+            } else if spicy {
+                12.0 * dpr
+            } else {
+                font * 0.4 * dpr
+            },
             right,
         }
     }
@@ -725,6 +739,7 @@ mod tests {
                     style,
                     font_scale: 1.0,
                     landscape,
+                    compact: false,
                 };
                 let w = if landscape { 844 } else { 390 };
                 let a = s.geometry(w, 1.0, &v);
@@ -745,11 +760,35 @@ mod tests {
             style: Style::Amll,
             font_scale: 1.0,
             landscape: false,
+            compact: false,
         };
         let g = s.geometry(390, 1.0, &v);
         assert!((g.text_width - (g.lane_width * 0.85 - g.font_size * 0.2)).abs() < 0.001);
         v.opposite = true;
         assert!(s.geometry(390, 1.0, &v).right);
+    }
+
+    /// This fork's car layout: lines across the whole width, left aligned,
+    /// closer together. The phone's packets (no `compact`) are unchanged.
+    #[test]
+    fn compact_car_layout_uses_the_width_and_tight_rows() {
+        let v = voice("a");
+        for style in [Style::Spicy, Style::Amll] {
+            let phone: Settings = serde_json::from_value(
+                serde_json::json!({"style": style, "font_scale": 1.0, "landscape": false}),
+            )
+            .unwrap();
+            assert!(!phone.compact);
+            let car = Settings {
+                compact: true,
+                ..phone.clone()
+            };
+            let g = car.geometry(800, 2.0, &v);
+            assert!((g.lane_width - (800.0 - 2.0 * 14.0 * 2.0)).abs() < 0.001);
+            assert!((g.x - 14.0 * 2.0).abs() < 0.001);
+            assert!(!g.right);
+            assert!(g.row_padding < phone.geometry(800, 2.0, &v).row_padding);
+        }
     }
 }
 

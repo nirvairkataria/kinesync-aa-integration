@@ -127,7 +127,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     } finally {
       surface.unlockCanvasAndPost(canvas)
     }
-    return again || playback.playing
+    // A message screen has nothing moving now the background is still: no frames while playing.
+    return again || (playback.playing && !messageScreen)
   }
 
   /** Returns true while something is still moving. */

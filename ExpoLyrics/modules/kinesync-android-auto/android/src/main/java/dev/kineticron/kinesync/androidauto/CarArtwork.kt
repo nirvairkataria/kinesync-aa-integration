@@ -19,10 +19,8 @@ import android.util.Log
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * The cover art behind the car's lyrics, as KineSync's phone screen has it:
@@ -78,37 +76,31 @@ class CarArtwork(private val onLoaded: () -> Unit) {
   fun fading(nowMs: Long) = nowMs - changedAtMs < FADE_MS
 
   /**
-   * Fill the screen: the blurred cover, turning with `clockMs` (time that
-   * runs while the song plays), under a dark shade.
+   * Fill the screen: the blurred cover, still, under a dark shade. It used to
+   * turn and drift slowly, which cost two large bitmap draws a frame and showed
+   * its edges in the corners now and then; on the car screen a still one is
+   * enough. `clockMs` is no longer used.
    */
+  @Suppress("UNUSED_PARAMETER")
   fun drawBackground(canvas: Canvas, width: Int, height: Int, clockMs: Double, nowMs: Long) {
     canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), base)
     val fade = ((nowMs - changedAtMs).toFloat() / FADE_MS).coerceIn(0f, 1f)
-    previous?.takeIf { fade < 1f }?.let { drawBlurred(canvas, it.blurred, width, height, clockMs, 1f - fade) }
-    current?.let { drawBlurred(canvas, it.blurred, width, height, clockMs, fade) }
+    previous?.takeIf { fade < 1f }?.let { drawBlurred(canvas, it.blurred, width, height, 1f - fade) }
+    current?.let { drawBlurred(canvas, it.blurred, width, height, fade) }
     if (fade >= 1f) previous = null
     canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shade)
   }
 
-  /** Two copies of the blurred cover, turning opposite ways and drifting: a slowly moving wash of its colours. */
-  private fun drawBlurred(canvas: Canvas, bitmap: Bitmap, width: Int, height: Int, clockMs: Double, alpha: Float) {
+  /** The blurred cover, scaled to cover the screen (a little larger, so its soft edges stay outside). */
+  private fun drawBlurred(canvas: Canvas, bitmap: Bitmap, width: Int, height: Int, alpha: Float) {
     if (alpha <= 0f) return
-    val seconds = clockMs / 1000.0
-    val cover = max(width, height).toFloat() / bitmap.width
-    val cx = width / 2f
-    val cy = height / 2f
-    fun layer(scale: Float, degrees: Float, dx: Float, dy: Float, opacity: Float) {
-      matrix.reset()
-      matrix.postTranslate(-bitmap.width / 2f, -bitmap.height / 2f)
-      matrix.postScale(cover * scale, cover * scale)
-      matrix.postRotate(degrees)
-      matrix.postTranslate(cx + dx, cy + dy)
-      backgroundPaint.alpha = (255 * opacity * alpha).toInt().coerceIn(0, 255)
-      canvas.drawBitmap(bitmap, matrix, backgroundPaint)
-    }
-    val turn = (seconds * 7.0 % 360.0).toFloat()
-    layer(1.9f, turn, 0f, 0f, 1f)
-    layer(1.4f, -turn * 1.4f + 120f, (sin(seconds * 0.21) * width * 0.18).toFloat(), (cos(seconds * 0.17) * height * 0.2).toFloat(), 0.65f)
+    val scale = max(width, height).toFloat() / bitmap.width * 1.15f
+    matrix.reset()
+    matrix.postTranslate(-bitmap.width / 2f, -bitmap.height / 2f)
+    matrix.postScale(scale, scale)
+    matrix.postTranslate(width / 2f, height / 2f)
+    backgroundPaint.alpha = (255 * alpha).toInt().coerceIn(0, 255)
+    canvas.drawBitmap(bitmap, matrix, backgroundPaint)
   }
 
   /** The sharp cover in `rect`, with rounded corners, for the song heading. Returns false with no cover. */

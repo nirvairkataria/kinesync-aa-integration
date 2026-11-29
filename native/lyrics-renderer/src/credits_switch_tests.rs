@@ -380,6 +380,7 @@ fn credits_switch_rejects_unrelated_rows_and_handles_empty_layouts() {
         let settings = crate::typography::Settings {
             style: Style::Amll,
             landscape: false,
+            compact: false,
             font_scale: 1.0,
         };
         let mut next =

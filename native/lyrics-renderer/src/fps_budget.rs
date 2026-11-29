@@ -184,6 +184,7 @@ fn settings(style: Style, extent: Extent) -> Settings {
         style,
         font_scale: 1.0,
         landscape: extent.landscape,
+        compact: false,
     }
 }
 

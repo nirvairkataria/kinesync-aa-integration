@@ -135,7 +135,19 @@ assert.match(kotlin('KineSyncCarAppService.kt'), /CarLyricsSurface\(CarRustLyric
 // Rust's lines: the phone's packet, drawn in the list's place over the canvas background and song row, with the canvas lines as the fallback.
 assert.match(read('modules/kinesync-android-auto/android/build.gradle'), /implementation project\(':kinesync-rust-lyrics'\)/);
 assert.match(kotlin('CanvasLyricsRenderer.kt'), /val again = lyricsLayer\.draw\(canvas, listRect, lyrics, playback, nowMs\)\s+if \(again != null\)/, 'the canvas draws the lines when Rust cannot');
-assert.match(kotlin('CarRustLyrics.kt'), /if \(Build\.VERSION\.SDK_INT < 29 \|\| rust\.failed \|\| lyrics\.rust\.isEmpty\(\)\) return null/);
+assert.match(kotlin('CarRustLyrics.kt'), /if \(Build\.VERSION\.SDK_INT < 29 \|\| lyrics\.rust\.isEmpty\(\)\) return null/);
+// A Rust failure is not for the rest of the drive: the canvas draws the lines for a moment, then Rust again.
+assert.match(kotlin('CarRustLyrics.kt'), /if \(nowMs < retryAtMs\) return null/);
+assert.match(read('modules/kinesync-rust-lyrics/android/src/main/java/dev/kineticron/rustlyrics/RustSurfaceRenderer.kt'), /\/\/ A new surface starts afresh[^\n]*\n\s+failed = false/);
+// A size change (split screen, full screen) rebuilds Rust's buffer once the size holds.
+assert.match(kotlin('CarRustLyrics.kt'), /if \(nowMs - pendingSinceMs < RESIZE_SETTLE_MS\)/);
+// The car's layout: left aligned (not the phone's sideways duet sides), full width, rows closer together.
+assert.match(read('lib/android-auto.ts'), /\n      1, false, state\.showTranslatedText\);/);
+assert.match(kotlin('CarRustLyrics.kt'), /it\.put\("compact", true\)/);
+assert.match(read('../native/lyrics-renderer/src/typography.rs'), /#\[serde\(default\)\]\s+pub compact: bool,/);
+// A still background: no turning layers, and no frames for a message screen.
+assert.doesNotMatch(kotlin('CarArtwork.kt'), /postRotate/);
+assert.match(kotlin('CanvasLyricsRenderer.kt'), /return again \|\| \(playback\.playing && !messageScreen\)/);
 assert.match(kotlin('CarRustLyrics.kt'), /Bitmap\.wrapHardwareBuffer\(/, 'the Rust frame is drawn onto the car screen');
 const rustSurface = read('modules/kinesync-rust-lyrics/android/src/main/java/dev/kineticron/rustlyrics/RustSurfaceRenderer.kt');
 assert.match(rustSurface, /RustOwner\.worker\.post/, 'car Rust calls run on the phone renderer\'s worker thread, never at the same time');

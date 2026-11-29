@@ -32,8 +32,10 @@ class RustSurfaceRenderer(private val context: Context) {
     private set
 
   /** Draw onto `surface` (width x height pixels). Returns false when Rust is unavailable. */
-  fun attach(surface: Surface, width: Int, height: Int, scale: Float): Boolean = call(false) {
+  fun attach(surface: Surface, width: Int, height: Int, scale: Float): Boolean = call(false, SETUP_TIMEOUT_MS) {
     if (handle != 0L) { RustBridge.destroy(handle); handle = 0L }
+    // A new surface starts afresh: an earlier failure was about the old one.
+    failed = false
     track = ""
     if (RustBridge.abiVersion() != ABI_VERSION) return@call fail()
     handle = RustBridge.create(surface, width.coerceIn(1, 8192), height.coerceIn(1, 8192), scale)
@@ -90,7 +92,8 @@ class RustSurfaceRenderer(private val context: Context) {
 
   /** Destroy the renderer before the Surface goes. */
   fun detach() {
-    call(Unit) {
+    // The caller releases the Surface next: wait until Rust has let go of it.
+    call(Unit, SETUP_TIMEOUT_MS) {
       if (handle != 0L) { RustBridge.destroy(handle); handle = 0L }
       track = ""
     }
@@ -103,20 +106,22 @@ class RustSurfaceRenderer(private val context: Context) {
     if (h == 0L || failed) false else if (block(h) < 0) fail() else true
   }
 
-  private fun <T> call(fallback: T, block: () -> T): T {
+  private fun <T> call(fallback: T, timeoutMs: Long = CALL_TIMEOUT_MS, block: () -> T): T {
     if (Looper.myLooper() == RustOwner.worker.looper) return block()
     var result = fallback
     val done = CountDownLatch(1)
     RustOwner.worker.post {
       try { result = block() } catch (_: Throwable) { failed = true } finally { done.countDown() }
     }
-    if (!done.await(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { failed = true; return fallback }
+    if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) { failed = true; return fallback }
     return result
   }
 
   companion object {
     private const val ABI_VERSION = 11
     private const val CALL_TIMEOUT_MS = 500L
+    /** Creating and destroying a Vulkan surface can take a while (a size change). */
+    private const val SETUP_TIMEOUT_MS = 5000L
     /** The clock Rust's anchors and frames use (CLOCK_MONOTONIC). */
     fun nowMs(): Double = RustBridge.nowMs()
   }

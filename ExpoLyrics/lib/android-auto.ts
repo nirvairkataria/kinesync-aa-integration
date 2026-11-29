@@ -11,7 +11,6 @@ import {
 } from '@/lib/android-auto-snapshot';
 import { installBackupTimers } from '@/lib/android-auto-timers';
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
-import { LANDSCAPE_FONT_SCALE } from '@/constants/player-layout';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type TransportEvent = {
@@ -132,8 +131,10 @@ let rustGeneration = 0;
 /** The Rust renderer's track packet for the car (lib/rust-lyrics-preparation.ts), or '' when it cannot be made. */
 function carRustPacket(state: ReturnType<typeof usePlaybackStore.getState>, trackId: string) {
   try {
+    // Not the phone's sideways layout: that puts ordinary lines on the right, as one
+    // side of a duet. The car turns on its own compact layout (CarRustLyrics.kt).
     return prepareRustTrack(trackId, ++rustGeneration, state.lyrics, state.lyricsStyle === 'amll' ? 'amll' : 'spicy',
-      LANDSCAPE_FONT_SCALE, true, state.showTranslatedText);
+      1, false, state.showTranslatedText);
   } catch {
     return '';
   }
@@ -163,7 +164,7 @@ export function startAndroidAutoSync() {
     const state = usePlaybackStore.getState();
     const lyrics = makeAndroidAutoLyrics(state);
     // While a car is connected the car draws the lines with the Rust renderer,
-    // from the same track packet the phone's lyrics view prepares (sideways).
+    // from the same track packet the phone's lyrics view prepares.
     const rust = isAndroidAutoConnected() && lyrics.timing === 'synced' ? carRustPacket(state, lyrics.trackId) : '';
     module.updateLyrics(JSON.stringify(rust ? { ...lyrics, rust } : lyrics));
   };

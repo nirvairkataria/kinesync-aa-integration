@@ -57,6 +57,11 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
   private var following = true
   private var lastTouchMs = 0L
   private var markedAtMs = 0L
+  private var failures = 0
+  private var retryAtMs = 0L
+  private var pendingWidth = 0
+  private var pendingHeight = 0
+  private var pendingSinceMs = 0L
   private val rect = RectF()
   /** Whether the last frame's lines were Rust's: touch goes to Rust then. */
   @Volatile var drawing = false
@@ -64,11 +69,27 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
 
   override fun draw(canvas: Canvas, rect: RectF, lyrics: CarLyricsData, playback: CarPlayback, nowMs: Long): Boolean? {
     drawing = false
-    if (Build.VERSION.SDK_INT < 29 || rust.failed || lyrics.rust.isEmpty()) return null
+    if (Build.VERSION.SDK_INT < 29 || lyrics.rust.isEmpty()) return null
+    // After a failure, the canvas draws the lines for a moment, then Rust is tried again.
+    if (nowMs < retryAtMs) return null
     val width = rect.width().toInt()
     val height = rect.height().toInt()
     if (width < 32 || height < 32) return null
     this.rect.set(rect)
+    // Split screen and full screen: Android Auto sends a few sizes in a row. Rust's
+    // buffer is rebuilt once the size has held, and the last frame is shown scaled meanwhile.
+    if (reader != null && (width != readerWidth || height != readerHeight)) {
+      if (width != pendingWidth || height != pendingHeight) {
+        pendingWidth = width
+        pendingHeight = height
+        pendingSinceMs = nowMs
+      }
+      if (nowMs - pendingSinceMs < RESIZE_SETTLE_MS) {
+        frame?.let { canvas.drawBitmap(it, null, rect, framePaint) }
+        drawing = true
+        return true
+      }
+    }
     if (!prepare(width, height)) return null
     if (!sendTrack(lyrics.rust)) return null
     sendPlayback(playback, nowMs)
@@ -79,6 +100,7 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
     }
     rust.render(RustSurfaceRenderer.nowMs() + FRAME_AHEAD_MS)
     if (rust.failed) return fail("render")
+    failures = 0
     takeFrame()
     val bitmap = frame ?: return true.also { drawing = true }
     canvas.drawBitmap(bitmap, null, rect, framePaint)
@@ -93,6 +115,8 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
     if (reader != null && width == readerWidth && height == readerHeight) return true
     releaseReader()
     scale = max(1f, height / LOGICAL_HEIGHT)
+    pendingWidth = 0
+    pendingHeight = 0
     val next = try {
       ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3,
         HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
@@ -119,7 +143,11 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
       val root = JSONObject(json)
       generation++
       root.put("generation", generation)
-      root.optJSONObject("settings")?.let { it.put("font_scale", it.optDouble("font_scale", 1.0) * size) }
+      root.optJSONObject("settings")?.let {
+        it.put("font_scale", (it.optDouble("font_scale", 1.0) * size).coerceIn(0.5, 2.0))
+        // The car's layout: lines across the whole width, closer together (this fork's Rust setting).
+        it.put("compact", true)
+      }
       root.toString()
     } catch (error: Exception) {
       Log.w(TAG, "Bad Rust packet", error)
@@ -196,7 +224,11 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
   }
 
   private fun fail(what: String): Boolean? {
-    Log.w(TAG, "Rust renderer failed ($what): the car draws the lyrics itself")
+    failures++
+    // Try again shortly, and less often if it keeps failing.
+    val waitMs = RETRY_MS * failures.coerceAtMost(5)
+    retryAtMs = SystemClock.elapsedRealtime() + waitMs
+    Log.w(TAG, "Rust renderer failed ($what, $failures in a row): the car draws the lyrics itself, Rust again in $waitMs ms")
     releaseReader()
     return null
   }
@@ -216,16 +248,21 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
     releaseReader()
     packet = ""
     drawing = false
+    // A new car surface gets a fresh start.
+    failures = 0
+    retryAtMs = 0L
   }
 
   private companion object {
     const val TAG = "KineSyncAndroidAuto"
-    /** About a phone held sideways. */
-    const val LOGICAL_HEIGHT = 360f
+    /** The list's height in Rust's units: smaller is bigger text (the car is read from further away). */
+    const val LOGICAL_HEIGHT = 240f
     const val FRAME_AHEAD_MS = 16.0
     const val FOLLOW_AFTER_MS = 3000L
     const val MARK_MS = 3000L
     const val SNAP_MS = 1000L
+    const val RETRY_MS = 2000L
+    const val RESIZE_SETTLE_MS = 300L
   }
 }
 

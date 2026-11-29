@@ -2,7 +2,7 @@
 
 KineSync can show the lyrics it is following on the phone on an Android Auto
 car screen, word by word, animated like the phone's Spicy style: the song's
-cover blurred and slowly moving behind everything, and the song's lines in a
+cover blurred behind everything, and the song's lines in a
 column that glides up as the song goes. On the sung line each syllable fills
 from dim to bright with a soft edge, growing, lifting and glowing as it is
 sung, and a held syllable does it letter by letter. The other lines are
@@ -99,6 +99,14 @@ Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSO
   time. When Rust cannot draw (Android before 10, a failure),
   `CanvasLyricsRenderer` draws the lines itself, in plain Android drawing with
   `SpicyMotion`, a port of the phone's Spicy word and dot motion.
+- The car's Rust layout is its own: lines left aligned across the whole
+  width and closer together (the engine's `compact` setting, which only the
+  car sets), with bigger text than the phone's. After a Rust failure the
+  canvas draws the lines for a few seconds, then Rust is tried again, and a
+  split screen or full screen switch rebuilds Rust's buffer once the size
+  has settled.
+- The background is the blurred cover, still. A message screen and a paused
+  song draw no frames at all.
 - Touch on Rust's lines: a swipe scrolls them, and Rust follows the song again
   after a fling near the playing line or a few seconds after the last touch.
   The first tap on a line shows how to jump there, and a second tap jumps.
