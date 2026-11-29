@@ -105,6 +105,12 @@ Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSO
   canvas draws the lines for a few seconds, then Rust is tried again, and a
   split screen or full screen switch rebuilds Rust's buffer once the size
   has settled.
+- Frames: motion is drawn for each frame's planned time on a steady grid,
+  and the car shows the Rust frame finished during the previous frame (one
+  frame behind, always), so frames come out evenly. Every 5 seconds of
+  drawing the log has a line like `Car screen: 59.6 fps, 1 late, draw 4.2 ms
+  (max 9 ms)` (`adb logcat -s KineSyncAndroidAuto`). Android Auto's video
+  stream to the car can be slower than the frames drawn, often 30 a second.
 - The background is the blurred cover, still. A message screen and a paused
   song draw no frames at all.
 - Touch on Rust's lines: a swipe scrolls them, and Rust follows the song again

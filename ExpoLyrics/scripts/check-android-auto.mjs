@@ -147,6 +147,11 @@ assert.match(kotlin('CarRustLyrics.kt'), /it\.put\("compact", true\)/);
 assert.match(read('../native/lyrics-renderer/src/typography.rs'), /#\[serde\(default\)\]\s+pub compact: bool,/);
 // A still background: no turning layers, and no frames for a message screen.
 assert.doesNotMatch(kotlin('CarArtwork.kt'), /postRotate/);
+// Even frames: motion for the frame's planned time on a steady grid, and Rust's
+// finished frame shown before the next is started (always one frame behind).
+assert.match(kotlin('CarLyricsSurface.kt'), /val frameMs = if \(lastPlannedMs > 0 && now >= planned && now - planned < interval\) planned else now/);
+assert.match(kotlin('CarLyricsSurface.kt'), /"Car screen: %\.1f fps, %d late, draw %\.1f ms \(max %d ms\)"/, 'a frame report in the log');
+assert.match(kotlin('CarRustLyrics.kt'), /takeFrame\(\)\n\s+frame\?\.let \{ canvas\.drawBitmap[\s\S]*?rust\.render\(nextFrameMs\)/);
 assert.match(kotlin('CanvasLyricsRenderer.kt'), /return again \|\| \(playback\.playing && !messageScreen\)/);
 assert.match(kotlin('CarRustLyrics.kt'), /Bitmap\.wrapHardwareBuffer\(/, 'the Rust frame is drawn onto the car screen');
 const rustSurface = read('modules/kinesync-rust-lyrics/android/src/main/java/dev/kineticron/rustlyrics/RustSurfaceRenderer.kt');

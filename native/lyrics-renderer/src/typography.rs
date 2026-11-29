@@ -788,6 +788,11 @@ mod tests {
             assert!((g.x - 14.0 * 2.0).abs() < 0.001);
             assert!(!g.right);
             assert!(g.row_padding < phone.geometry(800, 2.0, &v).row_padding);
+            // A duet's other voice still sits on the right.
+            let mut other = voice("a");
+            other.duet = true;
+            other.opposite = true;
+            assert!(car.geometry(800, 2.0, &other).right);
         }
     }
 }

@@ -203,17 +203,61 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     scheduled = false
     val target = surface ?: return
     if (!visible || width <= 0 || height <= 0) return
-    lastFrameAt = SystemClock.uptimeMillis()
+    val started = SystemClock.uptimeMillis()
+    lastFrameAt = started
+    // Motion is drawn for the frame's place on a steady grid, not for whenever
+    // this run happened to start: a frame that runs a few ms late would
+    // otherwise move too far, and the next too little (microstutter).
+    val interval = renderer.frameIntervalMs()
+    val now = SystemClock.elapsedRealtime()
+    val planned = lastPlannedMs + interval
+    val frameMs = if (lastPlannedMs > 0 && now >= planned && now - planned < interval) planned else now
+    lastPlannedMs = frameMs
     whole.set(0, 0, width, height)
     // An area that does not fit the surface is from its previous size.
     val area = fitting(latestArea) ?: fitting(visibleArea) ?: fitting(stableArea) ?: whole
     val again = try {
-      renderer.draw(target, width, height, area, CarLyricsState.lyrics, CarLyricsState.playback, CarLyricsState.artwork, SystemClock.elapsedRealtime())
+      renderer.draw(target, width, height, area, CarLyricsState.lyrics, CarLyricsState.playback, CarLyricsState.artwork, frameMs)
     } catch (error: Exception) {
       Log.w("KineSyncAndroidAuto", "Car lyrics frame failed", error)
       false
     }
-    if (again) scheduleFrame()
+    stats.frame(started, SystemClock.uptimeMillis(), interval)
+    if (again) scheduleFrame() else lastPlannedMs = 0L
+  }
+
+  /** The planned time of the last frame (SystemClock.elapsedRealtime), 0 when the loop rested. */
+  private var lastPlannedMs = 0L
+  private val stats = FrameStats()
+
+  /**
+   * Every few seconds of drawing, a line in the log: the frame rate, frames
+   * that came late, and how long a frame takes to draw (adb logcat -s
+   * KineSyncAndroidAuto). Android Auto's own video stream to the car can be
+   * slower (often 30 frames a second): that limits what the car shows.
+   */
+  private class FrameStats {
+    private var since = 0L
+    private var last = 0L
+    private var frames = 0
+    private var late = 0
+    private var drawTotal = 0L
+    private var drawMax = 0L
+
+    fun frame(started: Long, finished: Long, interval: Long) {
+      if (since == 0L || started - last > 1000) { since = started; frames = 0; late = 0; drawTotal = 0; drawMax = 0 }
+      else if (started - last > interval * 3 / 2) late++
+      last = started
+      frames++
+      val drawn = finished - started
+      drawTotal += drawn
+      if (drawn > drawMax) drawMax = drawn
+      val span = finished - since
+      if (span >= REPORT_MS) {
+        Log.i(TAG, "Car screen: %.1f fps, %d late, draw %.1f ms (max %d ms)".format(frames * 1000f / span, late, drawTotal.toFloat() / frames, drawMax))
+        since = finished; frames = 0; late = 0; drawTotal = 0; drawMax = 0
+      }
+    }
   }
 
   fun release() = onRender {
@@ -230,6 +274,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     /** Areas this soon after KineSync's own template refresh are its echo. */
     const val REFRESH_ECHO_MS = 1500L
     const val TAG = "KineSyncAndroidAuto"
+    const val REPORT_MS = 5000L
   }
 
   /** The whole surface, reused between frames. */

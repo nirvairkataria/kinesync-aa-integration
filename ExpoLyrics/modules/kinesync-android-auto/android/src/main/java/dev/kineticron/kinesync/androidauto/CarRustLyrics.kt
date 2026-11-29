@@ -98,15 +98,21 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
       rust.setFollowing(true)
       following = true
     }
-    rust.render(RustSurfaceRenderer.nowMs() + FRAME_AHEAD_MS)
+    // Show the frame Rust finished since the last car frame, then start the next
+    // one, for the next car frame's time. Taking whatever was newest right after
+    // asking for it showed a fresh frame some times and the previous one other
+    // times: uneven, a microstutter. This way every car frame is one Rust frame
+    // behind, always.
+    takeFrame()
+    frame?.let { canvas.drawBitmap(it, null, rect, framePaint) }
+    drawHint(canvas, rect, nowMs)
+    // nowMs is this frame's planned time (CarLyricsSurface); Rust's clock is another.
+    val nextFrameMs = RustSurfaceRenderer.nowMs() + (nowMs - SystemClock.elapsedRealtime()) + FRAME_AHEAD_MS
+    rust.render(nextFrameMs)
     if (rust.failed) return fail("render")
     failures = 0
-    takeFrame()
-    val bitmap = frame ?: return true.also { drawing = true }
-    canvas.drawBitmap(bitmap, null, rect, framePaint)
-    drawHint(canvas, rect, nowMs)
     drawing = true
-    return rust.animating || !following || nowMs - markedAtMs < MARK_MS
+    return rust.animating || !following || nowMs - markedAtMs < MARK_MS || frame == null
   }
 
   /** A buffer the list's size, with Rust drawing into it. A new size starts over. */
@@ -257,6 +263,7 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
     const val TAG = "KineSyncAndroidAuto"
     /** The list's height in Rust's units: smaller is bigger text (the car is read from further away). */
     const val LOGICAL_HEIGHT = 240f
+    /** One car frame ahead: the Rust frame started now is shown at the next car frame. */
     const val FRAME_AHEAD_MS = 16.0
     const val FOLLOW_AFTER_MS = 3000L
     const val MARK_MS = 3000L
