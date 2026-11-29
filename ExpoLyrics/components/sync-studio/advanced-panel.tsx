@@ -1,0 +1,378 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { GestureModal } from '@/components/ui/gesture-modal';
+import { MotionPressable as Button } from '@/components/ui/motion-pressable';
+import { Design } from '@/constants/design';
+import {
+  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, findReplace,
+  parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
+  stretchTiming,
+} from '@/lib/sync-studio/advanced';
+import { canBeDuet, lineText, parseTimeInput, setDuet, type StudioProject } from '@/lib/sync-studio/engine';
+import { syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
+
+type Apply = (edit: (p: StudioProject) => StudioProject) => unknown;
+type Props = {
+  open: boolean;
+  project: StudioProject;
+  /** Rows picked in the lyrics list (Select lines), for the tools that work on lines. */
+  selection: number[];
+  /** The song's position now, for "Now" in time fields. */
+  position: number;
+  syllableLanguage: SyllableLanguage;
+  apply: Apply;
+  onClose: () => void;
+  /** Close and pick lines in the lyrics list; the panel comes back with them. */
+  onSelectLines: () => void;
+  onClearSelection: () => void;
+  onNotice: (message: string) => void;
+  /** Open "Hindi / English script" for these rows (null: the whole song). */
+  onScript: (indices: number[] | null) => void;
+  /** Close and go to this row (from "Check the song"). */
+  onJump: (index: number) => void;
+};
+
+const plural = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
+const clock = (ms: number) => {
+  const total = Math.max(0, ms) / 1000;
+  const minutes = Math.floor(total / 60);
+  return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, '0')}`;
+};
+
+/**
+ * Sync Studio's Advanced tools (lib/sync-studio/advanced.ts does the work):
+ * edits across the whole song or the lines picked in the list. Each tool says
+ * what it changed; Undo takes any of them back.
+ */
+export function AdvancedPanel({ open, project, selection, position, syllableLanguage, apply, onClose, onSelectLines, onClearSelection, onNotice, onScript, onJump }: Props) {
+  const [tool, setTool] = useState<string | null>(null);
+  const [result, setResult] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  useEffect(() => { if (open) setResult(''); }, [open]);
+  const picked = selection.filter((index) => project.lines[index]);
+  const scope = picked.length ? picked : null;
+  const scopeLabel = scope ? plural(scope.length, 'selected line') : 'the whole song';
+
+  /** Run a tool: apply it, tell what happened, and drop a selection the edit made stale. */
+  const done = (message: string, { restructured = false }: { restructured?: boolean } = {}) => {
+    setResult(message);
+    onNotice(message);
+    if (restructured) onClearSelection();
+  };
+
+  const section = (id: string, icon: React.ComponentProps<typeof Ionicons>['name'], title: string, hint: string, body: ReactNode, enabled = true) => (
+    <View key={id} style={[styles.card, !enabled && styles.disabled]}>
+      <Button style={styles.cardHead} disabled={!enabled} onPress={() => setTool(tool === id ? null : id)}
+        accessibilityRole="button" accessibilityState={{ expanded: tool === id, disabled: !enabled }}>
+        <Ionicons name={icon} size={20} color={Design.accent} />
+        <View style={styles.flex}>
+          <Text style={styles.cardTitle}>{title}</Text>
+          <Text style={styles.hint}>{hint}</Text>
+        </View>
+        <Ionicons name={tool === id ? 'chevron-up' : 'chevron-down'} size={18} color={Design.muted} />
+      </Button>
+      {tool === id && enabled ? <View style={styles.cardBody}>{body}</View> : null}
+    </View>
+  );
+
+  return <GestureModal visible={open} animationType="slide" onRequestClose={editing != null ? () => setEditing(null) : onClose}>
+    <SafeAreaView style={styles.screen} edges={['top', 'bottom', 'left', 'right']}>
+      <View style={styles.header}>
+        <Button style={styles.iconButton} onPress={editing != null ? () => setEditing(null) : onClose} accessibilityLabel="Close">
+          <Ionicons name={editing != null ? 'arrow-back' : 'close'} size={22} color={Design.text} />
+        </Button>
+        <Text style={styles.title}>{editing != null ? 'Edit lyrics' : 'Advanced'}</Text>
+      </View>
+
+      {editing != null ? <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={[styles.flex, styles.editBody]}>
+          <Text style={styles.hint}>A line per row. Lines you leave as they are keep their timing; a changed line keeps its line timing. “(…)” is an ad-lib, “♪” an instrumental break.</Text>
+          <TextInput style={[styles.input, styles.editor]} value={editing} onChangeText={setEditing} multiline textAlignVertical="top"
+            autoCorrect={false} autoCapitalize="none" placeholderTextColor={Design.muted} accessibilityLabel="The lyrics, a line per row" />
+          <View style={styles.row}>
+            <Button style={[styles.secondary, styles.flex]} onPress={() => setEditing(null)}><Text style={styles.buttonText}>Cancel</Text></Button>
+            <Button style={[styles.primary, styles.flex]} onPress={() => {
+              const out = editLyricsText(project, editing);
+              apply((p) => editLyricsText(p, editing).project);
+              setEditing(null);
+              done(`Lyrics updated: ${out.kept} kept, ${out.changed} changed, ${out.added} added, ${out.removed} removed.${out.changed ? ' Changed lines with new words are marked to fix.' : ''}`, { restructured: true });
+            }}><Text style={styles.primaryText}>Save lyrics</Text></Button>
+          </View>
+        </View>
+      </KeyboardAvoidingView> : <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.selection}>
+          <Ionicons name={scope ? 'checkbox' : 'square-outline'} size={20} color={scope ? Design.accent : Design.muted} />
+          <Text style={[styles.buttonText, styles.flex]}>{scope ? `${plural(scope.length, 'line')} selected` : 'No lines selected'}</Text>
+          {scope ? <Button style={styles.chip} onPress={onClearSelection}><Text style={styles.chipText}>Clear</Text></Button> : null}
+          <Button style={[styles.chip, styles.chipAccent]} onPress={onSelectLines}><Text style={styles.chipText}>{scope ? 'Change' : 'Select lines'}</Text></Button>
+        </View>
+        {result ? <Text style={styles.result}>{result}</Text> : null}
+
+        <Text style={styles.group}>Whole song</Text>
+        {section('edit', 'document-text-outline', 'Edit lyrics as text', 'Add, remove or change lines anywhere. Unchanged lines keep their timing.',
+          <Button style={styles.primary} onPress={() => setEditing(projectAsText(project))}><Text style={styles.primaryText}>Open the lyrics</Text></Button>)}
+        {section('shift', 'swap-vertical-outline', 'Shift timing', `Move ${scopeLabel} earlier or later.`,
+          <ShiftTool onShift={(delta) => {
+            apply((p) => shiftLines(p, scope, delta));
+            done(`Moved ${scopeLabel} ${Math.abs(delta) / 1000} s ${delta < 0 ? 'earlier' : 'later'}.`);
+          }} />)}
+        {section('stretch', 'resize-outline', 'Stretch between two points', 'When lyrics drift because the recording is a little faster or slower.',
+          <StretchTool position={position} onStretch={(fromA, toA, fromB, toB) => {
+            const out = stretchTiming(project, fromA, toA, fromB, toB);
+            if (!out) { Alert.alert('Stretch', 'The second point must come after the first, before and after.'); return; }
+            apply((p) => stretchTiming(p, fromA, toA, fromB, toB) ?? p);
+            done(`Stretched: ${clock(fromA)} → ${clock(toA)}, ${clock(fromB)} → ${clock(toB)}, everything between in proportion.`);
+          }} />)}
+        {section('find', 'search-outline', 'Find and replace', `In ${scopeLabel}. Timing stays.`,
+          <FindTool scoped={Boolean(scope)} onReplace={(find, replace, options) => {
+            const run = (p: StudioProject) => findReplace(p, find, replace, { ...options, indices: options.onlySelected ? scope : null });
+            const out = run(project);
+            if (!out.replaced) { done(`“${find}” was not found.`); return; }
+            apply((p) => run(p).project);
+            done(`Replaced ${plural(out.replaced, 'time')} in ${plural(out.lines, 'line')}.${out.retimed ? ` ${plural(out.retimed, 'line')} got a different word count and ${out.retimed === 1 ? 'is' : 'are'} marked to fix.` : ''}`);
+          }} />)}
+        {section('breaks', 'pause-circle-outline', 'Add instrumental breaks', 'Wherever lines are far apart and there is no break yet.',
+          <BreaksTool onAdd={(gap) => {
+            const out = addBreaks(project, gap);
+            apply((p) => addBreaks(p, gap).project);
+            done(out.added ? `Added ${plural(out.added, 'break')}.` : `No gaps of ${gap / 1000} s or more without a break.`, { restructured: out.added > 0 });
+          }} />)}
+        {section('check', 'medkit-outline', 'Check the song', 'Overlapping lines, words out of order, very short or long words, unsynced lines.',
+          <CheckTool project={project} onJump={onJump} />)}
+        {section('tidy', 'text-outline', 'Tidy capitals and punctuation', `In ${scopeLabel}. Timing stays.`, <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex]} onPress={() => {
+            const out = capitalizeLineStarts(project, scope);
+            apply((p) => capitalizeLineStarts(p, scope).project);
+            done(out.changed ? `Capitalised ${plural(out.changed, 'line')}.` : 'Every line already starts with a capital.');
+          }}><Text style={styles.buttonText}>Capitalise first words</Text></Button>
+          <Button style={[styles.secondary, styles.flex]} onPress={() => {
+            const out = removeTrailingPunctuation(project, scope);
+            apply((p) => removeTrailingPunctuation(p, scope).project);
+            done(out.changed ? `Removed the end comma or full stop from ${plural(out.changed, 'line')}.` : 'No lines end in a comma or full stop.');
+          }}><Text style={styles.buttonText}>Remove end , and .</Text></Button>
+        </View>)}
+        {section('script', 'language-outline', 'Hindi / English script', `English words in English letters, or Hindi in Devanagari, in ${scopeLabel}.`,
+          <Button style={styles.primary} onPress={() => onScript(scope)}><Text style={styles.primaryText}>Choose and convert</Text></Button>)}
+        {section('syllables', 'cut-outline', 'Split syllables', `Guess ${syllableLanguageLabel(syllableLanguage).split(' · ')[0]} syllables in ${scopeLabel}. Words you split already stay.`,
+          <Button style={styles.primary} onPress={() => {
+            const out = splitSyllablesIn(project, scope, syllableLanguage);
+            apply((p) => splitSyllablesIn(p, scope, syllableLanguage).project);
+            done(out.words ? `Split ${plural(out.words, 'word')} into syllables.` : 'No words to split.');
+          }}><Text style={styles.primaryText}>Split syllables</Text></Button>)}
+
+        <Text style={styles.group}>Selected lines</Text>
+        {!scope ? <Text style={styles.hint}>Select lines first (top of this screen): tap lines in the list, or hold one to select every line up to it.</Text> : null}
+        {section('combine', 'git-merge-outline', 'Combine into one line', 'Every word keeps its timing.',
+          <CombineTool onCombine={(comma) => {
+            const out = combineLines(project, picked, { comma });
+            if (!out.combined) { done(out.reason); return; }
+            apply((p) => combineLines(p, picked, { comma }).project);
+            done(`Combined ${plural(out.combined, 'line')} into one.`, { restructured: true });
+          }} />, picked.length >= 2)}
+        {section('split', 'git-branch-outline', 'Split a line at a word', 'Select one line, then pick the word the new line starts with.',
+          <SplitTool project={project} index={picked[0]} onSplit={(word, capitalize) => {
+            apply((p) => splitLineAt(p, picked[0], word, { capitalize }));
+            done('Split into two lines. Timing kept.', { restructured: true });
+          }} />, picked.length === 1)}
+        {section('spread', 'git-commit-outline', 'Spread words over the line', 'A first word sync for line-synced lines, by word length, to fine-tune after.',
+          <Button style={styles.primary} onPress={() => {
+            const out = spreadWordsEvenly(project, picked);
+            apply((p) => spreadWordsEvenly(p, picked).project);
+            done(`${out.spread ? `Spread the words of ${plural(out.spread, 'line')}.` : 'Nothing to spread.'}${out.skipped ? ` ${plural(out.skipped, 'line')} skipped: already word-synced or no start yet.` : ''}`);
+          }}><Text style={styles.primaryText}>Spread words</Text></Button>, Boolean(scope))}
+        {section('gaps', 'arrow-forward-outline', 'Close gaps', 'Each line ends when the next one starts (not before a break).',
+          <Button style={styles.primary} onPress={() => {
+            const out = closeGaps(project, picked);
+            apply((p) => closeGaps(p, picked).project);
+            done(out.closed ? `Closed the gap after ${plural(out.closed, 'line')}.` : 'No gaps to close.');
+          }}><Text style={styles.primaryText}>Close gaps</Text></Button>, Boolean(scope))}
+        {section('bulk', 'layers-outline', 'More for selected lines', 'Clear word timing, ad-libs, duet, delete.', <View style={styles.stack}>
+          <Button style={styles.secondary} onPress={() => {
+            apply((p) => clearWordTiming(p, picked));
+            done(`Cleared the word timing of ${plural(picked.length, 'line')}. Sync them again in 2 · Words.`);
+          }}><Ionicons name="refresh" size={18} color={Design.text} /><Text style={styles.buttonText}>Clear word timing</Text></Button>
+          <View style={styles.row}>
+            <Button style={[styles.secondary, styles.flex]} onPress={() => { apply((p) => setAdLibs(p, picked, true)); done(`${plural(picked.length, 'line')} made ad-libs.`); }}>
+              <Text style={styles.buttonText}>Make ad-libs</Text></Button>
+            <Button style={[styles.secondary, styles.flex]} onPress={() => { apply((p) => setAdLibs(p, picked, false)); done(`${plural(picked.length, 'line')} made main lines.`); }}>
+              <Text style={styles.buttonText}>Make main lines</Text></Button>
+          </View>
+          <View style={styles.row}>
+            <Button style={[styles.secondary, styles.flex]} onPress={() => { apply((p) => setDuet(p, picked, true)); done('Marked as duet: the other singer.'); }}
+              disabled={!picked.some((i) => canBeDuet(project.lines[i]))}><Text style={styles.buttonText}>Duet: other singer</Text></Button>
+            <Button style={[styles.secondary, styles.flex]} onPress={() => { apply((p) => setDuet(p, picked, false)); done('Back to the main singer.'); }}
+              disabled={!picked.some((i) => canBeDuet(project.lines[i]))}><Text style={styles.buttonText}>Main singer</Text></Button>
+          </View>
+          <Button style={styles.secondary} onPress={() => Alert.alert(`Delete ${plural(picked.length, 'line')}?`, 'Undo brings them back.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete', style: 'destructive', onPress: () => { apply((p) => deleteLines(p, picked)); done(`Deleted ${plural(picked.length, 'line')}.`, { restructured: true }); } },
+          ])}><Ionicons name="trash-outline" size={18} color="#FF93A4" /><Text style={[styles.buttonText, styles.danger]}>Delete lines</Text></Button>
+        </View>, Boolean(scope))}
+      </ScrollView>}
+    </SafeAreaView>
+  </GestureModal>;
+}
+
+function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return <Button style={styles.checkRow} onPress={() => onChange(!checked)} accessibilityRole="checkbox" accessibilityState={{ checked }}>
+    <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={22} color={checked ? Design.accent : Design.muted} />
+    <Text style={[styles.buttonText, styles.flex]}>{label}</Text>
+  </Button>;
+}
+
+function ShiftTool({ onShift }: { onShift: (deltaMs: number) => void }) {
+  const [text, setText] = useState('0.5');
+  const amount = parseSignedTime(text);
+  const valid = amount != null && amount !== 0;
+  return <View style={styles.stack}>
+    <TextInput style={styles.input} value={text} onChangeText={setText} keyboardType="numbers-and-punctuation" placeholder="0.5 (seconds), 250ms"
+      placeholderTextColor={Design.muted} accessibilityLabel="How much to move, in seconds" />
+    <View style={styles.row}>
+      <Button style={[styles.secondary, styles.flex, !valid && styles.disabled]} disabled={!valid} onPress={() => onShift(-Math.abs(amount!))}>
+        <Ionicons name="arrow-back" size={18} color={Design.text} /><Text style={styles.buttonText}>Earlier</Text></Button>
+      <Button style={[styles.secondary, styles.flex, !valid && styles.disabled]} disabled={!valid} onPress={() => onShift(Math.abs(amount!))}>
+        <Text style={styles.buttonText}>Later</Text><Ionicons name="arrow-forward" size={18} color={Design.text} /></Button>
+    </View>
+  </View>;
+}
+
+function TimeInput({ label, value, onChange, position }: { label: string; value: string; onChange: (value: string) => void; position: number }) {
+  return <View style={styles.timeRow}>
+    <Text style={[styles.hint, styles.timeLabel]}>{label}</Text>
+    <TextInput style={[styles.input, styles.flex]} value={value} onChangeText={onChange} keyboardType="numbers-and-punctuation"
+      placeholder="1:23.45" placeholderTextColor={Design.muted} accessibilityLabel={label} />
+    <Button style={styles.chip} onPress={() => onChange(clock(position))} accessibilityLabel={`${label}: the song's position now`}>
+      <Text style={styles.chipText}>Now</Text></Button>
+  </View>;
+}
+
+function StretchTool({ position, onStretch }: { position: number; onStretch: (fromA: number, toA: number, fromB: number, toB: number) => void }) {
+  const [fields, setFields] = useState(['', '', '', '']);
+  const set = (i: number) => (value: string) => setFields((current) => current.map((old, k) => (k === i ? value : old)));
+  const times = fields.map((value) => parseTimeInput(value));
+  const ready = times.every((value) => value != null);
+  return <View style={styles.stack}>
+    <Text style={styles.hint}>Play to a line and press Now to use its time. What is at the first time moves to the second.</Text>
+    <TimeInput label="Point 1 is at" value={fields[0]} onChange={set(0)} position={position} />
+    <TimeInput label="should be at" value={fields[1]} onChange={set(1)} position={position} />
+    <TimeInput label="Point 2 is at" value={fields[2]} onChange={set(2)} position={position} />
+    <TimeInput label="should be at" value={fields[3]} onChange={set(3)} position={position} />
+    <Button style={[styles.primary, !ready && styles.disabled]} disabled={!ready} onPress={() => onStretch(times[0]!, times[1]!, times[2]!, times[3]!)}>
+      <Text style={styles.primaryText}>Stretch</Text></Button>
+  </View>;
+}
+
+function FindTool({ scoped, onReplace }: { scoped: boolean; onReplace: (find: string, replace: string, options: { matchCase: boolean; wholeWord: boolean; onlySelected: boolean }) => void }) {
+  const [find, setFind] = useState('');
+  const [replace, setReplace] = useState('');
+  const [matchCase, setMatchCase] = useState(false);
+  const [wholeWord, setWholeWord] = useState(true);
+  const [onlySelected, setOnlySelected] = useState(true);
+  return <View style={styles.stack}>
+    <TextInput style={styles.input} value={find} onChangeText={setFind} placeholder="Find" placeholderTextColor={Design.muted} autoCapitalize="none" autoCorrect={false} />
+    <TextInput style={styles.input} value={replace} onChangeText={setReplace} placeholder="Replace with" placeholderTextColor={Design.muted} autoCapitalize="none" autoCorrect={false} />
+    <Check label="Whole words only" checked={wholeWord} onChange={setWholeWord} />
+    <Check label="Match capitals" checked={matchCase} onChange={setMatchCase} />
+    {scoped ? <Check label="Only the selected lines" checked={onlySelected} onChange={setOnlySelected} /> : null}
+    <Button style={[styles.primary, !find.trim() && styles.disabled]} disabled={!find.trim()}
+      onPress={() => onReplace(find, replace, { matchCase, wholeWord, onlySelected: scoped && onlySelected })}>
+      <Text style={styles.primaryText}>Replace all</Text></Button>
+  </View>;
+}
+
+function BreaksTool({ onAdd }: { onAdd: (gapMs: number) => void }) {
+  const [text, setText] = useState('8');
+  const gap = parseSignedTime(text);
+  const valid = gap != null && gap >= 3000;
+  return <View style={styles.stack}>
+    <View style={styles.timeRow}>
+      <Text style={[styles.hint, styles.timeLabel]}>Gaps of at least</Text>
+      <TextInput style={[styles.input, styles.flex]} value={text} onChangeText={setText} keyboardType="numbers-and-punctuation"
+        accessibilityLabel="Shortest gap, in seconds" />
+      <Text style={styles.hint}>seconds</Text>
+    </View>
+    {!valid ? <Text style={styles.hint}>At least 3 seconds (KineSync shows shorter gaps without a break).</Text> : null}
+    <Button style={[styles.primary, !valid && styles.disabled]} disabled={!valid} onPress={() => onAdd(gap!)}><Text style={styles.primaryText}>Add breaks</Text></Button>
+  </View>;
+}
+
+function CheckTool({ project, onJump }: { project: StudioProject; onJump: (index: number) => void }) {
+  const issues = useMemo(() => checkSong(project), [project]);
+  if (!issues.length) return <Text style={styles.buttonText}>Nothing to look at: every line is synced and in order.</Text>;
+  return <View style={styles.stack}>
+    <Text style={styles.hint}>{issues.length} to look at. Tap one to go to its line.</Text>
+    {issues.slice(0, 60).map((issue, i) => <Button key={`${issue.index}-${i}`} style={styles.issue} onPress={() => onJump(issue.index)}>
+      <Text style={styles.issueLine} numberOfLines={1}>{project.lines[issue.index] ? lineText(project.lines[issue.index]) || '♪' : ''}</Text>
+      <Text style={styles.hint}>{issue.message}</Text>
+    </Button>)}
+    {issues.length > 60 ? <Text style={styles.hint}>And {issues.length - 60} more.</Text> : null}
+  </View>;
+}
+
+function CombineTool({ onCombine }: { onCombine: (comma: boolean) => void }) {
+  const [comma, setComma] = useState(false);
+  return <View style={styles.stack}>
+    <Text style={styles.hint}>The later lines’ first words lose their capital (not “I”).</Text>
+    <Check label="Add “,” where the lines meet" checked={comma} onChange={setComma} />
+    <Button style={styles.primary} onPress={() => onCombine(comma)}><Text style={styles.primaryText}>Combine</Text></Button>
+  </View>;
+}
+
+function SplitTool({ project, index, onSplit }: { project: StudioProject; index: number | undefined; onSplit: (word: number, capitalize: boolean) => void }) {
+  const [word, setWord] = useState<number | null>(null);
+  const [capitalize, setCapitalize] = useState(true);
+  useEffect(() => setWord(null), [index]);
+  const row = index != null ? project.lines[index] : undefined;
+  if (!row || row.instrumental || row.words.length < 2) return <Text style={styles.hint}>This line has nothing to split.</Text>;
+  return <View style={styles.stack}>
+    <Text style={styles.hint}>Tap the word the new line starts with.</Text>
+    <View style={styles.row}>
+      {row.words.map((entry, i) => i === 0 ? <View key={i} style={[styles.chip, styles.disabled]}><Text style={styles.chipText}>{entry.text.trim()}</Text></View>
+        : <Button key={i} style={[styles.chip, word === i && styles.chipAccent]} onPress={() => setWord(i)} accessibilityState={{ selected: word === i }}>
+          <Text style={styles.chipText}>{word === i ? '| ' : ''}{entry.text.trim()}</Text></Button>)}
+    </View>
+    <Check label="Capitalise the new line’s first word" checked={capitalize} onChange={setCapitalize} />
+    <Button style={[styles.primary, word == null && styles.disabled]} disabled={word == null} onPress={() => word != null && onSplit(word, capitalize)}>
+      <Text style={styles.primaryText}>Split here</Text></Button>
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: Design.background },
+  flex: { flex: 1 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  iconButton: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  title: { color: Design.text, fontSize: 20, fontWeight: '700' },
+  content: { paddingHorizontal: 16, paddingBottom: 40, gap: 10 },
+  selection: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
+  result: { color: Design.accent, fontSize: 13, lineHeight: 18 },
+  group: { color: Design.muted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 10 },
+  card: { borderRadius: 18, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.border, overflow: 'hidden' },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
+  cardTitle: { color: Design.text, fontSize: 15, fontWeight: '700' },
+  cardBody: { paddingHorizontal: 14, paddingBottom: 14, gap: 8 },
+  hint: { color: Design.muted, fontSize: 12, lineHeight: 17 },
+  stack: { gap: 8 },
+  row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
+  timeRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  timeLabel: { width: 96 },
+  primary: { minHeight: 46, paddingHorizontal: 14, borderRadius: 15, backgroundColor: Design.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  primaryText: { color: Design.accentInk, fontSize: 14, fontWeight: '700' },
+  secondary: { minHeight: 46, paddingHorizontal: 14, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: Design.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  buttonText: { color: Design.text, fontSize: 14, fontWeight: '600' },
+  danger: { color: '#FF93A4' },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)' },
+  chipAccent: { backgroundColor: 'rgba(168,240,207,0.25)' },
+  chipText: { color: Design.text, fontSize: 13, fontWeight: '600' },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+  input: { minHeight: 46, paddingHorizontal: 13, paddingVertical: 10, color: Design.text, fontSize: 15, backgroundColor: 'rgba(3,8,15,0.4)', borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
+  editBody: { paddingHorizontal: 16, paddingBottom: 12, gap: 10 },
+  editor: { flex: 1, fontSize: 16, lineHeight: 24 },
+  issue: { paddingVertical: 8, paddingHorizontal: 10, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.04)', gap: 2 },
+  issueLine: { color: Design.text, fontSize: 14, fontWeight: '600' },
+  disabled: { opacity: 0.4 },
+});

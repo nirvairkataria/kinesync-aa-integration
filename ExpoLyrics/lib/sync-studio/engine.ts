@@ -353,9 +353,10 @@ export function restartUnit(project: StudioProject, index: number, unit: number,
 
 /**
  * A picked unit ends now. With `commit`, the unit after it starts here too
- * (keeping its own end), so the two stay joined.
+ * (keeping its own end), so the two stay joined. With `reopen`, that next unit
+ * is left open instead (its end forgotten): fixing carries on into it.
  */
-export function endUnit(project: StudioProject, index: number, unit: number, time: number, commit: boolean) {
+export function endUnit(project: StudioProject, index: number, unit: number, time: number, commit: boolean, { reopen = false }: { reopen?: boolean } = {}) {
   const target = at(project, index);
   const word = target?.words[unit];
   if (!target || !word || word.start == null) return project;
@@ -365,7 +366,7 @@ export function endUnit(project: StudioProject, index: number, unit: number, tim
   const following = words[unit + 1];
   if (commit && following) {
     words[unit + 1] = { ...following, start: end,
-      end: following.end != null ? Math.max(following.end, end + MIN_WORD_MS) : null };
+      end: !reopen && following.end != null ? Math.max(following.end, end + MIN_WORD_MS) : null };
   }
   const last = words.length - 1;
   return replaceLine(project, index, { ...target, words, end: unit === last ? end : target.end, flagged: unit === last ? false : target.flagged });
@@ -1086,3 +1087,13 @@ export function lyricsFromProject(project: StudioProject): LyricLine[] {
   });
   return output;
 }
+
+// Building blocks for lib/sync-studio/advanced.ts (the Advanced tools).
+/** A copy of the project with these lines. */
+export const withLines = touch;
+/** A new row with a fresh id. */
+export const newStudioLine = line;
+/** A new instrumental break row. */
+export const newInstrumentalRow = instrumentalRow;
+/** "(text)" is an ad-lib: its text and whether it is one. */
+export const parseAdLibText = parseAdLib;

@@ -52015,11 +52015,14 @@
     markLineEnd: () => markLineEnd,
     markLineStart: () => markLineStart,
     matchingLines: () => matchingLines,
+    newInstrumentalRow: () => newInstrumentalRow,
+    newStudioLine: () => newStudioLine,
     nextIndexToSync: () => nextIndexToSync,
     nextUntimedWord: () => nextUntimedWord,
     nextWordRow: () => nextWordRow,
     nudgeFirstWord: () => nudgeFirstWord,
     openUnit: () => openUnit,
+    parseAdLibText: () => parseAdLibText,
     parseTimeInput: () => parseTimeInput,
     pasteLineAfter: () => pasteLineAfter,
     previousLeadIndex: () => previousLeadIndex,
@@ -52049,6 +52052,7 @@
     tapWord: () => tapWord,
     toggleSplit: () => toggleSplit,
     unitSeparator: () => unitSeparator,
+    withLines: () => withLines,
     wordGroups: () => wordGroups
   });
 
@@ -52320,7 +52324,7 @@
     if (previous?.end != null && (previous.end > start || previous.end === word.start)) words[unit - 1] = { ...previous, end: start };
     return replaceLine(project, index, { ...target, words, start: unit === 0 ? start : target.start });
   }
-  function endUnit(project, index, unit, time, commit) {
+  function endUnit(project, index, unit, time, commit, { reopen = false } = {}) {
     const target = at(project, index);
     const word = target?.words[unit];
     if (!target || !word || word.start == null) return project;
@@ -52332,7 +52336,7 @@
       words[unit + 1] = {
         ...following,
         start: end,
-        end: following.end != null ? Math.max(following.end, end + MIN_WORD_MS) : null
+        end: !reopen && following.end != null ? Math.max(following.end, end + MIN_WORD_MS) : null
       };
     }
     const last = words.length - 1;
@@ -52929,6 +52933,10 @@
     });
     return output;
   }
+  var withLines = touch;
+  var newStudioLine = line;
+  var newInstrumentalRow = instrumentalRow;
+  var parseAdLibText = parseAdLib;
 
   // lib/sync-studio/history.ts
   var MAX_HISTORY = 120;
@@ -53198,8 +53206,10 @@
         tappingRow.current = cursor;
         const word = row.words[picked];
         if (key === "commit" && word.start != null && word.end == null) {
-          apply((p) => endUnit(p, cursor, picked, time, true));
-          dropFocus();
+          const following = picked + 1 < row.words.length;
+          apply((p) => endUnit(p, cursor, picked, time, true, { reopen: following }));
+          if (following) set({ focus: picked + 1 });
+          else dropFocus();
         } else apply((p) => restartUnit(p, cursor, picked, time));
         return;
       }

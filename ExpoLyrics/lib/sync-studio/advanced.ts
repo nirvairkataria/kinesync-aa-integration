@@ -1,0 +1,443 @@
+/**
+ * Sync Studio's Advanced tools: quick edits across many lines while syncing.
+ * Every tool is a pure function of a project (no React Native), returning a
+ * new project and a summary, so it can be tested directly and the screens on
+ * top stay thin. Word timings are kept wherever the words themselves are.
+ */
+import {
+  clearLineWords, INSTRUMENTAL_GAP_MS, isInstrumentalText, lineText, MIN_WORD_MS, newInstrumentalRow, newStudioLine,
+  parseAdLibText, rowStart, setBackground, shiftLine, splitWords, withLines,
+  type StudioLine, type StudioProject, type StudioWord,
+} from '@/lib/sync-studio/engine';
+import { guessLineSyllables, type SyllableLanguage } from '@/lib/sync-studio/syllables';
+
+const round = (value: number) => Math.max(0, Math.round(value));
+const sorted = (indices: number[]) => Array.from(new Set(indices)).sort((a, b) => a - b);
+const isLyric = (row: StudioLine | undefined): row is StudioLine => Boolean(row && !row.instrumental && row.words.length);
+const lastWordEnd = (row: StudioLine) => row.words.at(-1)?.end ?? null;
+/** When a row stops: its end, else its last word's end. */
+export const rowEnd = (row: StudioLine) => row.end ?? lastWordEnd(row);
+
+/** A word's text without its trailing space, and the space. */
+function core(word: StudioWord) {
+  const match = /^(.*?)(\s*)$/s.exec(word.text)!;
+  return { text: match[1], space: match[2] };
+}
+const withCore = (word: StudioWord, text: string) => ({ ...word, text: text + core(word).space });
+
+/** The next lead (main lyric or instrumental) row after `index`, skipping ad-libs, or -1. */
+function nextLead(project: StudioProject, index: number) {
+  for (let i = index + 1; i < project.lines.length; i++) if (!project.lines[i].background) return i;
+  return -1;
+}
+
+// ---------- Edit the lyrics as text ----------
+
+/** One row as text in the editor: "♪" for a break, "(…)" for an ad-lib. */
+export const rowAsText = (row: StudioLine) => (row.instrumental ? '♪' : row.background ? `(${lineText(row)})` : lineText(row));
+
+/** The whole song as text, a row per line. */
+export const projectAsText = (project: StudioProject) => project.lines.map(rowAsText).join('\n');
+
+function rowFromText(text: string): StudioLine | null {
+  if (isInstrumentalText(text)) return newInstrumentalRow();
+  const parsed = parseAdLibText(text);
+  const words = splitWords(parsed.text);
+  return words.length ? newStudioLine(words, { background: parsed.background }) : null;
+}
+
+export type TextEditSummary = { project: StudioProject; kept: number; changed: number; added: number; removed: number };
+
+/**
+ * Replace the lyrics with edited text (a line per row). Rows whose text is
+ * unchanged keep everything, timing included. A changed row in the same place
+ * keeps its line timing, and its word timing too when it has as many words.
+ * New rows have no timing yet.
+ */
+export function editLyricsText(project: StudioProject, text: string): TextEditSummary {
+  const before = project.lines;
+  const after = String(text || '').split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+  const old = before.map(rowAsText);
+  // Longest common subsequence of row texts: those rows are untouched.
+  const n = old.length;
+  const m = after.length;
+  const table = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    table[i][j] = old[i] === after[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+  }
+  const lines: StudioLine[] = [];
+  let kept = 0, changed = 0, added = 0, removed = 0;
+  let pendingOld: StudioLine[] = [];
+  let pendingNew: string[] = [];
+  const flush = () => {
+    pendingNew.forEach((value, k) => {
+      const row = rowFromText(value);
+      if (!row) return;
+      const was = pendingOld[k];
+      if (was && !was.instrumental && !row.instrumental) {
+        // The same place, new words: keep the line's timing, and each word's when they line up.
+        const sameCount = was.words.length === row.words.length;
+        const words = sameCount ? row.words.map((word, w) => ({ ...word, start: was.words[w].start, end: was.words[w].end })) : row.words;
+        lines.push({ ...row, id: was.id, start: was.start, end: was.end, words, oppositeAligned: was.oppositeAligned,
+          ...(sameCount ? {} : { flagged: true }) });
+        changed++;
+      } else if (was && was.instrumental && row.instrumental) {
+        lines.push(was);
+        kept++;
+      } else {
+        lines.push(row);
+        added++;
+      }
+    });
+    removed += Math.max(0, pendingOld.length - pendingNew.length);
+    pendingOld = [];
+    pendingNew = [];
+  };
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && old[i] === after[j]) {
+      flush();
+      lines.push(before[i]);
+      kept++;
+      i++; j++;
+    } else if (j < m && (i >= n || table[i][j + 1] >= table[i + 1][j])) {
+      pendingNew.push(after[j++]);
+    } else {
+      pendingOld.push(before[i++]);
+    }
+  }
+  flush();
+  return { project: withLines(project, lines), kept, changed, added, removed };
+}
+
+// ---------- Timing ----------
+
+/** "+1.5", "-0.25", "250ms", "-1:02.5": a signed time in ms, or null. */
+export function parseSignedTime(text: string): number | null {
+  const value = String(text || '').trim().replace(/\s+/g, '');
+  const sign = value.startsWith('-') || value.startsWith('−') ? -1 : 1;
+  const body = value.replace(/^[+\-−]/, '');
+  if (!body) return null;
+  if (/^\d+(?:\.\d+)?ms$/i.test(body)) return sign * Math.round(Number(body.slice(0, -2)));
+  const clock = /^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/i.exec(body);
+  if (!clock) return null;
+  const ms = (Number(clock[1] || 0) * 60 + Number(clock[2])) * 1000;
+  return Number.isFinite(ms) ? sign * Math.round(ms) : null;
+}
+
+/** Move these rows (or every row) earlier (negative) or later (positive) together. */
+export function shiftLines(project: StudioProject, indices: number[] | null, deltaMs: number) {
+  const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
+  return targets.reduce((next, index) => shiftLine(next, index, deltaMs), project);
+}
+
+/**
+ * Stretch timing between two points: what is at `fromA` moves to `toA`, what
+ * is at `fromB` to `toB`, and everything between in proportion (a recording a
+ * little faster or slower than the lyrics). Before the first point everything
+ * moves as the first point does, after the second as the second does.
+ */
+export function stretchTiming(project: StudioProject, fromA: number, toA: number, fromB: number, toB: number): StudioProject | null {
+  if (![fromA, toA, fromB, toB].every(Number.isFinite) || fromB <= fromA || toB <= toA) return null;
+  const ratio = (toB - toA) / (fromB - fromA);
+  const map = (t: number | null) => (t == null ? null
+    : round(t <= fromA ? t + (toA - fromA) : t >= fromB ? t + (toB - fromB) : toA + (t - fromA) * ratio));
+  return withLines(project, project.lines.map((row) => ({ ...row, start: map(row.start), end: map(row.end),
+    words: row.words.map((word) => ({ ...word, start: map(word.start), end: map(word.end) })) })));
+}
+
+/** Selected lyric rows end exactly when the next line starts (not before a break). */
+export function closeGaps(project: StudioProject, indices: number[]) {
+  let closed = 0;
+  const lines = project.lines.slice();
+  for (const index of sorted(indices)) {
+    const row = lines[index];
+    if (!isLyric(row) || row.background) continue;
+    const next = nextLead(project, index);
+    const following = next >= 0 ? lines[next] : null;
+    if (!following || following.instrumental) continue;
+    const end = rowEnd(row);
+    const start = rowStart(following);
+    if (end == null || start == null || start <= end) continue;
+    lines[index] = { ...row, end: start };
+    closed++;
+  }
+  return { project: closed ? withLines(project, lines) : project, closed };
+}
+
+/** An instrumental break wherever two lines are at least `minGapMs` apart and there is none yet. */
+export function addBreaks(project: StudioProject, minGapMs: number) {
+  const gap = Math.max(INSTRUMENTAL_GAP_MS, Math.round(minGapMs));
+  const lines: StudioLine[] = [];
+  let added = 0;
+  let lastLyricEnd: number | null = null;
+  for (const row of project.lines) {
+    if (!row.background) {
+      if (row.instrumental) lastLyricEnd = null;
+      else {
+        const start = rowStart(row);
+        if (lastLyricEnd != null && start != null && start - lastLyricEnd >= gap) {
+          lines.push(newInstrumentalRow({ start: lastLyricEnd }));
+          added++;
+        }
+        lastLyricEnd = rowEnd(row) ?? lastLyricEnd;
+      }
+    }
+    lines.push(row);
+  }
+  return { project: added ? withLines(project, lines) : project, added };
+}
+
+/**
+ * Give selected line-synced rows a starting word sync: the line's time spread
+ * over its words by their length. Rows that already have word timing are left
+ * alone; a row needs a start (and an end, else the next line's start).
+ */
+export function spreadWordsEvenly(project: StudioProject, indices: number[]) {
+  let spread = 0, skipped = 0;
+  const lines = project.lines.slice();
+  for (const index of sorted(indices)) {
+    const row = lines[index];
+    if (!isLyric(row)) continue;
+    if (row.words.some((word) => word.start != null) || row.start == null) { skipped++; continue; }
+    const next = nextLead(project, index);
+    const end = row.end ?? (next >= 0 ? rowStart(lines[next]) : null) ?? row.start + row.words.length * 450;
+    const total = Math.max(end - row.start, row.words.length * MIN_WORD_MS);
+    const weights = row.words.map((word) => Math.max(1, core(word).text.replace(/[^\p{L}\p{N}]/gu, '').length));
+    const sum = weights.reduce((a, b) => a + b, 0);
+    let at = row.start;
+    const words = row.words.map((word, w) => {
+      const length = w === row.words.length - 1 ? row.start! + total - at : Math.max(MIN_WORD_MS, Math.round(total * weights[w] / sum));
+      const timed = { ...word, start: at, end: at + length };
+      at += length;
+      return timed;
+    });
+    lines[index] = { ...row, words, end: row.start + total };
+    spread++;
+  }
+  return { project: spread ? withLines(project, lines) : project, spread, skipped };
+}
+
+// ---------- Lines ----------
+
+/** Words that stay capitalised inside a line: "I", "I'm", "I'll"..., and all-caps words ("OK", "USA"). */
+const keepsCapital = (word: string) => /^I(?:['’](?:m|ll|d|ve|s))?\b/.test(word) || (/\p{Lu}{2,}/u.test(word) && word === word.toUpperCase());
+
+/**
+ * Combine selected lines into the first one, keeping every word's timing.
+ * Each later line's first word is lowercased (unless it stays capitalised,
+ * like "I"), and with `comma`, a "," ends each joined line's last word.
+ * Lines must be all main lines or all ad-libs, and not breaks.
+ */
+export function combineLines(project: StudioProject, indices: number[], { comma = false }: { comma?: boolean } = {}) {
+  const picked = sorted(indices);
+  const rows = picked.map((index) => project.lines[index]);
+  if (picked.length < 2) return { project, combined: 0, reason: 'Pick at least two lines.' };
+  if (!rows.every(isLyric)) return { project, combined: 0, reason: 'Breaks cannot be combined.' };
+  if (new Set(rows.map((row) => row.background)).size > 1) return { project, combined: 0, reason: 'Pick only main lines, or only ad-libs.' };
+  const words: StudioWord[] = [];
+  rows.forEach((row, r) => {
+    const own = row.words.map((word) => ({ ...word }));
+    if (r > 0) {
+      const last = words[words.length - 1];
+      const { text } = core(last);
+      const withComma = comma && !/[,.!?;:…\-—]$/.test(text) ? `${text},` : text;
+      const { joinNext: _joined, ...rest } = last;
+      words[words.length - 1] = { ...rest, text: `${withComma} ` };
+      const first = core(own[0]).text;
+      if (!keepsCapital(first)) own[0] = withCore(own[0], first.replace(/\p{Lu}/u, (letter) => letter.toLowerCase()));
+    }
+    words.push(...own);
+  });
+  const first = rows[0];
+  const lastRow = rows[rows.length - 1];
+  const starts = rows.map((row) => row.start).filter((value): value is number => value != null);
+  const merged: StudioLine = {
+    ...first, words,
+    start: starts.length ? Math.min(...starts) : first.start,
+    end: rowEnd(lastRow) ?? first.end,
+    flagged: rows.some((row) => row.flagged) || undefined,
+    translatedText: rows.map((row) => row.translatedText).filter(Boolean).join(' ') || undefined,
+  };
+  const drop = new Set(picked.slice(1));
+  const lines = project.lines.flatMap((row, i) => (i === picked[0] ? [merged] : drop.has(i) ? [] : [row]));
+  return { project: withLines(project, lines), combined: picked.length, reason: '' };
+}
+
+/**
+ * Split a line before `wordIndex` into two lines, each word keeping its
+ * timing. With `capitalize`, the new line's first word starts with a capital.
+ */
+export function splitLineAt(project: StudioProject, index: number, wordIndex: number, { capitalize = true }: { capitalize?: boolean } = {}) {
+  const row = project.lines[index];
+  if (!isLyric(row) || wordIndex <= 0 || wordIndex >= row.words.length) return project;
+  const head = row.words.slice(0, wordIndex).map((word) => ({ ...word }));
+  const tail = row.words.slice(wordIndex).map((word) => ({ ...word }));
+  const { joinNext: _joined, ...last } = head[head.length - 1];
+  head[head.length - 1] = { ...last, text: last.text.trimEnd() };
+  if (capitalize) tail[0] = withCore(tail[0], core(tail[0]).text.replace(/\p{L}/u, (letter) => letter.toUpperCase()));
+  const tailStart = tail[0].start ?? null;
+  const firstPart: StudioLine = { ...row, words: head, end: lastWordEnd({ ...row, words: head }) ?? tailStart ?? null };
+  const secondPart = newStudioLine(tail, { start: tailStart, end: row.end, background: row.background,
+    ...(row.oppositeAligned ? { oppositeAligned: true } : {}), ...(row.flagged ? { flagged: true } : {}) });
+  const lines = project.lines.slice();
+  lines.splice(index, 1, firstPart, secondPart);
+  return withLines(project, lines);
+}
+
+/** Delete these rows. */
+export function deleteLines(project: StudioProject, indices: number[]) {
+  const drop = new Set(indices);
+  return drop.size ? withLines(project, project.lines.filter((_, i) => !drop.has(i))) : project;
+}
+
+/** Forget the word timing of these rows, to sync them again (their line timing stays). */
+export function clearWordTiming(project: StudioProject, indices: number[]) {
+  return sorted(indices).reduce((next, index) => (isLyric(next.lines[index]) ? clearLineWords(next, index) : next), project);
+}
+
+/** Make these lyric rows ad-libs (or main lines again). */
+export function setAdLibs(project: StudioProject, indices: number[], adLib: boolean) {
+  return sorted(indices).reduce((next, index) => (isLyric(next.lines[index]) ? setBackground(next, index, adLib) : next), project);
+}
+
+/** Split the words of these rows (or the whole song) into syllables, by guess. */
+export function splitSyllablesIn(project: StudioProject, indices: number[] | null, language: SyllableLanguage) {
+  const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
+  let words = 0;
+  const out = targets.reduce((next, index) => {
+    const result = guessLineSyllables(next, index, language);
+    words += result.words;
+    return result.project;
+  }, project);
+  return { project: out, words };
+}
+
+// ---------- Text ----------
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isWordChar = (char: string | undefined) => Boolean(char && /[\p{L}\p{N}'’]/u.test(char));
+
+/** Replace `find` with `replace` in a piece of text; returns the text and how many were replaced. */
+function replaceIn(text: string, find: string, replace: string, matchCase: boolean, wholeWord: boolean) {
+  let count = 0;
+  const pattern = new RegExp(escapeRegExp(find), matchCase ? 'g' : 'gi');
+  const out = text.replace(pattern, (match, offset: number) => {
+    if (wholeWord && (isWordChar(text[offset - 1]) || isWordChar(text[offset + match.length]))) return match;
+    count++;
+    return replace;
+  });
+  return { text: out, count };
+}
+
+export type FindReplaceOptions = { indices?: number[] | null; matchCase?: boolean; wholeWord?: boolean };
+
+/**
+ * Find and replace in the lyrics (or only these rows), keeping timing. A find
+ * without spaces changes words in place. One with spaces changes the line's
+ * text: its words keep their timing when the count stays the same; otherwise
+ * the line keeps its own timing and is marked to fix.
+ */
+export function findReplace(project: StudioProject, find: string, replace: string, { indices = null, matchCase = false, wholeWord = true }: FindReplaceOptions = {}) {
+  const needle = String(find || '');
+  if (!needle.trim()) return { project, replaced: 0, lines: 0, retimed: 0 };
+  const targets = new Set(indices ?? project.lines.map((_, i) => i));
+  let replaced = 0, changedLines = 0, retimed = 0;
+  const lines = project.lines.map((row, index) => {
+    if (!targets.has(index) || !isLyric(row)) return row;
+    if (!/\s/.test(needle)) {
+      let count = 0;
+      const words = row.words.map((word) => {
+        const result = replaceIn(core(word).text, needle, replace, matchCase, wholeWord);
+        count += result.count;
+        return result.count ? withCore(word, result.text) : word;
+      }).filter((word) => word.text.trim());
+      if (!count || !words.length) return row;
+      replaced += count;
+      changedLines++;
+      return { ...row, words };
+    }
+    const result = replaceIn(lineText(row), needle, replace, matchCase, wholeWord);
+    if (!result.count) return row;
+    const fresh = splitWords(result.text);
+    if (!fresh.length) return row;
+    replaced += result.count;
+    changedLines++;
+    if (fresh.length === row.words.length) {
+      return { ...row, words: fresh.map((word, w) => ({ ...word, start: row.words[w].start, end: row.words[w].end })) };
+    }
+    if (row.words.some((word) => word.start != null)) retimed++;
+    return { ...row, words: fresh, flagged: row.words.some((word) => word.start != null) || row.flagged };
+  });
+  return { project: changedLines ? withLines(project, lines) : project, replaced, lines: changedLines, retimed };
+}
+
+/** Capitalise the first letter of every lyric row (or these rows). */
+export function capitalizeLineStarts(project: StudioProject, indices: number[] | null = null) {
+  const targets = new Set(indices ?? project.lines.map((_, i) => i));
+  let changed = 0;
+  const lines = project.lines.map((row, index) => {
+    if (!targets.has(index) || !isLyric(row)) return row;
+    const first = core(row.words[0]).text;
+    const next = first.replace(/\p{L}/u, (letter) => letter.toUpperCase());
+    if (next === first) return row;
+    changed++;
+    return { ...row, words: [withCore(row.words[0], next), ...row.words.slice(1)] };
+  });
+  return { project: changed ? withLines(project, lines) : project, changed };
+}
+
+/** Remove a trailing comma or full stop from every lyric row (or these rows). An ellipsis ("...") stays. */
+export function removeTrailingPunctuation(project: StudioProject, indices: number[] | null = null) {
+  const targets = new Set(indices ?? project.lines.map((_, i) => i));
+  let changed = 0;
+  const lines = project.lines.map((row, index) => {
+    if (!targets.has(index) || !isLyric(row)) return row;
+    const lastIndex = row.words.length - 1;
+    const last = core(row.words[lastIndex]).text;
+    if (/\.\.\.$|…$/.test(last)) return row;
+    const next = last.replace(/[,.]+$/, '');
+    if (next === last || !next) return row;
+    changed++;
+    const words = row.words.slice();
+    words[lastIndex] = withCore(words[lastIndex], next);
+    return { ...row, words };
+  });
+  return { project: changed ? withLines(project, lines) : project, changed };
+}
+
+// ---------- Check the song ----------
+
+export type SongIssue = { index: number; kind: 'unsynced' | 'overlap' | 'order' | 'short' | 'long'; message: string };
+
+/** Problems worth a look, in song order: unsynced lines, lines overlapping the one before, words out of order, too short or very long. */
+export function checkSong(project: StudioProject): SongIssue[] {
+  const issues: SongIssue[] = [];
+  let previous: { index: number; end: number | null } | null = null;
+  project.lines.forEach((row, index) => {
+    if (row.instrumental) { previous = null; return; }
+    if (!row.words.length) return;
+    const start = rowStart(row);
+    if (start == null) {
+      issues.push({ index, kind: 'unsynced', message: 'Not synced yet.' });
+      return;
+    }
+    if (!row.background && previous?.end != null && start < previous.end - 20) {
+      issues.push({ index, kind: 'overlap', message: `Starts ${((previous.end - start) / 1000).toFixed(2)} s before the line above ends.` });
+    }
+    row.words.forEach((word, w) => {
+      const label = `“${core(word).text}”`;
+      const before = row.words[w - 1];
+      if (word.start != null && before?.start != null && word.start < before.start) {
+        issues.push({ index, kind: 'order', message: `${label} starts before the word before it.` });
+      }
+      if (word.start != null && word.end != null) {
+        if (word.end - word.start < MIN_WORD_MS) issues.push({ index, kind: 'short', message: `${label} is very short (${word.end - word.start} ms).` });
+        else if (word.end - word.start > 6000) issues.push({ index, kind: 'long', message: `${label} lasts ${((word.end - word.start) / 1000).toFixed(1)} s.` });
+      }
+    });
+    if (!row.background) previous = { index, end: rowEnd(row) };
+  });
+  return issues;
+}
+

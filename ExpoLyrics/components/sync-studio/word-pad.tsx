@@ -28,6 +28,8 @@ type Props = {
   onSwipeMove: (lit: number) => void;
   /** Slide: finger lifted. */
   onSwipeEnd: () => void;
+  /** Holding the line (a long press): opens "Adjust words" for it. */
+  onHold?: () => void;
 };
 
 const THUMB = 46;
@@ -45,7 +47,7 @@ const KEYS = [
  * highlighter lights the line letter by letter and each unit is synced as its
  * last letter lights up.
  */
-export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onRelease, focus = null, onPickUnit, onSwipeBegin, onSwipeMove, onSwipeEnd }: Props) {
+export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, onEnd, onRelease, focus = null, onPickUnit, onSwipeBegin, onSwipeMove, onSwipeEnd, onHold }: Props) {
   const plan = useMemo(() => scrubPlan(line.words.map((word) => word.text), line.words.map((word) => Boolean(word.joinNext))), [line.words]);
   const chars = useMemo(() => line.words.map((word) => characters(word.text)), [line.words]);
   const [lit, setLit] = useState<number | null>(null);
@@ -84,7 +86,7 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
     ? Math.max(0, Math.min(chars[index].length, Math.floor(lit - plan.starts[index] + 1e-6)))
     : line.words[index].end != null ? chars[index].length : 0;
 
-  const text = <Text allowFontScaling={false} style={[styles.line, { fontSize, lineHeight: fontSize * 1.35 }, line.background && styles.adLib]}>
+  const text = <Text allowFontScaling={false} onLongPress={onHold} style={[styles.line, { fontSize, lineHeight: fontSize * 1.35 }, line.background && styles.adLib]}>
     {line.words.map((word, index) => {
       // Tap mode: a unit being sung is blue, a picked one is outlined in gold,
       // and the next one to start is underlined, also while one is blue: Start
@@ -94,13 +96,13 @@ export const WordPad = memo(function WordPad({ line, method, onStart, onCommit, 
       const pick = tap && onPickUnit ? () => onPickUnit(index) : undefined;
       const singing = word.start != null && word.end == null;
       if (tap && (singing || index === focus)) {
-        return <Text key={index} onPress={pick} suppressHighlighting>
+        return <Text key={index} onPress={pick} onLongPress={onHold} suppressHighlighting>
           <Text style={[singing ? styles.syncing : styles.picked, index === focus && styles.pickedLine]}>{chars[index].join('')}</Text>{unitSeparator(line, index)}
         </Text>;
       }
       const count = litFor(index);
       const upcoming = tap && focus == null && index === next;
-      return <Text key={index} onPress={pick} suppressHighlighting>
+      return <Text key={index} onPress={pick} onLongPress={onHold} suppressHighlighting>
         {count ? <Text style={styles.lit}>{chars[index].slice(0, count).join('')}</Text> : null}
         <Text style={upcoming ? styles.next : undefined}>{chars[index].slice(count).join('')}</Text>
         {unitSeparator(line, index)}

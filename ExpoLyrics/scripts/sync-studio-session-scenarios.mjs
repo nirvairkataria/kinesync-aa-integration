@@ -100,15 +100,33 @@ export function runSessionScenarios(api, assert) {
     assert.deepEqual(timings(s.project(), 0)[0], [1000, null]);
   }
   {
-    // A picked unit: Commit only ends it, so letting go ends nothing else.
+    // A picked unit: Commit ends it and carries the fix on along the line, as
+    // tapping does: the next word starts there and is being sung, picked, for
+    // the next Commit. After the line's last word the fix is done.
+    const s = studio('a b c');
+    s.press('F', 1000); s.press('F', 1500); s.press('F', 2000); s.press('H', 2500);
+    s.controller.pickUnit(0);
+    s.press('F', 3000);              // restart the picked unit
+    s.press('G', 3400);
+    assert.deepEqual(timings(s.project(), 0).slice(0, 2), [[3000, 3400], [3400, null]], 'the next word starts and is being sung');
+    assert.equal(s.controller.getState().focus, 1, 'the fix moves on to it');
+    s.press('G', 3900);
+    assert.deepEqual(timings(s.project(), 0).slice(1), [[3400, 3900], [3900, null]]);
+    assert.equal(s.controller.getState().focus, 2);
+    s.press('G', 4300);
+    assert.deepEqual(timings(s.project(), 0)[2], [3900, 4300], 'the last word ends the line');
+    assert.equal(s.controller.getState().focus, null, 'and the fix is done');
+  }
+  {
+    // With "Hold: End", holding Commit on a picked unit ends the word it carried on into when let go.
     const s = studio('a b c', { holdEnds: true });
     s.press('F', 1000); s.press('F', 1500); s.press('F', 2000);
     s.controller.pickUnit(0);
-    s.press('F', 3000);              // restart the picked unit
-    s.press('G', 3400, 800);         // Commit ends it; the hold has nothing of its own to end
+    s.press('F', 3000);
+    s.press('G', 3400, 800);
     assert.deepEqual(timings(s.project(), 0)[0], [3000, 3400]);
+    assert.deepEqual(timings(s.project(), 0)[1], [3400, 4200], 'the hold ends the word Commit started');
     assert.deepEqual(timings(s.project(), 0)[2], [2000, null], 'the word being sung is left alone');
-    assert.equal(s.controller.getState().focus, null);
   }
 
   // End: a gap; the last word finishes the line; with nothing started, it re-ends the line just finished.

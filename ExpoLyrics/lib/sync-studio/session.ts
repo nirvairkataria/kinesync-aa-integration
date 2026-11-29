@@ -248,8 +248,12 @@ export function createStudioController({ history, player, settings, feedback = {
       tappingRow.current = cursor;
       const word = row.words[picked];
       if (key === 'commit' && word.start != null && word.end == null) {
-        apply((p) => endUnit(p, cursor, picked, time, true));
-        dropFocus();
+        // Commit carries the fix on along the line: the next word starts here
+        // and is being sung, ready for the next Commit (or End). After the
+        // line's last word, the fix is done.
+        const following = picked + 1 < row.words.length;
+        apply((p) => endUnit(p, cursor, picked, time, true, { reopen: following }));
+        if (following) set({ focus: picked + 1 }); else dropFocus();
       } else apply((p) => restartUnit(p, cursor, picked, time));
       return;
     }

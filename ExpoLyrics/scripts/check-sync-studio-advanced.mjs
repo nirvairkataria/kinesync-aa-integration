@@ -1,0 +1,171 @@
+// Sync Studio's Advanced tools (lib/sync-studio/advanced.ts): quick edits
+// across many lines, each a pure function of a project. Timing is kept
+// wherever the words themselves are.
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const load = async (file) => {
+  const out = await build({ entryPoints: [path.join(root, file)], bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent' });
+  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
+};
+const S = await load('lib/sync-studio/engine.ts');
+const A = await load('lib/sync-studio/advanced.ts');
+
+const meta = { title: 'Night Drive', artist: 'Test Artist' };
+/** A word-synced row: [text, start, end] per word, words joined by spaces. */
+const timed = (spec, extra = {}) => ({
+  id: `r${Math.random()}`, background: false, ...extra,
+  words: spec.map(([text, start, end], i) => ({ text: i < spec.length - 1 ? `${text} ` : text, start, end })),
+  start: spec[0][1], end: spec.at(-1)[2],
+});
+const project = (lines) => ({ version: 1, ...meta, lines, updatedAt: 0 });
+const texts = (p) => p.lines.map((row) => A.rowAsText(row));
+const times = (row) => row.words.map((w) => [w.text.trim(), w.start, w.end]);
+
+const song = project([
+  timed([['Hold', 1000, 1400], ['the', 1400, 1600], ['line', 1600, 2400]]),
+  timed([['Never', 3000, 3400], ['let', 3400, 3600], ['go', 3600, 4400]]),
+  { id: 'b', background: false, instrumental: true, words: [], start: 4400, end: null },
+  timed([['I', 9000, 9200], ['still', 9200, 9600], ['wait', 9600, 10400]]),
+]);
+
+// Edit as text: unchanged rows keep everything; a changed row in place keeps its line timing (and word timing with the same word count).
+{
+  assert.equal(A.projectAsText(song), 'Hold the line\nNever let go\n♪\nI still wait');
+  const edit = A.editLyricsText(song, 'Hold the line\nNever let me go\nNew line here\n♪\nI still wait');
+  assert.deepEqual(texts(edit.project), ['Hold the line', 'Never let me go', 'New line here', '♪', 'I still wait']);
+  assert.equal(edit.project.lines[0], song.lines[0], 'an unchanged row is untouched');
+  assert.equal(edit.project.lines[1].start, 3000, 'a changed row keeps its line timing');
+  assert.equal(edit.project.lines[1].flagged, true, 'with a new word count, it is marked to fix');
+  assert.equal(edit.project.lines[2].start, null, 'a new row has no timing yet');
+  assert.deepEqual({ kept: edit.kept, changed: edit.changed, added: edit.added, removed: edit.removed }, { kept: 3, changed: 1, added: 1, removed: 0 });
+  const respelled = A.editLyricsText(song, 'Hold the line\nNever let goo\n♪\nI still wait');
+  assert.deepEqual(times(respelled.project.lines[1]), [['Never', 3000, 3400], ['let', 3400, 3600], ['goo', 3600, 4400]], 'same word count: word timing kept');
+  const removed = A.editLyricsText(song, 'Hold the line\n♪\nI still wait');
+  assert.equal(removed.removed, 1);
+  assert.equal(removed.project.lines[2], song.lines[3]);
+  assert.equal(A.editLyricsText(song, 'Hold the line\n(oh oh)\nNever let go\n♪\nI still wait').project.lines[1].background, true, '"(…)" is an ad-lib');
+}
+
+// Shift: selected rows together, or the whole song; signed times parse.
+{
+  assert.equal(A.parseSignedTime('+1.5'), 1500);
+  assert.equal(A.parseSignedTime('-0.25'), -250);
+  assert.equal(A.parseSignedTime('−120ms'), -120);
+  assert.equal(A.parseSignedTime('1:02.5'), 62500);
+  assert.equal(A.parseSignedTime('soon'), null);
+  const shifted = A.shiftLines(song, [0, 1], 500);
+  assert.deepEqual(times(shifted.lines[1])[0], ['Never', 3500, 3900]);
+  assert.equal(shifted.lines[3], song.lines[3], 'unselected rows stay');
+  assert.equal(A.shiftLines(song, null, -500).lines[3].start, 8500, 'the whole song');
+}
+
+// Stretch between two points: proportional between them, shifted outside.
+{
+  const stretched = A.stretchTiming(song, 1000, 1000, 9000, 9800);
+  assert.equal(stretched.lines[0].start, 1000, 'the first point stays');
+  assert.equal(stretched.lines[3].start, 9800, 'the second point moves to its new time');
+  assert.equal(stretched.lines[1].start, 3200, 'between them in proportion (3000 → 3200)');
+  assert.equal(stretched.lines[3].words[2].end, 10400 + 800, 'after the second point everything moves as it does');
+  assert.equal(A.stretchTiming(song, 9000, 9000, 1000, 2000), null, 'the points must be in order');
+}
+
+// Combine lines: word timing kept, later first words lowercased (not "I"), optional commas.
+{
+  const combined = A.combineLines(song, [0, 1], { comma: true });
+  assert.equal(combined.combined, 2);
+  assert.deepEqual(texts(combined.project).slice(0, 2), ['Hold the line, never let go', '♪']);
+  assert.deepEqual(times(combined.project.lines[0]).map(([, s, e]) => [s, e]), [[1000, 1400], [1400, 1600], [1600, 2400], [3000, 3400], [3400, 3600], [3600, 4400]]);
+  assert.equal(combined.project.lines[0].end, 4400);
+  assert.equal(A.combineLines(song, [1, 3]).project.lines[1].words[3].text.trim(), 'I', '"I" keeps its capital');
+  assert.equal(texts(A.combineLines(song, [0, 1]).project)[0], 'Hold the line never let go', 'no comma unless asked');
+  assert.match(A.combineLines(song, [1, 2]).reason, /Breaks/);
+  assert.match(A.combineLines(song, [0]).reason, /two/);
+}
+
+// Split a line at a word: two lines, timing kept, the new one capitalised.
+{
+  const split = A.splitLineAt(song, 1, 1);
+  assert.deepEqual(texts(split).slice(1, 3), ['Never', 'Let go']);
+  assert.equal(split.lines[1].end, 3400);
+  assert.equal(split.lines[2].start, 3400);
+  assert.equal(split.lines[2].end, 4400);
+  assert.deepEqual(times(split.lines[2]), [['Let', 3400, 3600], ['go', 3600, 4400]]);
+  assert.equal(texts(A.splitLineAt(song, 1, 1, { capitalize: false }))[2], 'let go');
+  assert.equal(A.splitLineAt(song, 1, 0), song, 'not before the first word');
+}
+
+// Spread words evenly over a line-synced row, by length; word-synced rows are left alone.
+{
+  const lineOnly = project([{ id: 'x', background: false, words: S.splitWords('aa bbbb'), start: 1000, end: 2200 }, song.lines[1]]);
+  const spread = A.spreadWordsEvenly(lineOnly, [0, 1]);
+  assert.equal(spread.spread, 1);
+  assert.equal(spread.skipped, 1);
+  assert.deepEqual(times(spread.project.lines[0]), [['aa', 1000, 1400], ['bbbb', 1400, 2200]]);
+}
+
+// Close gaps (not before a break), and add breaks for long gaps.
+{
+  const closed = A.closeGaps(song, [0, 1]);
+  assert.equal(closed.closed, 1);
+  assert.equal(closed.project.lines[0].end, 3000, 'ends when the next line starts');
+  assert.equal(closed.project.lines[1].end, 4400, 'not before a break');
+  const noBreak = project([song.lines[0], song.lines[1], song.lines[3]]);
+  const breaks = A.addBreaks(noBreak, 4000);
+  assert.equal(breaks.added, 1);
+  assert.equal(breaks.project.lines[2].instrumental, true);
+  assert.equal(breaks.project.lines[2].start, 4400);
+  assert.equal(A.addBreaks(song, 4000).added, 0, 'a break already there');
+  assert.equal(A.addBreaks(noBreak, 6000).added, 0, 'shorter than the chosen gap');
+}
+
+// Bulk: delete, clear word timing, ad-libs.
+{
+  assert.deepEqual(texts(A.deleteLines(song, [0, 2])), ['Never let go', 'I still wait']);
+  const cleared = A.clearWordTiming(song, [1]);
+  assert.ok(cleared.lines[1].words.every((w) => w.start == null));
+  assert.equal(A.setAdLibs(song, [1], true).lines[1].background, true);
+}
+
+// Find and replace: in words (timing kept), whole words only by default, and across words.
+{
+  const lyric = project([timed([['Gonna', 0, 300], ['go,', 300, 600], ['gone', 600, 900]])]);
+  const one = A.findReplace(lyric, 'go', 'went');
+  assert.equal(one.replaced, 1, 'whole word: "Gonna" and "gone" stay');
+  assert.deepEqual(times(one.project.lines[0]), [['Gonna', 0, 300], ['went,', 300, 600], ['gone', 600, 900]]);
+  assert.equal(A.findReplace(lyric, 'go', 'x', { wholeWord: false }).replaced, 3);
+  assert.equal(A.findReplace(lyric, 'GONNA', 'going to', { matchCase: true }).replaced, 0);
+  const spaced = A.findReplace(lyric, 'gonna go', 'went', {});
+  assert.equal(spaced.retimed, 1, 'fewer words: the line keeps its timing and is marked to fix');
+  assert.equal(spaced.project.lines[0].flagged, true);
+  assert.equal(A.findReplace(lyric, 'go', 'went', { indices: [] }).replaced, 0, 'only the chosen rows');
+}
+
+// Tidy: capitals and trailing commas / full stops, timing kept; an ellipsis stays.
+{
+  const lyric = project([timed([['hold', 0, 1], ['on.', 1, 2]]), timed([['and', 2, 3], ['then...', 3, 4]])]);
+  const caps = A.capitalizeLineStarts(lyric);
+  assert.deepEqual(texts(caps.project), ['Hold on.', 'And then...']);
+  const tidy = A.removeTrailingPunctuation(lyric);
+  assert.equal(tidy.changed, 1);
+  assert.deepEqual(texts(tidy.project), ['hold on', 'and then...']);
+  assert.equal(tidy.project.lines[0].words[1].end, 2);
+}
+
+// Check the song: overlaps, order, short and unsynced.
+{
+  const messy = project([
+    timed([['One', 1000, 1500], ['two', 1500, 1520]]),
+    timed([['Three', 1400, 1800], ['four', 1300, 2000]]),
+    { id: 'u', background: false, words: S.splitWords('not yet'), start: null, end: null },
+  ]);
+  const kinds = A.checkSong(messy).map((issue) => `${issue.index}:${issue.kind}`);
+  assert.deepEqual(kinds, ['0:short', '1:overlap', '1:order', '2:unsynced']);
+  assert.deepEqual(A.checkSong(song), []);
+}
+
+console.log('Sync Studio advanced checks passed: edit as text, shift, stretch, combine, split, spread, close gaps, breaks, bulk edits, find and replace, tidy, song check.');

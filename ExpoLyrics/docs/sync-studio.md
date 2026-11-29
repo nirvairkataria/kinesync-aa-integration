@@ -41,13 +41,14 @@ its own first tap (Start still carries on). The "Hold" chip next to it switches
 on holding: hold Start or Commit for 0.3 s or more and letting go ends the
 word that press started, as End would (a quick tap still only starts it). It
 only ends that very word while it is still being sung, so a Commit that
-ended the line ("Last G: End") or a Commit that only ended a picked word
-leaves everything as it is when you let go. End ends
+ended the line ("Last G: End") leaves everything as it is when you let go. End ends
    it and moves on when there is a pause (with nothing started on the new
    line, End re-ends the line before). To fix one word, tap it in the line
    above the keys (it turns gold): Start re-times its start, then Commit or End
-   sets its end (Commit also moves the next word's start to meet it). Tap it
-   again to let go. Or *Slide* (like Musixmatch),
+   sets its end. Commit carries the fix on along the line: the next word starts
+   there and is being sung, picked, so each Commit fixes one more word until
+   the line's last one. End stops the fix where it is. Tap the picked word
+   again to let go. Hold the line above the keys to open "Adjust words" for it. Or *Slide* (like Musixmatch),
    where you hold the bar under the line and slide right. A highlighter
    lights the line letter by letter: a word (or syllable) starts when its
    first letter lights and ends when its last letter lights. Between words
@@ -152,12 +153,12 @@ to it), then Duet or Main singer. Duet lines show "DUET" and sit on the right.
 Their ad-libs go with them, a line added below a duet line is sung by the
 same singer, and the TTML marks them as the second singer (`ttm:agent="v2"`).
 
-Hindi and English script: hold a row and choose "Hindi / English script…".
+Hindi and English script: in Advanced (below), "Hindi / English script".
 "English words in English letters" turns English words written in Devanagari
 back into English (बेबी आई लव यू becomes baby I love you), and "Hindi words
 in Devanagari" turns Hindi written in English letters into Devanagari (tera
-dil becomes तेरा दिल). It works on that line, or on the whole song with
-"Whole song". Gemini (the Gemini API key in Settings, the same one used for
+dil becomes तेरा दिल). It works on the lines selected in Advanced, or on the
+whole song with none selected. Gemini (the Gemini API key in Settings, the same one used for
 translations) decides which words are English and which are Hindi. Its answer
 is only used where it is safe: the line must keep the same number of words,
 a changed word must end up in the other script, very common Hindi or English
@@ -175,6 +176,42 @@ of every line at once: a part inside a line becomes an ad-lib below it, a whole
 line in brackets becomes an ad-lib itself, and each word keeps its timing.
 Undo/redo cover every edit. The draft
 is kept on the device.
+
+## Advanced
+
+The Advanced button, next to Preview, opens quick edits for many lines at
+once. "Select lines" picks lines in the list (tap each, or hold a line to pick
+every line from the last one picked to it), and Done brings them back. Tools
+that work on lines use the selected ones, the rest work on the whole song or
+on the selection when there is one. Undo takes any of them back.
+
+- Edit lyrics as text: the whole song in one box, a line per row ("(…)" is an
+  ad-lib, "♪" a break). Lines left as they were keep everything. A changed
+  line in the same place keeps its line timing, and its word timing when it
+  has as many words (otherwise it is marked to fix). New lines are unsynced.
+- Shift timing: the selection (or the whole song) earlier or later by a time
+  typed in, like 0.5 or 250ms.
+- Stretch between two points: what is at one time should be at another, for
+  two points, and everything between moves in proportion. For lyrics that
+  drift because the recording is a little faster or slower. "Now" fills in
+  the song's position.
+- Find and replace, with whole words and capitals options. A find without
+  spaces changes words in place and keeps their timing. One with spaces
+  changes the line, keeping word timing when the word count stays the same.
+- Add instrumental breaks wherever lines are at least a chosen time apart.
+- Check the song: overlapping lines, words out of order, very short or very
+  long words and unsynced lines. Tapping one goes to its line.
+- Tidy capitals and punctuation: capitalise each line's first word, or remove
+  a line's end comma or full stop (an ellipsis stays).
+- Hindi / English script, and split syllables (by guess, in the "Guess in"
+  language).
+- For selected lines: combine them into one line (every word keeps its timing,
+  later lines' first words lose their capital except "I", and an optional ","
+  where they meet), split one at a word (each part keeps its timing, the new
+  line's first word capitalised or not), spread words over the line (a first
+  word sync for line-synced lines, by word length), close gaps (each line ends
+  when the next starts, not before a break), clear word timing, make ad-libs
+  or main lines, duet or main singer, and delete.
 
 ## Timing
 
@@ -201,6 +238,11 @@ The parts are kept apart so another front end can reuse them as they are:
 - `lib/sync-studio/engine.ts`: every edit, as pure functions that take a
   project and return a new one (`extractAllBracketed`, `tapWord`,
   `markLineStart` and the rest). No React.
+- `lib/sync-studio/advanced.ts`: the Advanced tools, as pure functions of a
+  project that return a new one and a summary (`editLyricsText`,
+  `stretchTiming`, `combineLines`, `splitLineAt`, `findReplace`,
+  `checkSong` and the rest). No React. `components/sync-studio/advanced-panel.tsx`
+  is only their screen.
 - `lib/sync-studio/history.ts`: the open project with undo and redo, and
   what leaving it does to the drafts (`createStudioHistory`). No React.
 - `lib/sync-studio/session.ts`: a whole session without any UI

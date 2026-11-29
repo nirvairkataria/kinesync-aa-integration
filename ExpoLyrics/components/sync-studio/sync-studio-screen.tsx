@@ -12,6 +12,7 @@ import { StartPanel } from '@/components/sync-studio/start-panel';
 import { useSyncStudio } from '@/components/sync-studio/use-sync-studio';
 import { useStudioSession } from '@/components/sync-studio/use-studio-session';
 import { WordPad } from '@/components/sync-studio/word-pad';
+import { AdvancedPanel } from '@/components/sync-studio/advanced-panel';
 import { ExportFormatSheet } from '@/components/lyrics/export-format-sheet';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
@@ -62,7 +63,11 @@ export default function SyncStudioScreen() {
   const [speedOpen, setSpeedOpen] = useState(false);
   const [syllables, setSyllables] = useState<number | null>(null);
   /** The line whose Hindi / English script sheet is open. */
-  const [scriptFor, setScriptFor] = useState<number | null>(null);
+  /** Hindi / English script for these rows (null: the whole song), from Advanced. */
+  const [scriptFor, setScriptFor] = useState<{ indices: number[] | null } | null>(null);
+  /** Advanced tools (components/sync-studio/advanced-panel.tsx), and the lines picked for them. */
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [selection, setSelection] = useState<number[]>([]);
   const [leadInOpen, setLeadInOpen] = useState(false);
   /** The TTML / LRC export sheet. */
   const [exportOpen, setExportOpen] = useState(false);
@@ -121,13 +126,13 @@ export default function SyncStudioScreen() {
    * Batch "Apply timing to all similar lines": lines are picked right in the
    * lyrics list. Only word-synced lines with a match can be picked.
    */
-  const [batch, setBatch] = useState<{ mode: 'timing' | 'duet'; picked: number[]; include: boolean; anchor: number } | null>(null);
+  const [batch, setBatch] = useState<{ mode: 'timing' | 'duet' | 'select'; picked: number[]; include: boolean; anchor: number } | null>(null);
   const batchRef = useRef(batch);
   batchRef.current = batch;
   const batchMode = batch?.mode;
   // Timing: word-synced lines with a match can lend their timing. Duet: any main lyric line.
   const pickable = useMemo(() => new Set(batchMode && project ? project.lines.flatMap((line, i) =>
-    (batchMode === 'duet' ? canBeDuet(line) : !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length) ? [i] : []) : []),
+    (batchMode === 'select' ? true : batchMode === 'duet' ? canBeDuet(line) : !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length) ? [i] : []) : []),
   [batchMode, project]);
   const batchPreview = useMemo(() => batch?.mode === 'timing' && project
     ? { off: applyTimingFromLines(project, batch.picked), on: applyTimingFromLines(project, batch.picked, { includeSynced: true }) } : null, [batch, project]);
@@ -247,7 +252,10 @@ export default function SyncStudioScreen() {
           <Ionicons name="timer-outline" size={14} color={Design.text} />
           <Text style={styles.chipText}>Lead-in {(settings.leadInMs / 1000).toFixed(2)} s</Text>
         </Button>
-        <Button style={styles.previewButton} onPress={() => { setFixRow(null); openPreview(); }} accessibilityLabel="Preview">
+        <Button style={[styles.previewButton, styles.advancedButton]} onPress={() => setAdvancedOpen(true)} accessibilityLabel="Advanced tools">
+          <Ionicons name="construct-outline" size={18} color={Design.text} /><Text style={styles.advancedText}>Advanced</Text>
+        </Button>
+        <Button style={[styles.previewButton, styles.previewAfterAdvanced]} onPress={() => { setFixRow(null); openPreview(); }} accessibilityLabel="Preview">
           <Ionicons name="eye-outline" size={18} color={Design.accentInk} /><Text style={styles.previewText}>Preview</Text>
         </Button>
       </View>
@@ -265,7 +273,16 @@ export default function SyncStudioScreen() {
         <Text style={styles.listHint}>Tap a line to jump there. Hold a line to edit it, make it an ad-lib or add one.</Text>
       </ScrollView>
 
-      {batch?.mode === 'duet' ? <View style={styles.dock}>
+      {batch?.mode === 'select' ? <View style={styles.dock}>
+        <Text style={styles.sheetTitle}>{batch.picked.length} {batch.picked.length === 1 ? 'line' : 'lines'} selected</Text>
+        <Text style={styles.dockHint}>Tap lines to select them. Hold a line to select every line up to it.</Text>
+        <View style={styles.row}>
+          <Button style={[styles.secondary, styles.slim]} onPress={() => { setBatch(null); setAdvancedOpen(true); }}><Text style={styles.buttonText}>Cancel</Text></Button>
+          <Button style={[styles.primary, styles.slim, styles.flex]} onPress={() => { setSelection(batch.picked); setBatch(null); setAdvancedOpen(true); }}>
+            <Text style={styles.primaryText}>Done</Text>
+          </Button>
+        </View>
+      </View> : batch?.mode === 'duet' ? <View style={styles.dock}>
         <Text style={styles.sheetTitle}>{batch.picked.length} {batch.picked.length === 1 ? 'line' : 'lines'} picked</Text>
         <Text style={styles.dockHint}>Tap lines to pick them; hold a line to pick every line from the last one picked to it. Ad-libs follow their line.</Text>
         <View style={styles.row}>
@@ -368,7 +385,7 @@ export default function SyncStudioScreen() {
           <Button style={styles.secondary} onPress={() => advanceWords()}><Ionicons name="arrow-forward" size={18} color={Design.text} /><Text style={styles.buttonText}>Keep it, next line</Text></Button>
         </> : current ? <>
           <WordPad line={current} method={settings.wordMethod} onStart={tapStartKey} onCommit={tapCommitKey} onEnd={tapEndKey} onRelease={releaseKey}
-            focus={focus} onPickUnit={pickUnit}
+            focus={focus} onPickUnit={pickUnit} onHold={() => setWordTimer(cursor)}
             onSwipeBegin={swipeBegin} onSwipeMove={swipeTo} onSwipeEnd={swipeEnd} />
           <View style={styles.row}>
             {settings.wordMethod === 'tap' ? <Button style={[styles.secondary, styles.slim, styles.flex]} onPress={restartTapLine} accessibilityLabel="Restart this line">
@@ -386,7 +403,6 @@ export default function SyncStudioScreen() {
       onLineTiming={(index) => setLineTimer(index)}
       onPickDuet={(index) => setBatch({ mode: 'duet', picked: [index], include: false, anchor: index })}
       onSyllables={(index) => setSyllables(index)}
-      onScript={(index) => setScriptFor(index)}
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
       onPickAdLib={(index) => setAdLibPicker(index)}
@@ -413,8 +429,14 @@ export default function SyncStudioScreen() {
     <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
     <ExportFormatSheet visible={exportOpen} onClose={() => setExportOpen(false)}
       onExport={(format) => { setExportOpen(false); run(() => exportLyrics(format)); }} />
-    <ScriptModal index={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
+    <ScriptModal request={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
       onDone={(message) => { setScriptFor(null); setNotice(message); }} />
+    <AdvancedPanel open={advancedOpen} project={project} selection={selection} position={position} syllableLanguage={settings.syllableLanguage}
+      apply={apply} onClose={() => setAdvancedOpen(false)} onNotice={setNotice}
+      onSelectLines={() => { setAdvancedOpen(false); setBatch({ mode: 'select', picked: selection, include: false, anchor: selection.at(-1) ?? 0 }); }}
+      onClearSelection={() => setSelection([])}
+      onScript={(indices) => { setAdvancedOpen(false); setScriptFor({ indices }); }}
+      onJump={(index) => { setAdvancedOpen(false); goTo(index, true); }} />
     <SimilarLinesModal request={similar} project={project} onClose={() => setSimilar(null)}
       onPickInList={(index) => { setSimilar(null); setBatch({ mode: 'timing', picked: [index], include: false, anchor: index }); }}
       onConfirm={({ index, kind }, include) => {
@@ -620,11 +642,10 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onScript, onApplySimilar, onPickDuet }: {
+function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onApplySimilar, onPickDuet }: {
   index: number | null; project: StudioProject; stage: StudioStage; onClose: () => void; onLineTiming: (index: number) => void;
   onSyllables: (index: number) => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   /** Hindi / English script: English words back to English letters, or Hindi words to Devanagari. */
-  onScript: (index: number) => void;
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
   onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void; onApplySimilar: (index: number) => void;
   /** Mark several lines as duet at once, picked in the lyrics list. */
@@ -655,7 +676,6 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
           ? <MenuItem icon="time-outline" label="Adjust timing" onPress={act(() => onLineTiming(index))} />
           : !instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
         {!instrumental && row.words.length ? <MenuItem icon="cut-outline" label="Split syllables" onPress={act(() => onSyllables(index))} /> : null}
-        {!instrumental && row.words.length ? <MenuItem icon="language-outline" label="Hindi / English script…" onPress={act(() => onScript(index))} /> : null}
         {!instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
@@ -1056,16 +1076,16 @@ type SimilarKind = 'timing' | 'splits';
  * letters, or Hindi words in Latin letters to Devanagari, for this line or the
  * whole song (lib/sync-studio/script-convert.ts). Timing stays.
  */
-function ScriptModal({ index, project, apply, onClose, onDone }: {
-  index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
+function ScriptModal({ request, project, apply, onClose, onDone }: {
+  request: { indices: number[] | null } | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   onClose: () => void; onDone: (message: string) => void;
 }) {
   const [target, setTarget] = useState<ScriptTarget>('english');
-  const [whole, setWhole] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (index != null) { setBusy(false); } }, [index]);
-  if (index == null || !project.lines[index]) return null;
-  const indices = whole ? project.lines.map((_, i) => i) : [index];
+  useEffect(() => { if (request) { setBusy(false); } }, [request]);
+  if (!request) return null;
+  // The lines picked in Advanced, or the whole song.
+  const indices = request.indices ?? project.lines.map((_, i) => i);
   const lines = scriptLines(project, indices, target);
   const choices: { value: ScriptTarget; label: string; example: string }[] = [
     { value: 'english', label: 'English words in English letters', example: 'बेबी आई लव यू → baby I love you' },
@@ -1101,11 +1121,7 @@ function ScriptModal({ index, project, apply, onClose, onDone }: {
             <Text style={styles.dockHint}>{choice.example}</Text>
           </View>
         </Pressable>)}
-        <Pressable onPress={() => setWhole((value) => !value)} style={styles.checkRow} disabled={busy}
-          accessibilityRole="checkbox" accessibilityState={{ checked: whole }}>
-          <Ionicons name={whole ? 'checkbox' : 'square-outline'} size={22} color={whole ? Design.accent : Design.muted} />
-          <Text style={[styles.buttonText, styles.flex]}>Whole song, not just this line</Text>
-        </Pressable>
+        <Text style={styles.dockHint}>{request.indices ? `In the ${request.indices.length} selected ${request.indices.length === 1 ? 'line' : 'lines'}.` : 'In the whole song.'}</Text>
         <Text style={styles.dockHint}>{lines.length ? `${lines.length} ${lines.length === 1 ? 'line has' : 'lines have'} words to check.` : 'No words in that script here.'}</Text>
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex]} onPress={onClose} disabled={busy}><Text style={styles.buttonText}>Cancel</Text></Button>
@@ -1282,6 +1298,9 @@ const styles = StyleSheet.create({
   segmentTextActive: { color: Design.text },
   previewButton: { marginLeft: 'auto', flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, backgroundColor: Design.accent },
   previewText: { color: Design.accentInk, fontSize: 13, fontWeight: '700' },
+  advancedButton: { backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: Design.border },
+  advancedText: { color: Design.text, fontSize: 13, fontWeight: '700' },
+  previewAfterAdvanced: { marginLeft: 0 },
   progress: { color: Design.muted, fontSize: 12, paddingHorizontal: 20, paddingBottom: 4 },
   list: { paddingHorizontal: 12, paddingBottom: 24, gap: 4 },
   listHint: { color: 'rgba(255,255,255,0.4)', fontSize: 12, textAlign: 'center', paddingTop: 12 },
