@@ -120,7 +120,9 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
   private fun prepare(width: Int, height: Int): Boolean {
     if (reader != null && width == readerWidth && height == readerHeight) return true
     releaseReader()
-    scale = max(1f, height / LOGICAL_HEIGHT)
+    // From the width: a line wraps the same in split screen as in full screen
+    // (two lines stay two lines), only smaller.
+    scale = max(MIN_SCALE, width / LOGICAL_WIDTH)
     pendingWidth = 0
     pendingHeight = 0
     val next = try {
@@ -261,8 +263,9 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
 
   private companion object {
     const val TAG = "KineSyncAndroidAuto"
-    /** The list's height in Rust's units: smaller is bigger text (the car is read from further away). */
-    const val LOGICAL_HEIGHT = 240f
+    /** The list's width in Rust's units: smaller is bigger text (the car is read from further away). */
+    const val LOGICAL_WIDTH = 680f
+    const val MIN_SCALE = 0.5f
     /** One car frame ahead: the Rust frame started now is shown at the next car frame. */
     const val FRAME_AHEAD_MS = 16.0
     const val FOLLOW_AFTER_MS = 3000L

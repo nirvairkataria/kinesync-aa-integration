@@ -4,9 +4,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, 
 import { scheduleOnRN } from 'react-native-worklets';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlaybackStore } from '@/store/playback-store';
-import { useScriptDisplay } from '@/lib/script-display/use-script-display';
-import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
-import { useHoldLrcRedLines } from '@/lib/line-hold/setting';
+import { useDisplayLyrics } from '@/lib/display-lyrics';
 import type { LyricLine, LyricsMetadata, Track } from '@/types/bridge';
 
 type Packet = {
@@ -29,12 +27,8 @@ export function withLyricsPacketTransition<Props extends { demoLyrics?: LyricLin
   const LiveTransition = memo(function LiveTransition(props: Props) {
     const stored = usePlaybackStore(useShallow(state => ({ lyrics: state.lyrics, lyricsSource: state.lyricsSource,
       lyricsMetadata: state.lyricsMetadata, lyricsStatusMessage: state.lyricsStatusMessage, currentTrack: state.currentTrack })));
-    // "Bilingual songs" display setting (lib/script-display): the shown text only.
-    const scriptLyrics = useScriptDisplay(stored.lyrics, stored.currentTrack);
-    // "Hold lrc.red lines" (lib/line-hold): a line stays lit until the next one starts, over short gaps.
-    const holdLines = useHoldLrcRedLines();
-    const shownLyrics = useMemo(() => (holdLines ? holdLinesUntilNext(scriptLyrics, stored.lyricsSource) : scriptLyrics),
-      [holdLines, scriptLyrics, stored.lyricsSource]);
+    // This fork's display settings (bilingual text, held lrc.red lines): lib/display-lyrics.ts.
+    const shownLyrics = useDisplayLyrics(stored.lyrics, stored.lyricsSource, stored.currentTrack);
     const packet = useMemo(() => (shownLyrics === stored.lyrics ? stored : { ...stored, lyrics: shownLyrics }), [stored, shownLyrics]);
     const reducedMotion = useReducedMotion();
     const isActive = props.active !== false;

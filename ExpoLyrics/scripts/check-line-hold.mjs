@@ -25,7 +25,8 @@ const lyrics = [
 const held = H.holdLinesUntilNext(lyrics, 'lrc-red-karaoke');
 assert.equal(held[0].lineEndTime, 4200, 'a 1.6 s gap: the line holds until the next line starts');
 assert.deepEqual(held[0].syllables, lyrics[0].syllables, 'every word keeps its timing');
-assert.equal(held[1].lineEndTime, 5200, 'a 6.8 s gap is an instrumental break: unchanged');
+assert.equal(held[1].lineEndTime, 7200, 'a 6.8 s gap is an instrumental break: the line stays lit 2 s after its last word');
+assert.deepEqual(held[1].syllables, lyrics[1].syllables);
 assert.equal(held[2], lyrics[2], 'the last line is unchanged');
 assert.equal(lyrics[0].lineEndTime, 2600, 'the stored lyrics are not changed');
 
@@ -35,6 +36,8 @@ assert.deepEqual(at(3500), { startIndex: 0, endIndex: 0 }, 'held: still on the f
 const unheld = (position) => L.getAutoScrollTargetRange(L.getPlaybackWindowState(position, lyrics), position, lyrics);
 assert.deepEqual(unheld(3500), { startIndex: 1, endIndex: 1 }, 'without it the scroll moved on early (the reported jump)');
 assert.equal(L.getPlaybackWindowState(8000, held).isLongPause, true, 'the long break still shows as a break');
+assert.deepEqual(at(6500), { startIndex: 1, endIndex: 1 }, 'before the break: still on its line 1.3 s after the last word');
+assert.equal(L.getPlaybackWindowState(6500, held).isLongPause, false);
 
 // Only lrc.red, and nothing to do leaves the same array.
 assert.equal(H.holdLinesUntilNext(lyrics, 'spicy-lyrics-syllable'), lyrics);
@@ -46,4 +49,10 @@ assert.equal(H.holdLinesUntilNext(withAdLib, 'lrc-red-karaoke')[0].lineEndTime, 
 const overlapping = [lyrics[0], line(2400, 3000, [['early', 2400, 3000]])];
 assert.equal(H.holdLinesUntilNext(overlapping, 'lrc-red-karaoke')[0], overlapping[0], 'overlapping lines are left alone');
 
-console.log('Line hold checks passed: lrc.red lines held over short gaps, words untouched, breaks unchanged, other sources untouched.');
+// Every renderer gets the held lines: the Rust view (the phone's) and the old one share one hook.
+const fs = await import('node:fs');
+const source = file => fs.readFileSync(path.join(root, file), 'utf8');
+assert.match(source('components/lyrics/rust/rust-lyrics-view.tsx'), /const shownLyrics = useDisplayLyrics\(storedLyrics, lyricsSource, shownTrack\);/);
+assert.match(source('components/lyrics/lyrics-packet-transition.tsx'), /useDisplayLyrics\(stored\.lyrics, stored\.lyricsSource, stored\.currentTrack\)/);
+
+console.log('Line hold checks passed: lrc.red lines held over short gaps, words untouched, 2 s hold before breaks, other sources untouched.');

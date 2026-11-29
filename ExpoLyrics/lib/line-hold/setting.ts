@@ -35,3 +35,15 @@ export function useHoldLrcRedLines(): boolean {
   }, []);
   return value;
 }
+
+/** Outside React (the Android Auto car screen): the setting now, loading it once. */
+export function holdLrcRedLinesEnabled(): boolean {
+  void load();
+  return enabled;
+}
+
+/** Outside React: told when the setting changes (also once it has loaded). Returns the unsubscribe. */
+export function onHoldLrcRedLinesChange(listener: (value: boolean) => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}

@@ -107,6 +107,12 @@ next merge:
 - Modals: every Modal needs a gesture-handler root inside for the app's
   buttons to work (`components/ui/gesture-modal.tsx`, checked by
   `scripts/check-modal-touch.mjs`).
+- Display settings for every renderer: `ExpoLyrics/lib/display-lyrics.ts`
+  (bilingual text, then held lrc.red lines) is used by the Rust view (one
+  hook in `components/lyrics/rust/rust-lyrics-view.tsx`) and the old one
+  (`lyrics-packet-transition.tsx`). The car holds lrc.red lines too
+  (`lib/android-auto.ts`). Before an instrumental break an lrc.red line
+  stays lit 2 seconds after its last word.
 - A few upstream checks were adapted to this fork's features (share screen,
   Android Auto, vault sync, the Chinese translation filter). Each change says
   why in a comment.

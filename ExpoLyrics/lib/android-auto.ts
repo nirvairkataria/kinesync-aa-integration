@@ -11,6 +11,8 @@ import {
 } from '@/lib/android-auto-snapshot';
 import { installBackupTimers } from '@/lib/android-auto-timers';
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
+import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
+import { holdLrcRedLinesEnabled, onHoldLrcRedLinesChange } from '@/lib/line-hold/setting';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type TransportEvent = {
@@ -161,7 +163,10 @@ export function startAndroidAutoSync() {
     module.updatePlayback(JSON.stringify(snapshot));
   };
   const publishLyrics = () => {
-    const state = usePlaybackStore.getState();
+    const stored = usePlaybackStore.getState();
+    // "Hold lrc.red lines" (lib/line-hold), as the phone shows them.
+    const shown = holdLrcRedLinesEnabled() ? holdLinesUntilNext(stored.lyrics, stored.lyricsSource) : stored.lyrics;
+    const state = shown === stored.lyrics ? stored : { ...stored, lyrics: shown };
     const lyrics = makeAndroidAutoLyrics(state);
     // While a car is connected the car draws the lines with the Rust renderer,
     // from the same track packet the phone's lyrics view prepares.
@@ -198,10 +203,12 @@ export function startAndroidAutoSync() {
     if (connected) { publishLyrics(); publishPlayback(); }
   });
   const transport = module.addListener('onTransportCommand', handleTransport);
+  const stopHoldWatch = onHoldLrcRedLinesChange(() => publishLyrics());
 
   return () => {
     unsubscribeStore();
     connection.remove();
     transport.remove();
+    stopHoldWatch();
   };
 }

@@ -12,6 +12,7 @@ import type { PreviewPlaybackAnchor } from '@/components/lyrics/use-playback-tim
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
 import { LANDSCAPE_FONT_SCALE } from '@/constants/player-layout';
 import { useLyricsZoom } from '@/lib/lyrics-zoom';
+import { useDisplayLyrics } from '@/lib/display-lyrics';
 import { selectTimedLyricLines, shouldHideTimedRenderer } from '@/lib/lyrics-timing';
 import { getStaticLineText, StaticLyricsView } from './static-lyrics-view';
 
@@ -66,10 +67,14 @@ export const RustLyricsView = memo(function RustLyricsView({ active, previewPosi
 }) {
   const isDemo = demoLyrics !== undefined;
   const interactive = !isDemo || demoInteractive;
-  const rawLyrics = usePlaybackStore(state => demoLyrics ?? state.lyrics);
-  const arrival = __DEV__ ? arrivalTrace?.arrivalHandle(rawLyrics) : undefined;
+  const storedLyrics = usePlaybackStore(state => demoLyrics ?? state.lyrics);
   const metadata = usePlaybackStore(state => isDemo ? null : state.lyricsMetadata);
   const lyricsSource = usePlaybackStore(state => isDemo ? '' : state.lyricsSource);
+  // This fork's display settings (bilingual text, held lrc.red lines), not in the tour's demo.
+  const shownTrack = usePlaybackStore(state => isDemo ? null : state.currentTrack);
+  const shownLyrics = useDisplayLyrics(storedLyrics, lyricsSource, shownTrack);
+  const rawLyrics = isDemo ? storedLyrics : shownLyrics;
+  const arrival = __DEV__ ? arrivalTrace?.arrivalHandle(rawLyrics) : undefined;
   // Plain lyrics use the raw store rows, including older provider results
   // that lack the untimed flag.
   const timedLyrics = useMemo(() => selectTimedLyricLines(rawLyrics), [rawLyrics]);

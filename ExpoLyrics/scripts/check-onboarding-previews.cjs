@@ -16,7 +16,8 @@ const code = buildSync({
   jsx: 'automatic',
   write: false,
   tsconfig: path.join(app, 'tsconfig.json'),
-  external: ['react', 'react/jsx-runtime', 'react-native', 'expo-modules-core', '@/store/playback-store'],
+  // This fork's display settings (lib/display-lyrics.ts) reach for app settings: stubbed below.
+  external: ['react', 'react/jsx-runtime', 'react-native', 'expo-modules-core', '@/store/playback-store', '@/lib/display-lyrics'],
 }).outputFiles[0].text;
 
 function load(available, live) {
@@ -39,6 +40,7 @@ function load(available, live) {
       requireOptionalNativeModule: () => available ? { abiVersion: () => 11, monotonicMs: () => 9000 } : null,
       requireNativeViewManager: () => 'NativeView',
     },
+    '@/lib/display-lyrics': { useDisplayLyrics: lyrics => lyrics },
     '@/store/playback-store': { usePlaybackStore: Object.assign(select => select(liveState), {
       getState: live ? () => live : rejectLiveInput, subscribe: live ? () => () => {} : rejectLiveInput,
     }) },
