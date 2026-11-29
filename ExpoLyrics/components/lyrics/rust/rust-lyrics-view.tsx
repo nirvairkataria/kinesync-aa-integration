@@ -11,6 +11,7 @@ import type { PreviewPlaybackAnchor } from '@/components/lyrics/use-playback-tim
 
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
 import { LANDSCAPE_FONT_SCALE } from '@/constants/player-layout';
+import { useLandscapeWide } from '@/lib/landscape-wide';
 import { useLyricsZoom } from '@/lib/lyrics-zoom';
 import { useDisplayLyrics } from '@/lib/display-lyrics';
 import { selectTimedLyricLines, shouldHideTimedRenderer } from '@/lib/lyrics-timing';
@@ -104,10 +105,14 @@ export const RustLyricsView = memo(function RustLyricsView({ active, previewPosi
   const style = usePlaybackStore(state => isDemo ? demoStyle : state.lyricsStyle);
   const showTranslation = usePlaybackStore(state => isDemo ? showTranslatedText ?? true : state.showTranslatedText);
   const window = useWindowDimensions();
-  const landscape = window.width > window.height;
+  const landscapeScreen = window.width > window.height;
+  // This fork: the wide landscape layout (lib/landscape-wide.ts) lays the
+  // lyrics out as on a portrait phone, left aligned across the whole width.
+  const wideLayout = useLandscapeWide(state => state.wide) && !isDemo;
+  const landscape = landscapeScreen && !wideLayout;
   // This fork: the size picked by pinching the lyrics (LyricsPinchZoom), not in the tour's demo.
   const zoom = useLyricsZoom();
-  const fontScale = ((isDemo ? demoFontScale : undefined) ?? (landscape ? LANDSCAPE_FONT_SCALE : 1)) * (isDemo ? 1 : zoom);
+  const fontScale = ((isDemo ? demoFontScale : undefined) ?? (landscapeScreen ? LANDSCAPE_FONT_SCALE : 1)) * (isDemo ? 1 : zoom);
   const revision = useMemo(() => ({ generation: generation(), lyrics, trackId, style, fontScale, landscape, showTranslation, credits, empty }), [lyrics, trackId, style, fontScale, landscape, showTranslation, credits, empty]);
   const payload = useMemo(() => {
     if (showStaticLyrics) return { json: '', error: '' };

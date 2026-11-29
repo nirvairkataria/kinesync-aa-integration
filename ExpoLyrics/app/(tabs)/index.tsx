@@ -191,6 +191,7 @@ type PlaybackControlsDockProps = {
   controlsProgress?: SharedValue<number>;
   controlsCoverage?: SharedValue<{ top: number; bottom: number; originY: number }>;
   layout?: PlaybackControlsLayout;
+  hideTimeline?: boolean;
   previewPlaybackSource?: PreviewPlaybackSource;
   tourStep?: PlayerTourStep;
   previewTranslated?: boolean;
@@ -230,6 +231,7 @@ const PlaybackControlsDock = memo(function PlaybackControlsDock({
   controlsProgress,
   controlsCoverage,
   layout,
+  hideTimeline,
   previewPlaybackSource,
   tourStep,
   previewTranslated,
@@ -272,6 +274,7 @@ const PlaybackControlsDock = memo(function PlaybackControlsDock({
       controlsProgress={controlsProgress}
       controlsCoverage={controlsCoverage}
       layout={layout}
+      hideTimeline={hideTimeline}
     />
   );
 });
@@ -457,6 +460,28 @@ export default function HomeScreen() {
   const landscapeWide = useLandscapeWide((state) => state.wide);
   useEffect(loadLandscapeWide, []);
   const landscapeWideLayout = isLandscape && landscapeWide && !tour.active;
+  // The wide layout's buttons at the top right fade out a few seconds after
+  // the last touch, and come back on the next one.
+  const wideButtonsShown = useSharedValue(1);
+  const wideButtonsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showWideButtons = useCallback(() => {
+    if (wideButtonsTimer.current) clearTimeout(wideButtonsTimer.current);
+    wideButtonsTimer.current = null;
+    wideButtonsShown.value = withTiming(1, { duration: 180 });
+  }, [wideButtonsShown]);
+  const fadeWideButtonsLater = useCallback(() => {
+    if (wideButtonsTimer.current) clearTimeout(wideButtonsTimer.current);
+    wideButtonsTimer.current = setTimeout(() => {
+      wideButtonsTimer.current = null;
+      wideButtonsShown.value = withTiming(0, { duration: 600 });
+    }, WIDE_BUTTONS_HIDE_MS);
+  }, [wideButtonsShown]);
+  useEffect(() => {
+    if (!landscapeWideLayout) return;
+    showWideButtons();
+    fadeWideButtonsLater();
+    return () => { if (wideButtonsTimer.current) clearTimeout(wideButtonsTimer.current); };
+  }, [landscapeWideLayout, showWideButtons, fadeWideButtonsLater]);
   useEffect(() => {
     if (tour.active && isLandscape && tour.step === 'lyrics') usePlayerTourStore.getState().advance('lyrics');
   }, [tour.active, tour.step, isLandscape]);
@@ -1281,6 +1306,30 @@ export default function HomeScreen() {
       fullscreenAlbumProgress={fullscreenAlbumProgress}
     />
   ) : null;
+  // The wide layout: only previous, play and next, no timeline.
+  const landscapeWideControls = landscapeWideLayout ? (
+    <PlaybackControlsDock
+      controlsDisabled={!tour.active && nativeUnavailable}
+      previousDisabled={!tour.active && previousDisabled}
+      nextDisabled={!tour.active && nextDisabled}
+      playPauseDisabled={!tour.active && playPauseDisabled}
+      seekDisabled={!tour.active && seekDisabled}
+      previewPlaybackSource={timelinePreviewSource}
+      pendingCommands={pendingCommands}
+      layout="overlay"
+      hideTimeline
+      isPlaying={controlsPlaying}
+      durationMs={currentTrack?.durationMs ?? 0}
+      onScrubPreview={handleScrubPreview}
+      onPlayPause={handlePlaybackPlayPause}
+      onPlayPauseResync={handlePlaybackResync}
+      onPrevious={handlePlaybackPrevious}
+      onNext={handlePlaybackNext}
+      onSeek={handleSeek}
+      onUserInteraction={handleControlsInteraction}
+      fullscreenAlbumProgress={fullscreenAlbumProgress}
+    />
+  ) : null;
   const landscapeUtilityControls = isLandscape ? (
     <PlaybackControlsDock
       controlsDisabled={!tour.active && nativeUnavailable}
@@ -1347,7 +1396,11 @@ export default function HomeScreen() {
       />
 
       {landscapeWideLayout ? (
-        <View style={styles.landscapeWideRoot}>
+        <View
+          style={styles.landscapeWideRoot}
+          onTouchStart={showWideButtons}
+          onTouchEnd={event => { if (event.nativeEvent.touches.length === 0) fadeWideButtonsLater(); }}
+          onTouchCancel={event => { if (event.nativeEvent.touches.length === 0) fadeWideButtonsLater(); }}>
           <SafeAreaView edges={_stableEdgesWideBar}>
             <LandscapeWideBar
               title={currentTrack?.title || "KineSync"}
@@ -1359,8 +1412,9 @@ export default function HomeScreen() {
               lyricsSource={lyricsSource}
               onMenuPress={handleOpenMenu}
               onExitWide={closeLandscapeWide}
-              controls={landscapeOverlayControls}
+              controls={landscapeWideControls}
               utilities={landscapeUtilityControls}
+              buttonsShown={wideButtonsShown}
             />
           </SafeAreaView>
           {lyricsMounted ? (
@@ -2005,6 +2059,7 @@ const _stableStyle2 = [
                 { paddingHorizontal: LANDSCAPE_LEFT_PANE_PADDING },
               ];
 const _stableEdges3 = ["top", "right", "bottom"] as const;
+const WIDE_BUTTONS_HIDE_MS = 3000;
 const _stableEdgesWideBar = ["top", "left", "right"] as const;
 const _stableEdgesWideLyrics = ["left", "right", "bottom"] as const;
 const _stableStyle4 = [

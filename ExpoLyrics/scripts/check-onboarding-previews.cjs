@@ -16,8 +16,8 @@ const code = buildSync({
   jsx: 'automatic',
   write: false,
   tsconfig: path.join(app, 'tsconfig.json'),
-  // This fork's display settings (lib/display-lyrics.ts) reach for app settings: stubbed below.
-  external: ['react', 'react/jsx-runtime', 'react-native', 'expo-modules-core', '@/store/playback-store', '@/lib/display-lyrics'],
+  // This fork's display settings (lib/display-lyrics.ts) reach for app settings: stubbed below, as is the wide landscape layout (lib/landscape-wide.ts).
+  external: ['react', 'react/jsx-runtime', 'react-native', 'expo-modules-core', '@/store/playback-store', '@/lib/display-lyrics', '@/lib/landscape-wide'],
 }).outputFiles[0].text;
 
 function load(available, live) {
@@ -41,6 +41,7 @@ function load(available, live) {
       requireNativeViewManager: () => 'NativeView',
     },
     '@/lib/display-lyrics': { useDisplayLyrics: lyrics => lyrics },
+    '@/lib/landscape-wide': { useLandscapeWide: select => select({ wide: false }) },
     '@/store/playback-store': { usePlaybackStore: Object.assign(select => select(liveState), {
       getState: live ? () => live : rejectLiveInput, subscribe: live ? () => () => {} : rejectLiveInput,
     }) },

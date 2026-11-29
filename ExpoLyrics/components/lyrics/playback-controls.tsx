@@ -93,6 +93,8 @@ type PlaybackControlsProps = {
   controlsProgress?: SharedValue<number>;
   controlsCoverage?: SharedValue<{ top: number; bottom: number; originY: number }>;
   layout?: PlaybackControlsLayout;
+  /** This fork: no timeline, only the transport buttons (the wide landscape layout). */
+  hideTimeline?: boolean;
   previewPlaybackSource?: PreviewPlaybackSource;
   tourStep?: PlayerTourStep;
   previewTranslated?: boolean;
@@ -304,6 +306,7 @@ export const PlaybackControls = memo(function PlaybackControls({
   controlsProgress,
   controlsCoverage,
   layout = 'default',
+  hideTimeline = false,
   previewPlaybackSource,
   tourStep,
   previewTranslated,
@@ -561,6 +564,7 @@ onPressIn={onUserInteraction}
         styles.card,
         isOverlay && styles.cardOverlay,
       ]}>
+      {hideTimeline ? null : (
       <Reanimated.View animatedProps={timelineAccess.animatedProps}
         onLayout={event => { timelineAccess.layout.value = { top: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height }; }}
         style={[{ gap: isOverlay ? 2 : 10 }, timelineRevealStyle]}>
@@ -579,6 +583,7 @@ onPressIn={onUserInteraction}
       />
 
       </Reanimated.View>
+      )}
       <Reanimated.View animatedProps={transportAccess.animatedProps}
         onLayout={event => { transportAccess.layout.value = { top: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height }; }}
         style={[styles.controlsRow, isOverlay && styles.controlsRowOverlay, transportRevealStyle]}>

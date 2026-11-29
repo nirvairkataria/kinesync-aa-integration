@@ -40,11 +40,18 @@ assert.equal(storage.get('kinesync_landscape_wide'), '0');
 const player = read('app/(tabs)/index.tsx');
 assert.match(player, /const landscapeWideLayout = isLandscape && landscapeWide && !tour\.active;/, 'not during the player tour');
 assert.match(player, /onWideLayoutPress=\{tour\.active \? undefined : openLandscapeWide\}/, 'the button is on the cover controls');
-assert.match(player, /controls=\{landscapeOverlayControls\}\s+utilities=\{landscapeUtilityControls\}/, 'the same controls as the cover overlay');
+assert.match(player, /controls=\{landscapeWideControls\}\s+utilities=\{landscapeUtilityControls\}\s+buttonsShown=\{wideButtonsShown\}/, 'transport in the row, the other buttons fading at the top right');
+assert.match(player, /const landscapeWideControls = landscapeWideLayout \? \(\s+<PlaybackControlsDock[^>]*?hideTimeline/, 'no timeline in the wide row');
+assert.match(read('components/lyrics/playback-controls.tsx'), /\{hideTimeline \? null : \(/, 'the dock can leave its timeline out');
+assert.match(player, /onTouchStart=\{showWideButtons\}/, 'a touch brings the buttons back');
+assert.match(player, /wideButtonsShown\.value = withTiming\(0,[^)]*\)[^]*?WIDE_BUTTONS_HIDE_MS/, 'they fade out after a while');
+const bar = read('components/lyrics/landscape-wide-bar.tsx');
+assert.match(bar, /pointerEvents: buttonsShown\.value > 0\.5/, 'faded buttons do not take the tap that brings them back');
+assert.match(read('components/lyrics/rust/rust-lyrics-view.tsx'), /const landscape = landscapeScreen && !wideLayout;/, 'wide lyrics laid out left aligned, as in portrait');
 assert.match(player, /style=\{styles\.landscapeWideLyrics\}>\s+<LyricsPinchZoom[^>]*>\{landscapeLyricsContent\}/, 'the lyrics fill the width below the row, and pinch there too');
 assert.match(read('components/lyrics/horizontal-player-panel.tsx'), /controlsOverlayVisible && onWideLayoutPress \?/, 'shown with the cover controls');
 
-console.log('Landscape wide layout checks passed: off by default, kept between launches, cover-controls button, shared controls and lyrics.');
+console.log('Landscape wide layout checks passed: off by default, kept between launches, cover-controls button, transport without a timeline, fading buttons, left-aligned lyrics.');
 
 // Pinch zoom (this fork's stand-in for text settings): every lyrics placement pinches, and Rust lays out at the size.
 assert.equal(player.match(/<LyricsPinchZoom enabled=\{!tour\.active && !showEmptyState && !showCarPlaceholder\}>/g)?.length, 3, 'portrait, landscape and wide landscape pinch');

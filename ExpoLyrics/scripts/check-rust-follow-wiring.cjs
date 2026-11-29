@@ -142,6 +142,8 @@ const imports = {
   '@/constants/player-layout': { LANDSCAPE_FONT_SCALE: 0.8 },
   // This fork's pinch zoom (lib/lyrics-zoom.ts): the default size.
   '@/lib/lyrics-zoom': { useLyricsZoom: () => 1 },
+  // This fork's wide landscape layout (lib/landscape-wide.ts): off.
+  '@/lib/landscape-wide': { useLandscapeWide: (select) => select({ wide: false }) },
   // This fork's display settings: the lyrics as they came.
   '@/lib/display-lyrics': { useDisplayLyrics: lyrics => lyrics },
   '@/lib/lyrics-timing': timing.exports,

@@ -23,11 +23,15 @@ These may stay in this fork. Each is self-contained so it can be left out.
   `ExpoLyrics/components/sync-studio/sync-studio-screen.tsx`, and its checks in
   `ExpoLyrics/scripts/check-sync-studio.mjs`.
 - Both use `ExpoLyrics/lib/hindi-script.ts`. Leave it out when leaving out both.
-- **Wide landscape layout** (the song and its controls along the top, the
-  lyrics across the whole width): `ExpoLyrics/lib/landscape-wide.ts`,
+- **Wide landscape layout** (the song, previous, play and next along the top,
+  the other buttons at the top right fading out while the screen is not
+  touched, and the lyrics left aligned across the whole width):
+  `ExpoLyrics/lib/landscape-wide.ts`,
   `ExpoLyrics/components/lyrics/landscape-wide-bar.tsx`, the "Wide lyrics"
   button in `ExpoLyrics/components/lyrics/horizontal-player-panel.tsx`, its
-  branch in `ExpoLyrics/app/(tabs)/index.tsx` and
+  branch in `ExpoLyrics/app/(tabs)/index.tsx`, the `hideTimeline` option in
+  `ExpoLyrics/components/lyrics/playback-controls.tsx`, the portrait layout
+  in `ExpoLyrics/components/lyrics/rust/rust-lyrics-view.tsx` and
   `ExpoLyrics/scripts/check-landscape-wide.mjs`.
 
 ## Sync Studio: phone and desktop as separate pull requests
