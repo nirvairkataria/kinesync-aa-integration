@@ -26,7 +26,7 @@ import {
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 import { characters } from '@/lib/sync-studio/swipe';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, playSongRange, seekSong, setLocalRate, songPositionMs, toggleSong } from '@/lib/sync-studio/playback';
-import { HEAR_OFFSET_MAX_MS, hearRange } from '@/lib/sync-studio/settings';
+import { HEAR_OFFSET_MAX_MS, hearRange, type SyncStudioSettings } from '@/lib/sync-studio/settings';
 import { usePlaybackStore } from '@/store/playback-store';
 
 const formatTime = (ms: number | null | undefined) => {
@@ -435,7 +435,7 @@ export default function SyncStudioScreen() {
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
-    <WordTimingModal index={wordTimer} project={project} apply={apply} onHear={hear} onClose={() => setWordTimer(null)} />
+    <WordTimingModal index={wordTimer} project={project} apply={apply} onHear={hear} settings={settings} onSettings={studio.updateSettings} onClose={() => setWordTimer(null)} />
     <SyllableModal index={syllables} project={project} apply={apply} onClose={() => setSyllables(null)}
       onSplitSimilar={(index) => { setSyllables(null); openSimilar(index, 'splits'); }}
       language={settings.syllableLanguage} onLanguage={(syllableLanguage) => studio.updateSettings({ syllableLanguage })}
@@ -450,7 +450,7 @@ export default function SyncStudioScreen() {
             setNotice(words ? `Split ${words} ${words === 1 ? 'word' : 'words'} into syllables. Fix any in the Syllables menu.` : `No ${name} words to split.`);
           } }]);
       }} />
-    <LineTimingModal index={lineTimer} project={project} apply={apply} onHear={hear} onClose={() => setLineTimer(null)} />
+    <LineTimingModal index={lineTimer} project={project} apply={apply} onHear={hear} settings={settings} onSettings={studio.updateSettings} onClose={() => setLineTimer(null)} />
     <ExportFormatSheet visible={exportOpen} onClose={() => setExportOpen(false)}
       onExport={(format) => { setExportOpen(false); run(() => exportLyrics(format)); }} />
     <ScriptModal request={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
@@ -732,7 +732,7 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
 
 /** How long a toast stays. */
 const TOAST_MS = 3500;
-const HEAR_OFFSET_TIP = 'Hear it can sound a little early or late against the sync. Set a Hear it offset in Sync settings to match.';
+const HEAR_OFFSET_TIP = 'Hear it can sound a little early or late against the sync. Set an offset below and press Hear it again to check.';
 
 /** A message that goes away by itself after TOAST_MS; a new one replaces it. */
 function useToast(): [string | null, (message: string) => void] {
@@ -813,12 +813,15 @@ function SpellingField({ value, onChange, onDraft }: { value: string; onChange: 
 }
 
 /** Hold a line → "Adjust word timings": pick a word, then nudge or type its start and end. */
-function WordTimingModal({ index, project, apply, onHear, onClose }: {
+function WordTimingModal({ index, project, apply, onHear, settings, onSettings, onClose }: {
+  settings: SyncStudioSettings; onSettings: (patch: Partial<SyncStudioSettings>) => void;
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
   /** Play a range; true when no Hear it offset is set (the sheet then says the preview can differ). */
   onHear: (start: number, end: number) => boolean;
 }) {
   const [toast, showToast] = useToast();
+  /** The Hear it offset panel: opens on its button, or with the tip after Hear it while no offset is set. */
+  const [offsetOpen, setOffsetOpen] = useState(false);
   const row = index != null ? project.lines[index] : null;
   const [selected, setSelected] = useState<number[]>([0]);
   const [several, setSeveral] = useState(false);
@@ -937,13 +940,15 @@ function WordTimingModal({ index, project, apply, onHear, onClose }: {
             ? shiftWords(p, index, [wordIndex], end - word.end) : setWordTiming(p, index, wordIndex, { end }))}
             snap={{ edge: 'end', onPress: nextStart(project, index, wordIndex) != null ? () => apply((p) => snapWordEdge(p, index, wordIndex, 'end')) : undefined }} />
         </> : null}
-        <View style={styles.row}>
-          <Button style={[styles.secondary, styles.flex, earliest == null && styles.disabled]} disabled={earliest == null}
-            onPress={() => { if (earliest != null && latest != null && onHear(earliest, Math.max(earliest + 100, latest))) showToast(HEAR_OFFSET_TIP); }}>
-            <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
-          </Button>
+        {offsetOpen ? <HearOffsetPanel settings={settings} onSettings={onSettings} /> : null}
+        <HearRow disabled={earliest == null} settings={settings} panelOpen={offsetOpen} onTogglePanel={() => setOffsetOpen((open) => !open)}
+          onHear={() => {
+            if (earliest == null || latest == null || !onHear(earliest, Math.max(earliest + 100, latest))) return;
+            setOffsetOpen(true);
+            showToast(HEAR_OFFSET_TIP);
+          }}>
           <Button style={[styles.primary, styles.flex]} onPress={done}><Text style={styles.primaryText}>Done</Text></Button>
-        </View>
+        </HearRow>
         {toast ? <Text style={styles.sheetToast}>{toast}</Text> : null}
       </View>
     </KeyboardAvoidingView>
@@ -1071,11 +1076,13 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
 }
 
 /** Lines stage → "Adjust timing": type or nudge the line's start and end, and hear just that line. */
-function LineTimingModal({ index, project, apply, onHear, onClose }: {
+function LineTimingModal({ index, project, apply, onHear, settings, onSettings, onClose }: {
+  settings: SyncStudioSettings; onSettings: (patch: Partial<SyncStudioSettings>) => void;
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
   onHear: (start: number, end: number) => boolean;
 }) {
   const [toast, showToast] = useToast();
+  const [offsetOpen, setOffsetOpen] = useState(false);
   const row = index != null ? project.lines[index] : null;
   if (!row || index == null) return null;
   const start = rowStart(row);
@@ -1091,13 +1098,15 @@ function LineTimingModal({ index, project, apply, onHear, onClose }: {
         <Text style={styles.dockHint}>{wordSynced
           ? 'This line is word-synced: a new start moves the whole line, keeping its word rhythm. Tap a time to type one (like 2:08.00).'
           : 'Tap a time to type one (like 2:08.00), or nudge it.'}</Text>
-        <View style={styles.row}>
-          <Button style={[styles.secondary, styles.flex, start == null && styles.disabled]} disabled={start == null}
-            onPress={() => { if (start != null && onHear(start, end ?? start + 4000)) showToast(HEAR_OFFSET_TIP); }}>
-            <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
-          </Button>
+        {offsetOpen ? <HearOffsetPanel settings={settings} onSettings={onSettings} /> : null}
+        <HearRow disabled={start == null} settings={settings} panelOpen={offsetOpen} onTogglePanel={() => setOffsetOpen((open) => !open)}
+          onHear={() => {
+            if (start == null || !onHear(start, end ?? start + 4000)) return;
+            setOffsetOpen(true);
+            showToast(HEAR_OFFSET_TIP);
+          }}>
           <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
-        </View>
+        </HearRow>
         {toast ? <Text style={styles.sheetToast}>{toast}</Text> : null}
       </View>
     </KeyboardAvoidingView>
@@ -1310,16 +1319,67 @@ function TextEditModal({ edit, onClose, onSave }: { edit: { value: string; inser
   </GestureModal>;
 }
 
+/** A number with − and + buttons; tap the number to type any value (kept between min and max). */
 function Stepper({ label, value, onChange, step, min, max, format }: {
   label: string; value: number; onChange: (value: number) => void; step: number; min: number; max: number; format: (value: number) => string;
 }) {
+  const [typing, setTyping] = useState<string | null>(null);
+  const commit = () => {
+    if (typing == null) return;
+    const parsed = Number(typing.replace(/[^0-9.+-]/g, ''));
+    setTyping(null);
+    if (typing.trim() && Number.isFinite(parsed)) onChange(Math.min(max, Math.max(min, Math.round(parsed))));
+  };
   return <View style={styles.stepper}>
     <Text style={styles.stepperLabel}>{label}</Text>
     <View style={styles.row}>
       <IconButton icon="remove" label={`Less ${label}`} onPress={() => onChange(Math.max(min, value - step))} />
-      <Text style={styles.stepperValue}>{format(value)}</Text>
+      {typing != null
+        ? <TextInput autoFocus value={typing} onChangeText={setTyping} onSubmitEditing={commit} onBlur={commit} selectTextOnFocus
+            keyboardType="numbers-and-punctuation" returnKeyType="done" style={[styles.input, styles.stepperInput]} accessibilityLabel={`${label}, type a value`} />
+        : <Pressable onPress={() => setTyping(String(value))} accessibilityRole="button" accessibilityLabel={`${label} ${format(value)}, tap to type a value`}>
+            <Text style={[styles.stepperValue, styles.stepperTap]}>{format(value)}</Text>
+          </Pressable>}
       <IconButton icon="add" label={`More ${label}`} onPress={() => onChange(Math.min(max, value + step))} />
     </View>
+  </View>;
+}
+
+/**
+ * The Hear it offset, right in Adjust words and Adjust timing: switch it on,
+ * set it, then press Hear it again to check. The same setting as in Sync
+ * settings, and it never changes the sync's timing.
+ */
+function HearOffsetPanel({ settings, onSettings }: {
+  settings: SyncStudioSettings; onSettings: (patch: Partial<SyncStudioSettings>) => void;
+}) {
+  return <View style={styles.offsetPanel}>
+    <View style={styles.switchRow}>
+      <Text style={[styles.stepperLabel, styles.flex]}>Hear it offset</Text>
+      <Switch value={settings.hearOffsetEnabled} onValueChange={(hearOffsetEnabled) => onSettings({ hearOffsetEnabled })} />
+    </View>
+    {settings.hearOffsetEnabled ? <Stepper label="Moves by" value={settings.hearOffsetMs} step={10} min={-HEAR_OFFSET_MAX_MS} max={HEAR_OFFSET_MAX_MS}
+      format={formatOffset} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
+    <Text style={styles.dockHint}>Press Hear it again to check. Negative plays from earlier, positive from later. Only Hear it changes, never the timing.</Text>
+  </View>;
+}
+
+const formatOffset = (value: number) => `${value > 0 ? '+' : ''}${value} ms`;
+
+/** Hear it, and the button that shows the offset panel (with the offset when one is set). */
+function HearRow({ disabled, onHear, panelOpen, onTogglePanel, settings, children }: {
+  disabled: boolean; onHear: () => void; panelOpen: boolean; onTogglePanel: () => void; settings: SyncStudioSettings; children: React.ReactNode;
+}) {
+  return <View style={styles.row}>
+    <Button style={[styles.secondary, styles.flex, disabled && styles.disabled]} disabled={disabled} onPress={onHear}>
+      <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
+    </Button>
+    <Button style={[styles.secondary, panelOpen && styles.chipActive]} onPress={onTogglePanel}
+      accessibilityRole="button" accessibilityState={{ expanded: panelOpen }} accessibilityLabel="Hear it offset">
+      <Ionicons name="options-outline" size={16} color={Design.text} />
+      {settings.hearOffsetEnabled && settings.hearOffsetMs ? <Text style={styles.buttonText}>{formatOffset(settings.hearOffsetMs)}</Text> : null}
+    </Button>
+    {children}
   </View>;
 }
 
@@ -1347,7 +1407,7 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
           <Switch value={settings.hearOffsetEnabled} onValueChange={(hearOffsetEnabled) => onSettings({ hearOffsetEnabled })} />
         </View>
         {settings.hearOffsetEnabled ? <Stepper label="Hear it moves by" value={settings.hearOffsetMs} step={10} min={-HEAR_OFFSET_MAX_MS} max={HEAR_OFFSET_MAX_MS}
-          format={(value) => `${value > 0 ? '+' : ''}${value} ms`} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
+          format={formatOffset} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
         <Text style={styles.dockHint}>For when a word sounds right with Hear it (Adjust words, Adjust timing) but off in the preview. Negative plays from earlier, positive from later. Only Hear it changes, never the timing.</Text>
         <View style={styles.switchRow}>
           <Text style={styles.stepperLabel}>After each line, rewind to 0.5 s before the next one (off: keep playing)</Text>
@@ -1499,6 +1559,9 @@ const styles = StyleSheet.create({
   settingsContent: { padding: 18, gap: 12 },
   stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   stepperLabel: { color: Design.text, fontSize: 14, fontWeight: '600', flexShrink: 1 },
+  stepperTap: { textDecorationLine: 'underline', textDecorationColor: 'rgba(255,255,255,0.3)' },
+  stepperInput: { minWidth: 80, paddingVertical: 6, textAlign: 'center' },
+  offsetPanel: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: Design.border },
   stepperValue: { color: Design.text, fontSize: 15, fontWeight: '700', minWidth: 64, textAlign: 'center', fontVariant: ['tabular-nums'] },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
 });
