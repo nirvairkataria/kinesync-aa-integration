@@ -168,4 +168,29 @@ const song = project([
   assert.deepEqual(A.checkSong(song), []);
 }
 
-console.log('Sync Studio advanced checks passed: edit as text, shift, stretch, combine, split, spread, close gaps, breaks, bulk edits, find and replace, tidy, song check.');
+// Fix last words: lrc.red's instant last word (or syllables) gets a natural length from the line's own pace.
+{
+  // 100 ms per letter on this line; "line" (4 letters) lit instantly at 1600.
+  const lrc = project([
+    timed([['Hold', 1000, 1400], ['the', 1400, 1700], ['line', 1600, 1600]]),
+    timed([['Never', 3000, 3500], ['gone', 3600, 3610]]),
+    timed([['Next', 3900, 4300]]),
+  ]);
+  assert.deepEqual(A.instantLastWordLines(lrc), [0, 1]);
+  const out = A.fixLastWords(lrc);
+  assert.equal(out.fixed, 2);
+  assert.deepEqual(times(out.project.lines[0]).at(-1), ['line', 1600, 2000], 'four letters at the line\'s pace');
+  assert.equal(out.project.lines[0].end, 2000);
+  assert.deepEqual(times(out.project.lines[1]).at(-1), ['gone', 3600, 3850], 'ends before the next line starts');
+  assert.deepEqual(times(out.project.lines[0]).slice(0, 2), times(lrc.lines[0]).slice(0, 2), 'the other words stay');
+  // Syllables lit at the same moment are laid out one after another.
+  const split = project([{ ...timed([['Hold', 1000, 1400], ['for', 1400, 1700], ['ev', 1800, 1800], ['er', 1800, 1800]]) }]);
+  split.lines[0].words[2] = { ...split.lines[0].words[2], text: 'ev', joinNext: true };
+  const laid = A.fixLastWords(split).project.lines[0];
+  assert.deepEqual(times(laid).slice(2), [['ev', 1800, 2000], ['er', 2000, 2200]]);
+  // Only the lines asked for, and nothing when no last word is instant.
+  assert.equal(A.fixLastWords(lrc, [1]).project.lines[0], lrc.lines[0]);
+  assert.equal(A.fixLastWords(song).fixed, 0);
+}
+
+console.log('Sync Studio advanced checks passed: edit as text, shift, stretch, combine, split, spread, close gaps, breaks, bulk edits, find and replace, tidy, song check, lrc.red last words.');

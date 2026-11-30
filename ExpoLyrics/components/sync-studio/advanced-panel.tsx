@@ -8,7 +8,7 @@ import { GestureModal } from '@/components/ui/gesture-modal';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import {
-  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, findReplace,
+  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, findReplace, fixLastWords, instantLastWordLines,
   parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
   stretchTiming,
 } from '@/lib/sync-studio/advanced';
@@ -141,6 +141,18 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             apply((p) => addBreaks(p, gap).project);
             done(out.added ? `Added ${plural(out.added, 'break')}.` : `No gaps of ${gap / 1000} s or more without a break.`, { restructured: out.added > 0 });
           }} />)}
+        {section('lastwords', 'hourglass-outline', 'Fix instant last words', `lrc.red syncs light a line's last word (or syllables) at once and move on. Gives them a natural length from each line's own pace, in ${scopeLabel}.`,
+          (() => {
+            const found = instantLastWordLines(project, scope);
+            return <View style={styles.stack}>
+              <Text style={styles.hint}>{found.length ? `${plural(found.length, 'line')} with an instant last word.` : 'No instant last words found.'}</Text>
+              <Button style={[styles.primary, !found.length && styles.disabled]} disabled={!found.length} onPress={() => {
+                const out = fixLastWords(project, scope);
+                apply((p) => fixLastWords(p, scope).project);
+                done(`Gave the last word of ${plural(out.fixed, 'line')} a natural length. Undo takes it back.`);
+              }}><Text style={styles.primaryText}>Fix last words</Text></Button>
+            </View>;
+          })())}
         {section('check', 'medkit-outline', 'Check the song', 'Overlapping lines, words out of order, very short or long words, unsynced lines.',
           <CheckTool project={project} onJump={onJump} />)}
         {section('tidy', 'text-outline', 'Tidy capitals and punctuation', `In ${scopeLabel}. Timing stays.`, <View style={styles.row}>

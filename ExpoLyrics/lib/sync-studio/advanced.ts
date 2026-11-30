@@ -441,3 +441,91 @@ export function checkSong(project: StudioProject): SongIssue[] {
   return issues;
 }
 
+
+/**
+ * lrc.red syncs light a line's last word (or last syllables) instantly and
+ * move on: its end is right at its start. A unit this short at the end of a
+ * line counts as instant.
+ */
+export const INSTANT_MS = 120;
+/** A fixed last word lasts at least this long, and at most this long. */
+const NATURAL_MIN_MS = 180;
+const NATURAL_MAX_MS = 1500;
+/** Room left before the next line starts. */
+const NEXT_LINE_GAP_MS = 50;
+/** Time per letter when nothing in the song gives a pace. */
+const FALLBACK_MS_PER_LETTER = 90;
+
+const letters = (word: StudioWord) => Math.max(1, Array.from(word.text.replace(/[^\p{L}\p{N}]/gu, '')).length);
+const median = (values: number[]) => {
+  if (!values.length) return null;
+  const list = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(list.length / 2);
+  return list.length % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2;
+};
+/** Time per letter of the units that were really sung (not instant). */
+const paceOf = (words: StudioWord[]) => median(words.flatMap((word) =>
+  word.start != null && word.end != null && word.end - word.start >= INSTANT_MS ? [(word.end - word.start) / letters(word)] : []));
+
+/** Where a line's instant units start: the first of the run at its end, or -1 when its last unit is fine. */
+function instantRun(row: StudioLine) {
+  if (!isLyric(row)) return -1;
+  let from = -1;
+  for (let i = row.words.length - 1; i >= 0; i--) {
+    const word = row.words[i];
+    if (word.start == null || word.end == null || word.end - word.start >= INSTANT_MS) break;
+    from = i;
+  }
+  return from;
+}
+
+/** Lines (of `indices`, or the whole song) whose last word or syllables light up instantly. */
+export function instantLastWordLines(project: StudioProject, indices: number[] | null = null) {
+  return (indices ? sorted(indices) : project.lines.map((_, i) => i)).filter((i) => instantRun(project.lines[i]) >= 0);
+}
+
+/**
+ * Give lines' instant last words a natural length: as long as the line's own
+ * words take per letter (the song's pace when the line has too few), between
+ * NATURAL_MIN_MS and NATURAL_MAX_MS, and ending before the next line of the
+ * same kind starts. Starts stay where they are; syllables that all started at
+ * once are laid out one after another. Only those last units change.
+ */
+export function fixLastWords(project: StudioProject, indices: number[] | null = null) {
+  const songPace = paceOf(project.lines.flatMap((row) => row.words)) ?? FALLBACK_MS_PER_LETTER;
+  const lines = project.lines.slice();
+  let fixed = 0;
+  for (const index of instantLastWordLines(project, indices)) {
+    const row = lines[index];
+    const from = instantRun(row);
+    const pace = paceOf(row.words.slice(0, from)) ?? songPace;
+    // The next line of the same kind (main lines with main lines and breaks, ad-libs with ad-libs).
+    let limit = Infinity;
+    for (let i = index + 1; i < lines.length; i++) {
+      if (!!lines[i].background !== !!row.background) continue;
+      const start = rowStart(lines[i]);
+      if (start != null) { limit = start - NEXT_LINE_GAP_MS; break; }
+    }
+    const run = row.words.slice(from);
+    const wanted = run.map((word) => Math.min(NATURAL_MAX_MS, Math.max(NATURAL_MIN_MS, letters(word) * pace)));
+    // Syllables lit at the same moment have no starts of their own: lay them out in a row.
+    const together = run.some((word, k) => k > 0 && word.start! - run[k - 1].start! < MIN_WORD_MS);
+    const first = run[0].start!;
+    const room = Math.max(MIN_WORD_MS * run.length, limit - first);
+    const total = wanted.reduce((sum, value) => sum + value, 0);
+    const scale = together && total > room ? room / total : 1;
+    let cursor = first;
+    const words = row.words.slice();
+    run.forEach((word, k) => {
+      const start = together ? round(cursor) : word.start!;
+      const nextStart = !together && k < run.length - 1 ? run[k + 1].start! : limit;
+      const end = round(Math.max(start + MIN_WORD_MS, Math.min(start + wanted[k] * scale, nextStart)));
+      words[from + k] = { ...word, start, end };
+      cursor = end;
+    });
+    const end = words.at(-1)!.end!;
+    lines[index] = { ...row, words, end: Math.max(end, row.end ?? end) };
+    fixed++;
+  }
+  return { project: fixed ? withLines(project, lines) : project, fixed };
+}

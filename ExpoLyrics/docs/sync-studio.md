@@ -226,6 +226,12 @@ on the selection when there is one. Undo takes any of them back.
   spaces changes words in place and keeps their timing. One with spaces
   changes the line, keeping word timing when the word count stays the same.
 - Add instrumental breaks wherever lines are at least a chosen time apart.
+- Fix instant last words: lrc.red syncs light a line's last word (or last
+  syllables) at once and move straight on. This finds those lines and gives
+  the last word a natural length from the line's own pace (its other words'
+  time per letter, or the song's), between 0.18 and 1.5 s and ending before
+  the next line starts. Syllables lit together are laid out one after another.
+  Starts and the rest of the line stay. On the selection, or the whole song.
 - Check the song: overlapping lines, words out of order, very short or very
   long words and unsynced lines. Tapping one goes to its line.
 - Tidy capitals and punctuation: capitalise each line's first word, or remove
