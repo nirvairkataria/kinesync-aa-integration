@@ -52780,15 +52780,34 @@
   function extractAdLibWords(project, index, picked) {
     const target = at(project, index);
     if (!target || target.background || target.instrumental) return project;
-    const units = [...new Set(picked)].filter((i) => i >= 0 && i < target.words.length).sort((a, b) => a - b);
-    if (!units.length || units.length >= target.words.length) return project;
-    const runs = [];
-    for (const i of units) {
-      const last = runs.at(-1);
-      if (last && i === last.to + 1) last.to = i;
-      else runs.push({ from: i, to: i });
-    }
-    return runs.reverse().reduce((next, run) => extractAdLib(next, index, run.from, run.to), project);
+    const chosen = new Set(picked.filter((i) => i >= 0 && i < target.words.length));
+    if (!chosen.size || chosen.size >= target.words.length) return project;
+    const strip = (word, i) => {
+      let text = word.text;
+      if (!chosen.has(i - 1)) text = text.replace(/^(\s*)\(/, "$1");
+      if (!chosen.has(i + 1)) text = text.replace(/\)(\s*)$/, "$1");
+      return text;
+    };
+    const moved = target.words.flatMap((word, i) => chosen.has(i) ? [{ ...word, text: strip(word, i), joinNext: word.joinNext && chosen.has(i + 1) ? true : void 0 }] : []).filter((word) => word.text.trim());
+    if (!moved.length) return project;
+    const kept = target.words.flatMap((word, i) => chosen.has(i) ? [] : [{ ...word, joinNext: word.joinNext && !chosen.has(i + 1) ? true : void 0 }]);
+    const spaced = (words) => words.map((word, i) => {
+      const last = i === words.length - 1;
+      if (last) return { ...word, text: word.text.trimEnd(), joinNext: void 0 };
+      return word.joinNext || /\s$/.test(word.text) ? word : { ...word, text: `${word.text} ` };
+    });
+    const keptWords = spaced(kept);
+    const movedWords = spaced(moved);
+    const main = {
+      ...target,
+      words: keptWords,
+      start: chosen.has(0) ? keptWords[0].start ?? target.start : target.start,
+      end: chosen.has(target.words.length - 1) ? keptWords[keptWords.length - 1].end ?? target.end : target.end
+    };
+    const adLib = line(movedWords, { background: true, start: movedWords[0].start, end: movedWords[movedWords.length - 1].end });
+    const lines = project.lines.slice();
+    lines.splice(index, 1, main, adLib);
+    return touch(project, lines);
   }
   var bracketedUnits = (lineValue) => bracketGroups(lineValue).flatMap((group) => Array.from({ length: group.to - group.from + 1 }, (_, k) => group.from + k));
   function pasteLineAfter(project, index, clip) {

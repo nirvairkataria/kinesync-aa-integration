@@ -160,7 +160,7 @@
         <div class="row">${button("similar-splits", "Split similar lines", { cls: "button" })}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>`;
     };
 
-    /** "Turn some words into an ad-lib": click each word; each run of picked words moves to an ad-lib below, timing kept. */
+    /** "Turn some words into an ad-lib": click each word; they all move to one ad-lib below, timing kept. */
     const renderAdLibPick = (line) => {
       const picked = view.picked || [];
       const all = picked.length >= line.words.length;
@@ -168,7 +168,7 @@
       const songWide = K.extractAllBracketed(project()).lines;
       const pills = line.words.map((word, i) => `<button type="button" class="pick${picked.includes(i) ? " picked" : ""}" data-action="pick-adlib-word" data-unit="${i}">${escape(word.text.trim())}</button>`).join("");
       return `<h2>Which words are the ad-lib?</h2>
-        <p class="muted small">Click each word of the ad-lib (click again to drop it). Words next to each other make one ad-lib, so ad-libs between main words work too. Everything keeps its timing.</p>
+        <p class="muted small">Click each word of the ad-lib (click again to drop it). They all go to one ad-lib under the line, even when they alternate with main words. Everything keeps its timing.</p>
         <div class="pills">${pills}</div>
         ${all ? '<p class="muted small">Leave at least one word on the main line, or use “Make it an ad-lib” for the whole line.</p>' : ""}
         ${songWide ? `<div class="row-left">${button("all-bracketed", `All (brackets) in the song → ad-libs (${songWide} ${songWide === 1 ? "line" : "lines"})`)}</div>` : ""}
@@ -392,10 +392,9 @@
       "make-adlib": () => {
         const { index, picked } = view;
         if (!picked || !picked.length) return;
-        const made = K.extractAdLibWords(project(), index, picked).lines.length - project().lines.length;
         apply((p) => K.extractAdLibWords(p, index, picked));
         close();
-        say(made > 1 ? `Moved to ${made} ad-libs below the line. Timing kept.` : "Moved to an ad-lib below the line. Timing kept.");
+        say("Moved to an ad-lib below the line. Timing kept.");
       },
       "all-bracketed": () => {
         const result = K.extractAllBracketed(project());

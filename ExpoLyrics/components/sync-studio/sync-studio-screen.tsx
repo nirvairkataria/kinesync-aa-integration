@@ -475,10 +475,9 @@ export default function SyncStudioScreen() {
     }} />
     <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
       onConfirm={(index, picked) => {
-        const made = extractAdLibWords(project, index, picked).lines.length - project.lines.length;
         apply((p) => extractAdLibWords(p, index, picked));
         setAdLibPicker(null);
-        setNotice(made > 1 ? `Moved to ${made} ad-libs below the line. Timing kept.` : 'Moved to an ad-lib below the line. Timing kept.');
+        setNotice('Moved to an ad-lib below the line. Timing kept.');
       }}
       onAllBracketed={() => {
         const result = extractAllBracketed(project);
@@ -1080,7 +1079,7 @@ function LineTimingModal({ index, project, apply, onClose }: {
   </GestureModal>;
 }
 
-/** Pick words on a main line, one by one, and move them to ad-libs (each run of picked words its own). */
+/** Pick words on a main line, one by one, and move them to one ad-lib under it. */
 function AdLibPicker({ index, project, onClose, onConfirm, onAllBracketed }: {
   index: number | null; project: StudioProject; onClose: () => void; onConfirm: (index: number, picked: number[]) => void;
   /** Every bracketed part of the song to ad-libs at once (extractAllBracketed). */
@@ -1098,7 +1097,7 @@ function AdLibPicker({ index, project, onClose, onConfirm, onAllBracketed }: {
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Which words are the ad-lib?</Text>
-        <Text style={styles.dockHint}>Tap each word of the ad-lib (tap again to drop it). Words next to each other make one ad-lib, so ad-libs between main words work too. Everything keeps its timing.</Text>
+        <Text style={styles.dockHint}>Tap each word of the ad-lib (tap again to drop it). They all go to one ad-lib under the line, even when they alternate with main words. Everything keeps its timing.</Text>
         <View style={styles.pickWords}>
           {row.words.map((word, i) => {
             const selected = picked.includes(i);

@@ -73,8 +73,8 @@ highlighted line) for the phone's line menu:
   the line or the whole song in the chosen language, or remove a word's
   splits.
 - **Turn some words into an ad-lib**: click each word (bracketed words are
-  picked already). Each run of picked words next to each other moves to its
-  own ad-lib below, so ad-libs between main words work, timing kept. Or turn every bracketed part of the song into ad-libs at once.
+  picked already). They all move to one ad-lib below, even when they
+  alternate with main words, timing kept. Or turn every bracketed part of the song into ad-libs at once.
 - **Apply timing to all similar lines** and, in Split syllables, **Split
   similar lines**: copy a line's word rhythm or its syllable splits to every
   line with exactly the same words, after showing how many change.

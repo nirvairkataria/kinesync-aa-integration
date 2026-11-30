@@ -734,13 +734,16 @@ await import('./check-sync-studio-session.mjs');
   assert.equal(S.snapWordEdge(untimed, 1, 1, 'start'), untimed, 'no time to snap to');
 }
 
-// Ad-libs picked word by word: runs between main words each become their own ad-lib, in order.
+// Ad-libs picked word by word: words alternating with the main words still make one ad-lib line.
 {
   const meta = { title: 'T', artist: 'A' };
   const base = S.projectFromPlainText('I go (yeah) now (oh oh) home', meta);
   assert.deepEqual(S.bracketedUnits(base.lines[0]), [2, 4, 5], 'starts with the bracketed words');
   const out = S.extractAdLibWords(base, 0, [5, 2, 4]);
-  assert.deepEqual(out.lines.map((l) => [S.lineText(l), l.background]), [['I go now home', false], ['yeah', true], ['oh oh', true]]);
+  assert.deepEqual(out.lines.map((l) => [S.lineText(l), l.background]), [['I go now home', false], ['yeah oh oh', true]]);
+  const won = S.projectFromPlainText('Bet you think you won, won, won, won', meta);
+  const one = S.extractAdLibWords(won, 0, [5, 6, 7]);
+  assert.deepEqual(one.lines.map((l) => [S.lineText(l), l.background]), [['Bet you think you won,', false], ['won, won, won', true]]);
   assert.equal(S.extractAdLibWords(base, 0, [0, 1, 2, 3, 4, 5, 6]), base, 'every word is refused');
   assert.equal(S.extractAdLibWords(base, 0, []), base);
 }

@@ -183,8 +183,8 @@ without switching stage.
 
 In short: hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into ad-libs (tap each
-word, bracketed words are pre-selected, and each run of picked words next to
-each other becomes its own ad-lib, so ad-libs between main words work. Every
+word, bracketed words are pre-selected, and all the picked words make one
+ad-lib under the line, even when they alternate with main words. Every
 word keeps its timing, including the main-line words around them),
 nudge it, redo its words or delete it. The ad-lib sheet also has "All
 (brackets) in the song → ad-libs", which does the same for every bracketed part
