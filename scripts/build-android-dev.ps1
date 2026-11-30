@@ -298,6 +298,13 @@ try {
     Say '(uninstall that first, which signs you out). Put test.keystore there to avoid it.' Yellow
   }
 
+  # A copy in Downloads, ready to move to the phone and install with UnknownAuto (for the car).
+  $downloads = Join-Path $env:USERPROFILE 'Downloads'
+  if (Test-Path $downloads) {
+    Copy-Item $output (Join-Path $downloads (Split-Path $output -Leaf)) -Force
+    Say "Copied to $downloads"
+  }
+
   $runtime = if ($Complete) { 'none (the JavaScript is bundled inside)' } else { try { ((npx.cmd expo-updates runtimeversion:resolve --platform android) -join '' | ConvertFrom-Json).runtimeVersion } catch { 'unknown' } }
 
   if ($Install) {
