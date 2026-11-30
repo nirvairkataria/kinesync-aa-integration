@@ -15,7 +15,7 @@ if not defined ADB if exist "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" 
 if not defined ADB set "ADB=adb"
 echo Using %ADB%
 "%ADB%" devices -l
-"%ADB%" devices | findstr /r /c:"	device$" >nul
+"%ADB%" devices | findstr /e /c:"device" >nul
 if errorlevel 1 (
   "%ADB%" devices | findstr /c:"unauthorized" >nul
   if not errorlevel 1 (
