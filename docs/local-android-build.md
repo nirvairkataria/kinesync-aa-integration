@@ -59,7 +59,8 @@ Options, from a terminal in the repository:
   `ExpoLyrics\KineSync-Android.apk`. It installs over a regular KineSync signed
   with the test key (check with `adb shell dumpsys package dev.kineticron.KineSync`
   that its signature matches KineSync Dev's). Android refuses it over a copy
-  signed with another key.
+  signed with another key. Every build also leaves a copy of the APK in your
+  Downloads folder, ready to move to the phone for UnknownAuto.
 - `scripts\build-android-dev.cmd -Keystore D:\path\test.keystore` uses a key
   somewhere else.
 
