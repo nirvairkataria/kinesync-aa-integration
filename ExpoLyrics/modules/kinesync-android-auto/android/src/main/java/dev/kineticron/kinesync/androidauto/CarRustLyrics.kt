@@ -90,7 +90,10 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
         return true
       }
     }
-    if (!prepare(width, height, canvas.height)) return null
+    // Split screen: the list is much narrower than the car screen, or the car
+    // gives this app a surface of its own that is about as tall as it is wide.
+    val split = width < canvas.width * SPLIT_WIDTH_SHARE || canvas.width < canvas.height * WIDE_SCREEN_RATIO
+    if (!prepare(width, height, canvas.height, split)) return null
     if (!sendTrack(lyrics.rust)) return null
     sendPlayback(playback, nowMs)
     // Scrolled away: follow the song again after a few seconds without touch.
@@ -117,10 +120,11 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
 
   /** A buffer the list's size, with Rust drawing into it. A new size starts over. */
   @RequiresApi(Build.VERSION_CODES.Q)
-  private fun prepare(width: Int, height: Int, screenHeight: Int): Boolean {
-    // From the car screen's height, which split screen keeps: the text is the
-    // same size in split screen as in full screen, and only wraps more.
-    val nextScale = max(MIN_SCALE, screenHeight / LOGICAL_SCREEN_HEIGHT)
+  private fun prepare(width: Int, height: Int, screenHeight: Int, split: Boolean): Boolean {
+    // From the car screen's height, which split screen keeps, so the size does
+    // not jump with the layout. Split screen has less room, so its text is a
+    // little smaller than full screen's, about as many lines showing.
+    val nextScale = max(MIN_SCALE, screenHeight / LOGICAL_SCREEN_HEIGHT * if (split) SPLIT_TEXT_SHARE else 1f)
     if (reader != null && width == readerWidth && height == readerHeight && nextScale == scale) return true
     releaseReader()
     scale = nextScale
@@ -266,6 +270,12 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
     const val TAG = "KineSyncAndroidAuto"
     /** The car screen's height in Rust's units: smaller is bigger text (the car is read from further away). */
     const val LOGICAL_SCREEN_HEIGHT = 320f
+    /** Narrower than this share of the car screen is split screen. */
+    const val SPLIT_WIDTH_SHARE = 0.8f
+    /** A car screen at least this much wider than tall is a full screen. */
+    const val WIDE_SCREEN_RATIO = 1.45f
+    /** Split screen's text size against full screen's. */
+    const val SPLIT_TEXT_SHARE = 0.8f
     const val MIN_SCALE = 0.5f
     /** One car frame ahead: the Rust frame started now is shown at the next car frame. */
     const val FRAME_AHEAD_MS = 16.0
