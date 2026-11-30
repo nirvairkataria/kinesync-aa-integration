@@ -19,7 +19,7 @@ import { Design } from '@/constants/design';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { applyScript, convertScript, scriptLines, type ScriptTarget } from '@/lib/sync-studio/script-convert';
 import {
-  bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, lineAtTime, lineText,
+  bracketedUnits, extractAdLibWords, clearLineWords, deleteLine, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, lineAtTime, lineText,
   canBeDuet, extractAllBracketed, joinWordGroup, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, snapWordEdge, previousEnd, nextStart, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
@@ -454,7 +454,12 @@ export default function SyncStudioScreen() {
       setNotice(kind === 'timing' ? `Timing applied to ${lines}${skipped ? `; ${skipped} with no start yet skipped` : ''}.` : `Split ${lines} like this one.`);
     }} />
     <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
-      onConfirm={(index, from, to) => { apply((p) => extractAdLib(p, index, from, to)); setAdLibPicker(null); setNotice('Moved to an ad-lib below the line. Timing kept.'); }}
+      onConfirm={(index, picked) => {
+        const made = extractAdLibWords(project, index, picked).lines.length - project.lines.length;
+        apply((p) => extractAdLibWords(p, index, picked));
+        setAdLibPicker(null);
+        setNotice(made > 1 ? `Moved to ${made} ad-libs below the line. Timing kept.` : 'Moved to an ad-lib below the line. Timing kept.');
+      }}
       onAllBracketed={() => {
         const result = extractAllBracketed(project);
         apply((p) => extractAllBracketed(p).project);
@@ -1049,29 +1054,28 @@ function LineTimingModal({ index, project, apply, onClose }: {
   </GestureModal>;
 }
 
-/** Pick a run of words on a main line (tap the first and the last) and move them to an ad-lib. */
+/** Pick words on a main line, one by one, and move them to ad-libs (each run of picked words its own). */
 function AdLibPicker({ index, project, onClose, onConfirm, onAllBracketed }: {
-  index: number | null; project: StudioProject; onClose: () => void; onConfirm: (index: number, from: number, to: number) => void;
+  index: number | null; project: StudioProject; onClose: () => void; onConfirm: (index: number, picked: number[]) => void;
   /** Every bracketed part of the song to ad-libs at once (extractAllBracketed). */
   onAllBracketed: () => void;
 }) {
   const row = index != null ? project.lines[index] : null;
-  const [range, setRange] = useState<{ from: number; to: number } | null>(null);
-  useEffect(() => { setRange(row ? bracketedWords(row) : null); }, [row]);
+  const [picked, setPicked] = useState<number[]>([]);
+  useEffect(() => { setPicked(row ? bracketedUnits(row) : []); }, [row]);
   if (!row || index == null) return null;
-  const choose = (i: number) => setRange((current) => !current ? { from: i, to: i }
-    : i < current.from ? { ...current, from: i } : i > current.to ? { ...current, to: i } : { from: i, to: i });
-  const all = range != null && range.to - range.from + 1 >= row.words.length;
+  const choose = (i: number) => setPicked((current) => current.includes(i) ? current.filter((x) => x !== i) : [...current, i]);
+  const all = picked.length >= row.words.length;
   // Lines elsewhere in the song with bracketed parts (dry run).
   const songWide = extractAllBracketed(project).lines;
   return <GestureModal visible transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
         <Text style={styles.sheetTitle}>Which words are the ad-lib?</Text>
-        <Text style={styles.dockHint}>Tap the first and the last word. They move to an ad-lib under this line and keep their timing; the rest of the line keeps its timing too.</Text>
+        <Text style={styles.dockHint}>Tap each word of the ad-lib (tap again to drop it). Words next to each other make one ad-lib, so ad-libs between main words work too. Everything keeps its timing.</Text>
         <View style={styles.pickWords}>
           {row.words.map((word, i) => {
-            const selected = range != null && i >= range.from && i <= range.to;
+            const selected = picked.includes(i);
             return <Pressable key={i} onPress={() => choose(i)} style={[styles.pickWord, selected && styles.pickWordSelected]}
               accessibilityRole="checkbox" accessibilityState={{ checked: selected }}>
               <Text style={[styles.pickWordText, selected && styles.pickWordTextSelected]}>{word.text.trim()}</Text>
@@ -1086,8 +1090,8 @@ function AdLibPicker({ index, project, onClose, onConfirm, onAllBracketed }: {
         </Button> : null}
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex]} onPress={onClose}><Text style={styles.buttonText}>Cancel</Text></Button>
-          <Button style={[styles.primary, styles.flex, (!range || all) && styles.disabled]} disabled={!range || all}
-            onPress={() => range && onConfirm(index, range.from, range.to)}><Text style={styles.primaryText}>Make ad-lib</Text></Button>
+          <Button style={[styles.primary, styles.flex, (!picked.length || all) && styles.disabled]} disabled={!picked.length || all}
+            onPress={() => onConfirm(index, picked)}><Text style={styles.primaryText}>Make ad-lib</Text></Button>
         </View>
       </Pressable>
     </Pressable>

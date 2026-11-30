@@ -893,6 +893,30 @@ export function extractAdLib(project: StudioProject, index: number, from: number
   return touch(project, lines);
 }
 
+/**
+ * Move the picked words of a main line into ad-libs, word by word: each run
+ * of picked words next to each other becomes its own ad-lib under the line,
+ * in order, so ad-libs that alternate with the main words work. Timing kept.
+ * Picking every word is refused (use "Make it an ad-lib" for the whole line).
+ */
+export function extractAdLibWords(project: StudioProject, index: number, picked: number[]) {
+  const target = at(project, index);
+  if (!target || target.background || target.instrumental) return project;
+  const units = [...new Set(picked)].filter((i) => i >= 0 && i < target.words.length).sort((a, b) => a - b);
+  if (!units.length || units.length >= target.words.length) return project;
+  const runs: { from: number; to: number }[] = [];
+  for (const i of units) {
+    const last = runs.at(-1);
+    if (last && i === last.to + 1) last.to = i; else runs.push({ from: i, to: i });
+  }
+  // Right to left: each new ad-lib goes just under the line, so they end up in order.
+  return runs.reverse().reduce((next, run) => extractAdLib(next, index, run.from, run.to), project);
+}
+
+/** The words a picker starts with: every bracketed part of the line. */
+export const bracketedUnits = (lineValue: StudioLine) =>
+  bracketGroups(lineValue).flatMap((group) => Array.from({ length: group.to - group.from + 1 }, (_, k) => group.from + k));
+
 /** Add a missing instrumental break; tap its start in the Lines stage. */
 /**
  * Paste a copied (or cut) row below row `index`: same words, syllable splits,

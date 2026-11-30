@@ -160,19 +160,19 @@
         <div class="row">${button("similar-splits", "Split similar lines", { cls: "button" })}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>`;
     };
 
-    /** "Turn some words into an ad-lib": click the first and the last word; they move to an ad-lib below, timing kept. */
+    /** "Turn some words into an ad-lib": click each word; each run of picked words moves to an ad-lib below, timing kept. */
     const renderAdLibPick = (line) => {
-      const range = view.range;
-      const all = range != null && range.to - range.from + 1 >= line.words.length;
+      const picked = view.picked || [];
+      const all = picked.length >= line.words.length;
       // Lines elsewhere in the song with bracketed parts (a dry run).
       const songWide = K.extractAllBracketed(project()).lines;
-      const pills = line.words.map((word, i) => `<button type="button" class="pick${range && i >= range.from && i <= range.to ? " picked" : ""}" data-action="pick-adlib-word" data-unit="${i}">${escape(word.text.trim())}</button>`).join("");
+      const pills = line.words.map((word, i) => `<button type="button" class="pick${picked.includes(i) ? " picked" : ""}" data-action="pick-adlib-word" data-unit="${i}">${escape(word.text.trim())}</button>`).join("");
       return `<h2>Which words are the ad-lib?</h2>
-        <p class="muted small">Click the first and the last word. They move to an ad-lib under this line and keep their timing; the rest of the line keeps its timing too.</p>
+        <p class="muted small">Click each word of the ad-lib (click again to drop it). Words next to each other make one ad-lib, so ad-libs between main words work too. Everything keeps its timing.</p>
         <div class="pills">${pills}</div>
         ${all ? '<p class="muted small">Leave at least one word on the main line, or use “Make it an ad-lib” for the whole line.</p>' : ""}
         ${songWide ? `<div class="row-left">${button("all-bracketed", `All (brackets) in the song → ad-libs (${songWide} ${songWide === 1 ? "line" : "lines"})`)}</div>` : ""}
-        <div class="row">${button("back", "Cancel", { cls: "button" })}${button("make-adlib", "Make ad-lib", { cls: "button primary", disabled: !range || all })}</div>`;
+        <div class="row">${button("back", "Cancel", { cls: "button" })}${button("make-adlib", "Make ad-lib", { cls: "button primary", disabled: !picked.length || all })}</div>`;
     };
 
     /**
@@ -381,20 +381,21 @@
       },
       "pick-duet": () => { const index = view.index; close(); onPickLines("duet", index); },
       "pick-timing": () => { const index = view.index; close(); onPickLines("timing", index); },
-      "pick-adlib": () => show("adlib-pick", { range: K.bracketedWords(row()) }),
+      "pick-adlib": () => show("adlib-pick", { picked: K.bracketedUnits(row()) }),
       "pick-adlib-word": (target) => {
         const i = Number(target.dataset.unit);
-        const range = view.range;
-        // The first click picks a word; a click before or after it stretches the run; a click inside starts over.
-        view.range = !range ? { from: i, to: i } : i < range.from ? { ...range, from: i } : i > range.to ? { ...range, to: i } : { from: i, to: i };
+        const picked = view.picked || [];
+        // Each click picks or drops one word.
+        view.picked = picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i];
         render();
       },
       "make-adlib": () => {
-        const { index, range } = view;
-        if (!range) return;
-        apply((p) => K.extractAdLib(p, index, range.from, range.to));
+        const { index, picked } = view;
+        if (!picked || !picked.length) return;
+        const made = K.extractAdLibWords(project(), index, picked).lines.length - project().lines.length;
+        apply((p) => K.extractAdLibWords(p, index, picked));
         close();
-        say("Moved to an ad-lib below the line. Timing kept.");
+        say(made > 1 ? `Moved to ${made} ad-libs below the line. Timing kept.` : "Moved to an ad-lib below the line. Timing kept.");
       },
       "all-bracketed": () => {
         const result = K.extractAllBracketed(project());

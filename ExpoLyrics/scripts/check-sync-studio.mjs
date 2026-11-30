@@ -734,4 +734,15 @@ await import('./check-sync-studio-session.mjs');
   assert.equal(S.snapWordEdge(untimed, 1, 1, 'start'), untimed, 'no time to snap to');
 }
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs, next-unit underline, preview speed and fix replays, commit nudges.');
+// Ad-libs picked word by word: runs between main words each become their own ad-lib, in order.
+{
+  const meta = { title: 'T', artist: 'A' };
+  const base = S.projectFromPlainText('I go (yeah) now (oh oh) home', meta);
+  assert.deepEqual(S.bracketedUnits(base.lines[0]), [2, 4, 5], 'starts with the bracketed words');
+  const out = S.extractAdLibWords(base, 0, [5, 2, 4]);
+  assert.deepEqual(out.lines.map((l) => [S.lineText(l), l.background]), [['I go now home', false], ['yeah', true], ['oh oh', true]]);
+  assert.equal(S.extractAdLibWords(base, 0, [0, 1, 2, 3, 4, 5, 6]), base, 'every word is refused');
+  assert.equal(S.extractAdLibWords(base, 0, []), base);
+}
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs, next-unit underline, preview speed and fix replays, commit nudges, ad-libs picked word by word.');

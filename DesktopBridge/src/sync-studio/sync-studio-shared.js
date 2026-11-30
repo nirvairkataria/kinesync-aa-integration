@@ -51992,6 +51992,7 @@
     applyTimingFromLines: () => applyTimingFromLines,
     applyTimingToMatchingLines: () => applyTimingToMatchingLines,
     bracketGroups: () => bracketGroups,
+    bracketedUnits: () => bracketedUnits,
     bracketedWords: () => bracketedWords,
     canBeDuet: () => canBeDuet,
     clearLineWords: () => clearLineWords,
@@ -52000,6 +52001,7 @@
     endLastWord: () => endLastWord,
     endUnit: () => endUnit,
     extractAdLib: () => extractAdLib,
+    extractAdLibWords: () => extractAdLibWords,
     extractAllBracketed: () => extractAllBracketed,
     insertInstrumentalAfter: () => insertInstrumentalAfter,
     insertLineAfter: () => insertLineAfter,
@@ -52775,6 +52777,20 @@
     lines.splice(index, 1, main, adLib);
     return touch(project, lines);
   }
+  function extractAdLibWords(project, index, picked) {
+    const target = at(project, index);
+    if (!target || target.background || target.instrumental) return project;
+    const units = [...new Set(picked)].filter((i) => i >= 0 && i < target.words.length).sort((a, b) => a - b);
+    if (!units.length || units.length >= target.words.length) return project;
+    const runs = [];
+    for (const i of units) {
+      const last = runs.at(-1);
+      if (last && i === last.to + 1) last.to = i;
+      else runs.push({ from: i, to: i });
+    }
+    return runs.reverse().reduce((next, run) => extractAdLib(next, index, run.from, run.to), project);
+  }
+  var bracketedUnits = (lineValue) => bracketGroups(lineValue).flatMap((group) => Array.from({ length: group.to - group.from + 1 }, (_, k) => group.from + k));
   function pasteLineAfter(project, index, clip) {
     if (index < -1 || index >= project.lines.length) return project;
     const words = clip.words.map((word) => ({ text: word.text, start: null, end: null, ...word.joinNext ? { joinNext: true } : {} }));
