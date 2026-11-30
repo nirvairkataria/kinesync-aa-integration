@@ -5,7 +5,7 @@
  * top stay thin. Word timings are kept wherever the words themselves are.
  */
 import {
-  clearLineWords, INSTRUMENTAL_GAP_MS, isInstrumentalText, lineText, MIN_WORD_MS, newInstrumentalRow, newStudioLine,
+  clearLineWords, INSTRUMENTAL_GAP_MS, joinWordGroup, wordGroups, isInstrumentalText, lineText, MIN_WORD_MS, newInstrumentalRow, newStudioLine,
   parseAdLibText, rowStart, setBackground, shiftLine, splitWords, withLines,
   type StudioLine, type StudioProject, type StudioWord,
 } from '@/lib/sync-studio/engine';
@@ -528,4 +528,43 @@ export function fixLastWords(project: StudioProject, indices: number[] | null = 
     fixed++;
   }
   return { project: fixed ? withLines(project, lines) : project, fixed };
+}
+
+/** One place a word is split into syllables: its line and its units there. */
+export type SplitWordPlace = { line: number; from: number; to: number };
+/** A word split into syllables somewhere in the song, as it shows ("fol·low"), with every line it is split in. */
+export type SplitWord = { key: string; shown: string; places: SplitWordPlace[] };
+
+/** A word's letters, lower case, to match it however it is capitalised or punctuated. */
+const wordKey = (text: string) => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+
+/**
+ * Every word split into syllables in the song, most places first (then A to
+ * Z), with the lines it is split in. "fol·low" and "Fol·low," are one word.
+ */
+export function splitWordsInSong(project: StudioProject): SplitWord[] {
+  const found = new Map<string, SplitWord>();
+  project.lines.forEach((row, line) => {
+    if (!isLyric(row)) return;
+    for (const group of wordGroups(row)) {
+      if (group.to === group.from) continue;
+      const units = row.words.slice(group.from, group.to + 1).map((word) => word.text.trim());
+      const key = wordKey(units.join(''));
+      if (!key) continue;
+      const entry = found.get(key) ?? { key, shown: units.map((unit) => unit.replace(/[^\p{L}\p{N}']/gu, '')).join('·').toLocaleLowerCase(), places: [] };
+      entry.places.push({ line, from: group.from, to: group.to });
+      found.set(key, entry);
+    }
+  });
+  return [...found.values()].sort((a, b) => b.places.length - a.places.length || a.shown.localeCompare(b.shown));
+}
+
+/**
+ * Make a split word whole again in the places given (each from its first
+ * syllable's start to its last one's end). Right to left and bottom up, so
+ * joining one place does not move the others.
+ */
+export function joinSplitWords(project: StudioProject, places: SplitWordPlace[]) {
+  const order = places.slice().sort((a, b) => b.line - a.line || b.from - a.from);
+  return { project: order.reduce((next, place) => joinWordGroup(next, place.line, place), project), joined: order.length };
 }

@@ -238,6 +238,10 @@ on the selection when there is one. Undo takes any of them back.
   a line's end comma or full stop (an ellipsis stays).
 - Hindi / English script, and split syllables (by guess, in the "Guess in"
   language).
+- Remove syllables from words: a list of every word split into syllables
+  (most lines first). Tap one to see each line it is split in, all ticked.
+  Untick the lines where the split makes sense, and the word becomes whole
+  again in the rest, from its first syllable's start to its last one's end.
 - For selected lines: combine them into one line (every word keeps its timing,
   later lines' first words lose their capital except "I", and an optional ","
   where they meet), split one at a word (each part keeps its timing, the new

@@ -8,7 +8,8 @@ import { GestureModal } from '@/components/ui/gesture-modal';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import {
-  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, findReplace, fixLastWords, instantLastWordLines,
+  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, findReplace, fixLastWords, instantLastWordLines, joinSplitWords, splitWordsInSong,
+  type SplitWordPlace,
   parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
   stretchTiming,
 } from '@/lib/sync-studio/advanced';
@@ -169,6 +170,11 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
         </View>)}
         {section('script', 'language-outline', 'Hindi / English script', `English words in English letters, or Hindi in Devanagari, in ${scopeLabel}.`,
           <Button style={styles.primary} onPress={() => onScript(scope)}><Text style={styles.primaryText}>Choose and convert</Text></Button>)}
+        {section('unsplit', 'remove-circle-outline', 'Remove syllables from words', 'Pick a word split into syllables, then the lines where it should be whole again.',
+          <UnsplitTool project={project} onJoin={(shown, places) => {
+            apply((p) => joinSplitWords(p, places).project);
+            done(`“${shown.replace(/·/g, '')}” is whole again in ${plural(places.length, 'line')}. Timing kept.`);
+          }} />)}
         {section('syllables', 'cut-outline', 'Split syllables', `Guess ${syllableLanguageLabel(syllableLanguage).split(' · ')[0]} syllables in ${scopeLabel}. Words you split already stay.`,
           <Button style={styles.primary} onPress={() => {
             const out = splitSyllablesIn(project, scope, syllableLanguage);
@@ -325,6 +331,58 @@ function CheckTool({ project, onJump }: { project: StudioProject; onJump: (index
   </View>;
 }
 
+/**
+ * "Remove syllables from words": every word split into syllables, most places
+ * first; pick one to see each line it is split in (all ticked), untick the
+ * lines where the split makes sense, and join it in the rest.
+ */
+function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (shown: string, places: SplitWordPlace[]) => void }) {
+  const words = useMemo(() => splitWordsInSong(project), [project]);
+  const [key, setKey] = useState<string | null>(null);
+  /** The places left out ("line:from"); everything else is ticked. */
+  const [unticked, setUnticked] = useState<Set<string>>(new Set());
+  const word = key != null ? words.find((entry) => entry.key === key) : undefined;
+  if (!words.length) return <Text style={styles.hint}>No words are split into syllables.</Text>;
+  if (!word) {
+    return <View style={styles.stack}>
+      <Text style={styles.hint}>{plural(words.length, 'word')} split into syllables. Tap one.</Text>
+      <ScrollView style={styles.wordList} nestedScrollEnabled contentContainerStyle={styles.stack}>
+        {words.map((entry) => <Button key={entry.key} style={styles.issue} onPress={() => { setKey(entry.key); setUnticked(new Set()); }}
+          accessibilityLabel={`${entry.shown}, split in ${plural(entry.places.length, 'line')}`}>
+          <View style={styles.timeRow}>
+            <Text style={[styles.issueLine, styles.flex]}>{entry.shown}</Text>
+            <Text style={styles.hint}>{plural(entry.places.length, 'line')}</Text>
+            <Ionicons name="chevron-forward" size={16} color={Design.muted} />
+          </View>
+        </Button>)}
+      </ScrollView>
+    </View>;
+  }
+  const id = (place: SplitWordPlace) => `${place.line}:${place.from}`;
+  const picked = word.places.filter((place) => !unticked.has(id(place)));
+  return <View style={styles.stack}>
+    <Button style={styles.chip} onPress={() => setKey(null)} accessibilityLabel="Back to the words">
+      <Text style={styles.chipText}>‹ All words</Text>
+    </Button>
+    <Text style={styles.hint}>“{word.shown}” is split in these lines. Untick the ones where the split should stay.</Text>
+    <ScrollView style={styles.wordList} nestedScrollEnabled contentContainerStyle={styles.stack}>
+      {word.places.map((place) => {
+        const row = project.lines[place.line];
+        const on = !unticked.has(id(place));
+        return <Check key={id(place)} label={row ? lineText(row) : ''} checked={on} onChange={(value) => setUnticked((current) => {
+          const next = new Set(current);
+          if (value) next.delete(id(place)); else next.add(id(place));
+          return next;
+        })} />;
+      })}
+    </ScrollView>
+    <Button style={[styles.primary, !picked.length && styles.disabled]} disabled={!picked.length}
+      onPress={() => { onJoin(word.shown, picked); setKey(null); setUnticked(new Set()); }}>
+      <Text style={styles.primaryText}>Remove syllables{picked.length ? ` (${plural(picked.length, 'line')})` : ''}</Text>
+    </Button>
+  </View>;
+}
+
 function CombineTool({ onCombine }: { onCombine: (comma: boolean) => void }) {
   const [comma, setComma] = useState(false);
   return <View style={styles.stack}>
@@ -368,6 +426,7 @@ const styles = StyleSheet.create({
   cardTitle: { color: Design.text, fontSize: 15, fontWeight: '700' },
   cardBody: { paddingHorizontal: 14, paddingBottom: 14, gap: 8 },
   hint: { color: Design.muted, fontSize: 12, lineHeight: 17 },
+  wordList: { maxHeight: 300 },
   stack: { gap: 8 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   timeRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },

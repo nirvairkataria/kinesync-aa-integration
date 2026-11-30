@@ -193,4 +193,27 @@ const song = project([
   assert.equal(A.fixLastWords(song).fixed, 0);
 }
 
-console.log('Sync Studio advanced checks passed: edit as text, shift, stretch, combine, split, spread, close gaps, breaks, bulk edits, find and replace, tidy, song check, lrc.red last words.');
+// Remove syllables from words: every split word, the lines it is split in, and joining only the picked places.
+{
+  const split = (spec, extra) => {
+    const row = timed(spec, extra);
+    row.words = row.words.map((word, i) => spec[i][3] ? { ...word, text: word.text.trimEnd(), joinNext: true } : word);
+    return row;
+  };
+  const p = project([
+    split([['fol', 1000, 1200, true], ['low', 1200, 1500], ['me', 1500, 1800]]),
+    split([['Fol', 3000, 3200, true], ['low,', 3200, 3500]]),
+    split([['hon', 5000, 5200, true], ['est', 5200, 5400], ['fol', 5400, 5600, true], ['low', 5600, 5900]]),
+  ]);
+  const words = A.splitWordsInSong(p);
+  assert.deepEqual(words.map((w) => [w.shown, w.places.length]), [['fol·low', 3], ['hon·est', 1]], 'most places first, case and punctuation ignored');
+  assert.deepEqual(words[0].places, [{ line: 0, from: 0, to: 1 }, { line: 1, from: 0, to: 1 }, { line: 2, from: 2, to: 3 }]);
+  // Join in lines 0 and 2 only: line 1 keeps its split, and "hon·est" in line 2 stays split.
+  const out = A.joinSplitWords(p, [words[0].places[0], words[0].places[2]]);
+  assert.equal(out.joined, 2);
+  assert.deepEqual(times(out.project.lines[0]), [['follow', 1000, 1500], ['me', 1500, 1800]]);
+  assert.deepEqual(times(out.project.lines[1]), [['Fol', 3000, 3200], ['low,', 3200, 3500]]);
+  assert.deepEqual(times(out.project.lines[2]), [['hon', 5000, 5200], ['est', 5200, 5400], ['follow', 5400, 5900]]);
+}
+
+console.log('Sync Studio advanced checks passed: edit as text, shift, stretch, combine, split, spread, close gaps, breaks, bulk edits, find and replace, tidy, song check, lrc.red last words, removing syllables by word.');
