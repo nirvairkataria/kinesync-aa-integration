@@ -90,7 +90,7 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
         return true
       }
     }
-    if (!prepare(width, height)) return null
+    if (!prepare(width, height, canvas.height)) return null
     if (!sendTrack(lyrics.rust)) return null
     sendPlayback(playback, nowMs)
     // Scrolled away: follow the song again after a few seconds without touch.
@@ -117,12 +117,13 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
 
   /** A buffer the list's size, with Rust drawing into it. A new size starts over. */
   @RequiresApi(Build.VERSION_CODES.Q)
-  private fun prepare(width: Int, height: Int): Boolean {
-    if (reader != null && width == readerWidth && height == readerHeight) return true
+  private fun prepare(width: Int, height: Int, screenHeight: Int): Boolean {
+    // From the car screen's height, which split screen keeps: the text is the
+    // same size in split screen as in full screen, and only wraps more.
+    val nextScale = max(MIN_SCALE, screenHeight / LOGICAL_SCREEN_HEIGHT)
+    if (reader != null && width == readerWidth && height == readerHeight && nextScale == scale) return true
     releaseReader()
-    // From the width: a line wraps the same in split screen as in full screen
-    // (two lines stay two lines), only smaller.
-    scale = max(MIN_SCALE, width / LOGICAL_WIDTH)
+    scale = nextScale
     pendingWidth = 0
     pendingHeight = 0
     val next = try {
@@ -263,8 +264,8 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
 
   private companion object {
     const val TAG = "KineSyncAndroidAuto"
-    /** The list's width in Rust's units: smaller is bigger text (the car is read from further away). */
-    const val LOGICAL_WIDTH = 680f
+    /** The car screen's height in Rust's units: smaller is bigger text (the car is read from further away). */
+    const val LOGICAL_SCREEN_HEIGHT = 320f
     const val MIN_SCALE = 0.5f
     /** One car frame ahead: the Rust frame started now is shown at the next car frame. */
     const val FRAME_AHEAD_MS = 16.0

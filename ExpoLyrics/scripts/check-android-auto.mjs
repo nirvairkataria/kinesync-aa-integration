@@ -147,8 +147,9 @@ assert.match(kotlin('CarRustLyrics.kt'), /it\.put\("compact", true\)/);
 assert.match(read('../native/lyrics-renderer/src/typography.rs'), /#\[serde\(default\)\]\s+pub compact: bool,/);
 // A still background: no turning layers, and no frames for a message screen.
 assert.doesNotMatch(kotlin('CarArtwork.kt'), /postRotate/);
-// Text size from the width: a line wraps the same in split screen and full screen.
-assert.match(kotlin('CarRustLyrics.kt'), /scale = max\(MIN_SCALE, width \/ LOGICAL_WIDTH\)/);
+// Text size from the car screen's height: the same size in split screen and full screen.
+assert.match(kotlin('CarRustLyrics.kt'), /val nextScale = max\(MIN_SCALE, screenHeight \/ LOGICAL_SCREEN_HEIGHT\)/);
+assert.match(kotlin('CarRustLyrics.kt'), /prepare\(width, height, canvas\.height\)/);
 // The car holds lrc.red lines as the phone does (lib/line-hold), and follows the setting.
 assert.match(read('lib/android-auto.ts'), /holdLrcRedLinesEnabled\(\) \? holdLinesUntilNext\(stored\.lyrics, stored\.lyricsSource\) : stored\.lyrics/);
 assert.match(read('lib/android-auto.ts'), /onHoldLrcRedLinesChange\(\(\) => publishLyrics\(\)\)/);
