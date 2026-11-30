@@ -711,4 +711,27 @@ await import('./check-sync-studio-session.mjs');
 }
 
 
-console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs, next-unit underline, preview speed and fix replays.');
+// Commit nudges in Adjust words: ←C starts a word where the one before ends, C→ ends it where the next starts.
+{
+  const words = (list) => list.map(([text, start, end]) => ({ text, start, end }));
+  const project = { version: 1, title: '', artist: '', lines: [
+    { id: 'a', background: false, start: 1000, end: 2000, words: words([['one ', 1000, 1400], ['two', 1500, 2000]]) },
+    { id: 'b', background: false, start: 2300, end: 3200, words: words([['three ', 2300, 2700], ['four', 2900, 3200]]) },
+  ] };
+  const started = S.snapWordEdge(project, 0, 1, 'start');
+  assert.deepEqual([started.lines[0].words[1].start, started.lines[0].words[1].end], [1400, 2000], 'start to the end before it');
+  const ended = S.snapWordEdge(project, 0, 0, 'end');
+  assert.deepEqual([ended.lines[0].words[0].start, ended.lines[0].words[0].end], [1000, 1500], 'end to the start after it');
+  const lineEnd = S.snapWordEdge(project, 0, 1, 'end');
+  assert.equal(lineEnd.lines[0].words[1].end, 2300, 'the last word ends where the next line starts');
+  assert.equal(lineEnd.lines[0].end, 2300, 'and so does its line');
+  const lineStart = S.snapWordEdge(project, 1, 0, 'start');
+  assert.equal(lineStart.lines[1].words[0].start, 2000, 'the first word starts where the line before ends');
+  assert.equal(lineStart.lines[1].start, 2000);
+  assert.equal(S.snapWordEdge(project, 0, 0, 'start'), project, 'nothing before the first line');
+  assert.equal(S.previousEnd(project, 0, 0), null);
+  const untimed = { ...project, lines: [project.lines[0], { ...project.lines[1], words: words([['three ', null, null], ['four', 2900, 3200]]) }] };
+  assert.equal(S.snapWordEdge(untimed, 1, 1, 'start'), untimed, 'no time to snap to');
+}
+
+console.log('Sync Studio checks passed: line marks, tap and swipe timing, ad-libs, editing, slide bar (free zone, sliding back), word spacing, instrumental breaks, ad-libs from words, word timing by hand, copying timing to matching lines, vault lyrics and Spicy-ready TTML, Hindi / English script, bracketed parts to ad-libs, next-unit underline, preview speed and fix replays, commit nudges.');

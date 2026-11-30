@@ -52018,6 +52018,7 @@
     newInstrumentalRow: () => newInstrumentalRow,
     newStudioLine: () => newStudioLine,
     nextIndexToSync: () => nextIndexToSync,
+    nextStart: () => nextStart,
     nextUntimedWord: () => nextUntimedWord,
     nextWordRow: () => nextWordRow,
     nudgeFirstWord: () => nudgeFirstWord,
@@ -52025,6 +52026,7 @@
     parseAdLibText: () => parseAdLibText,
     parseTimeInput: () => parseTimeInput,
     pasteLineAfter: () => pasteLineAfter,
+    previousEnd: () => previousEnd,
     previousLeadIndex: () => previousLeadIndex,
     progress: () => progress,
     projectFromLyrics: () => projectFromLyrics,
@@ -52046,6 +52048,7 @@
     shiftWordEdges: () => shiftWordEdges,
     shiftWords: () => shiftWords,
     slideLine: () => slideLine,
+    snapWordEdge: () => snapWordEdge,
     splitUnit: () => splitUnit,
     splitWords: () => splitWords,
     tapEnd: () => tapEnd,
@@ -52863,8 +52866,8 @@
     }
     return words.map((word, i) => {
       const start = starts[i];
-      const nextStart = i + 1 < words.length ? starts[i + 1] : lineEnd;
-      const end = word.end != null && word.end > start ? word.end : Math.max(start + MIN_WORD_MS, nextStart);
+      const nextStart2 = i + 1 < words.length ? starts[i + 1] : lineEnd;
+      const end = word.end != null && word.end > start ? word.end : Math.max(start + MIN_WORD_MS, nextStart2);
       return {
         text: i === words.length - 1 ? word.text.trimEnd() : word.text,
         startTime: start,
@@ -52937,6 +52940,39 @@
   var newStudioLine = line;
   var newInstrumentalRow = instrumentalRow;
   var parseAdLibText = parseAdLib;
+  function snapWordEdge(project, index, wordIndex, edge) {
+    const target = at(project, index);
+    const word = target?.words[wordIndex];
+    if (!target || !word) return project;
+    const time = edge === "start" ? previousEnd(project, index, wordIndex) : nextStart(project, index, wordIndex);
+    if (time == null) return project;
+    return setWordTiming(project, index, wordIndex, edge === "start" ? { start: time } : { end: time });
+  }
+  function previousEnd(project, index, wordIndex) {
+    const target = at(project, index);
+    if (!target) return null;
+    if (wordIndex > 0) {
+      const before = target.words[wordIndex - 1];
+      return before.end ?? null;
+    }
+    for (let i = index - 1; i >= 0; i--) {
+      const row = project.lines[i];
+      if (row.instrumental || !!row.background !== !!target.background) continue;
+      return row.words.at(-1)?.end ?? row.end ?? null;
+    }
+    return null;
+  }
+  function nextStart(project, index, wordIndex) {
+    const target = at(project, index);
+    if (!target) return null;
+    if (wordIndex < target.words.length - 1) return target.words[wordIndex + 1].start ?? null;
+    for (let i = index + 1; i < project.lines.length; i++) {
+      const row = project.lines[i];
+      if (!!row.background !== !!target.background) continue;
+      return (row.instrumental ? row.start : row.words[0]?.start ?? row.start) ?? null;
+    }
+    return null;
+  }
 
   // lib/sync-studio/history.ts
   var MAX_HISTORY = 120;

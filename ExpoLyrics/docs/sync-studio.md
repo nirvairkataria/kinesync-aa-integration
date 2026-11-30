@@ -94,8 +94,9 @@ that line while it replays.
 Tap mode has a "Restart line" button that clears the line and replays it
 from the Lead-in before it (the same lead-in as going to a line), and "Syllables" (also in the line menu as "Split
 syllables"): pick a word, move the cursor with the arrows or tap a letter, and
-press "Split here" to make some·thing. "Remove all splits" makes the picked word whole again (from its first
-syllable's start to its last one's end), to undo a guess or start that word over. Each part is then synced on its own by
+press "Split here" to make some·thing. "Remove splits in word" makes the picked word whole again (from its first
+syllable's start to its last one's end), to undo a guess or start that word over. The red
+"Remove splits in line" at the top does that for every word in the line. Each part is then synced on its own by
 tap or slide, shows with a "·" between parts, and is exported as one word
 (Spicy's syllable spans, no space between them). Splitting a synced word
 shares its time between the parts by letter count. "Split similar lines" gives
@@ -126,7 +127,10 @@ script, so pick the language whose rules fit best and expect some fixing.
 Words you already split are never changed, synced words keep their timing,
 and Undo takes a guess back. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
-by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). A spelling fix is saved on Enter, on
+by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). The commit
+nudges snap an edge to its neighbour: ←C starts the word where the word or
+syllable before it ends, and C→ ends it where the next one starts (for the
+line's first or last word, the line before or after). A spelling fix is saved on Enter, on
 leaving the field, or with Done. If the same line appears elsewhere, you are
 asked whether to fix it in all of them. "Select
 several" picks more than one word of the line to move them together. The link

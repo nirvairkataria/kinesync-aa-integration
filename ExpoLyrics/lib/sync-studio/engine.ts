@@ -1097,3 +1097,47 @@ export const newStudioLine = line;
 export const newInstrumentalRow = instrumentalRow;
 /** "(text)" is an ad-lib: its text and whether it is one. */
 export const parseAdLibText = parseAdLib;
+
+/**
+ * "Commit" nudges in Adjust words: a word's start snaps to where the word
+ * before it ends (←C), or its end to where the word after it starts (C→).
+ * The neighbour is the syllable or word next to it in the line; for the
+ * line's first or last word, the nearest line of the same kind (main lines
+ * with main lines, ad-libs with ad-libs). Nothing happens without a time to
+ * snap to.
+ */
+export function snapWordEdge(project: StudioProject, index: number, wordIndex: number, edge: 'start' | 'end') {
+  const target = at(project, index);
+  const word = target?.words[wordIndex];
+  if (!target || !word) return project;
+  const time = edge === 'start' ? previousEnd(project, index, wordIndex) : nextStart(project, index, wordIndex);
+  if (time == null) return project;
+  return setWordTiming(project, index, wordIndex, edge === 'start' ? { start: time } : { end: time });
+}
+
+/** The time a word's start would snap to (the end before it), or null. */
+export function previousEnd(project: StudioProject, index: number, wordIndex: number): number | null {
+  const target = at(project, index);
+  if (!target) return null;
+  if (wordIndex > 0) { const before = target.words[wordIndex - 1]; return before.end ?? null; }
+  for (let i = index - 1; i >= 0; i--) {
+    const row = project.lines[i];
+    if (row.instrumental || !!row.background !== !!target.background) continue;
+    return row.words.at(-1)?.end ?? row.end ?? null;
+  }
+  return null;
+}
+
+/** The time a word's end would snap to (the start after it), or null. */
+export function nextStart(project: StudioProject, index: number, wordIndex: number): number | null {
+  const target = at(project, index);
+  if (!target) return null;
+  if (wordIndex < target.words.length - 1) return target.words[wordIndex + 1].start ?? null;
+  for (let i = index + 1; i < project.lines.length; i++) {
+    const row = project.lines[i];
+    if (!!row.background !== !!target.background) continue;
+    // A break right after the line: the line ends where the break starts.
+    return (row.instrumental ? row.start : row.words[0]?.start ?? row.start) ?? null;
+  }
+  return null;
+}

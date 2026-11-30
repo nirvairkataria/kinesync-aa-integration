@@ -3,7 +3,7 @@ import { File } from 'expo-file-system';
 import { router } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- this screen's own buttons predate the rule; its Modals are GestureModals, so gesture-handler buttons work in them too
-import { Alert, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { GestureModal } from '@/components/ui/gesture-modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeAmllLyricsView } from '@/components/lyrics/native-amll-lyrics-view';
@@ -20,7 +20,7 @@ import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { applyScript, convertScript, scriptLines, type ScriptTarget } from '@/lib/sync-studio/script-convert';
 import {
   bracketedWords, clearLineWords, deleteLine, extractAdLib, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, lineAtTime, lineText,
-  canBeDuet, extractAllBracketed, joinWordGroup, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
+  canBeDuet, extractAllBracketed, joinWordGroup, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, snapWordEdge, previousEnd, nextStart, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -698,8 +698,13 @@ const WORD_NUDGE_MS = 250;
 let wordTimingLinked = false;
 const WORD_FINE_NUDGE_MS = 100;
 
-/** One time: −0.25 s, the time (tap it to type a value), +0.25 s. */
-function TimeField({ label, value, onChange }: { label: string; value: number | null; onChange: (value: number | null) => void }) {
+/**
+ * One time: −0.25 s, the time (tap it to type a value), +0.25 s. With `snap`,
+ * a commit nudge on its side: ←C before a start (to the end before it), C→
+ * after an end (to the start after it).
+ */
+function TimeField({ label, value, onChange, snap }: { label: string; value: number | null; onChange: (value: number | null) => void;
+  snap?: { edge: 'start' | 'end'; onPress?: () => void } }) {
   const [typing, setTyping] = useState<string | null>(null);
   const commit = () => {
     if (typing == null) return;
@@ -710,6 +715,7 @@ function TimeField({ label, value, onChange }: { label: string; value: number | 
   return <View style={styles.timeField}>
     <Text style={styles.timeLabel}>{label}</Text>
     <View style={styles.timeRow}>
+      {snap?.edge === 'start' ? <SnapChip edge="start" onPress={snap.onPress} /> : null}
       <NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} />
       {typing != null
         ? <TextInput autoFocus value={typing} onChangeText={setTyping} onSubmitEditing={commit} onBlur={commit}
@@ -720,8 +726,17 @@ function TimeField({ label, value, onChange }: { label: string; value: number | 
             <Text style={styles.timeValueText}>{formatTime(value)}</Text>
           </Pressable>}
       <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />
+      {snap?.edge === 'end' ? <SnapChip edge="end" onPress={snap.onPress} /> : null}
     </View>
   </View>;
+}
+
+/** ←C: the start to where the word before ends. C→: the end to where the word after starts. Off with nothing to snap to. */
+function SnapChip({ edge, onPress, style }: { edge: 'start' | 'end'; onPress?: () => void; style?: StyleProp<ViewStyle> }) {
+  return <Button style={[styles.chip, styles.nudgeChip, style, !onPress && styles.disabled]} disabled={!onPress} onPress={onPress}
+    accessibilityLabel={edge === 'start' ? 'Start where the word before ends' : 'End where the word after starts'}>
+    <Text style={styles.chipText}>{edge === 'start' ? '←C' : 'C→'}</Text>
+  </Button>;
 }
 
 const nudgeLabel = (ms: number) => `${ms < 0 ? '−' : '+'}${(Math.abs(ms) / 1000).toFixed(2)}`;
@@ -848,20 +863,24 @@ function WordTimingModal({ index, project, apply, onClose }: {
           {(['start', 'end'] as const).map((edge) => <View key={edge}>
             <Text style={styles.timeLabel}>{picked.length} words: {edge === 'start' ? 'starts' : 'ends'}</Text>
             <View style={styles.timeRow}>
+              {edge === 'start' ? <SnapChip edge="start" style={styles.flex} onPress={() => apply((p) => picked.reduce((next, i) => snapWordEdge(next, index, i, 'start'), p))} /> : null}
               {[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS, WORD_FINE_NUDGE_MS, WORD_NUDGE_MS].map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, styles.flex]}
                 onPress={() => apply((p) => shiftWordEdges(p, index, picked, step, edge))}><Text style={styles.chipText}>{nudgeLabel(step)} s</Text></Button>)}
+              {edge === 'end' ? <SnapChip edge="end" style={styles.flex} onPress={() => apply((p) => picked.reduce((next, i) => snapWordEdge(next, index, i, 'end'), p))} /> : null}
             </View>
           </View>)}
-          <Text style={styles.dockHint}>Unlinked: move just the starts or just the ends of the selected words.</Text>
+          <Text style={styles.dockHint}>Unlinked: move just the starts or just the ends of the selected words. ←C starts each where the word before it ends, C→ ends each where the word after it starts.</Text>
         </> : word ? <>
           <SpellingField key={`${wordIndex}-text`} value={word.text.trim()} onChange={(text) => saveSpelling(wordIndex, text)}
             onDraft={(text) => { draft.current = { unit: wordIndex, text }; }} />
           {/* Linked: a new start or end moves the whole word by the difference. */}
           <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => linked && start != null && word.start != null
-            ? shiftWords(p, index, [wordIndex], start - word.start) : setWordTiming(p, index, wordIndex, { start }))} />
+            ? shiftWords(p, index, [wordIndex], start - word.start) : setWordTiming(p, index, wordIndex, { start }))}
+            snap={{ edge: 'start', onPress: previousEnd(project, index, wordIndex) != null ? () => apply((p) => snapWordEdge(p, index, wordIndex, 'start')) : undefined }} />
           <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => linked && end != null && word.end != null
-            ? shiftWords(p, index, [wordIndex], end - word.end) : setWordTiming(p, index, wordIndex, { end }))} />
-          <Text style={styles.dockHint}>{linked ? 'Linked: start and end move together, so the word keeps its length.' : 'Only this word changes.'} Tap a time to type one (like 1:23.45). Fixing the spelling keeps its timing.</Text>
+            ? shiftWords(p, index, [wordIndex], end - word.end) : setWordTiming(p, index, wordIndex, { end }))}
+            snap={{ edge: 'end', onPress: nextStart(project, index, wordIndex) != null ? () => apply((p) => snapWordEdge(p, index, wordIndex, 'end')) : undefined }} />
+          <Text style={styles.dockHint}>{linked ? 'Linked: start and end move together, so the word keeps its length.' : 'Only this word changes.'} Tap a time to type one (like 1:23.45). ←C starts it where the word before ends, C→ ends it where the word after starts. Fixing the spelling keeps its timing.</Text>
         </> : null}
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex, earliest == null && styles.disabled]} disabled={earliest == null}
@@ -907,6 +926,7 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
   units.reduce((sum, unit, k) => { if (k < units.length - 1) splits.add(sum + unit.length); return sum + unit.length; }, 0);
   const at = Math.max(1, Math.min(letters.length - 1, caret));
   const canSplit = letters.length > 1;
+  const lineSplit = groups.some((entry) => entry.to > entry.from);
   const choose = (g: number) => {
     setPicked(g);
     const word = groups[g];
@@ -915,7 +935,14 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
   return <GestureModal visible transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable style={styles.sheet}>
-        <Text style={styles.sheetTitle}>Split syllables</Text>
+        <View style={styles.sheetHeader}>
+          <Text style={[styles.sheetTitle, styles.flex]}>Split syllables</Text>
+          <Button style={[styles.chip, styles.dangerChip, !lineSplit && styles.disabled]} disabled={!lineSplit}
+            onPress={() => { apply((p) => groups.slice().reverse().reduce((next, entry) => joinWordGroup(next, index, entry), p)); setCaret(1); }}
+            accessibilityLabel="Remove the splits from every word in this line">
+            <Text style={styles.dangerChipText}>Remove splits in line</Text>
+          </Button>
+        </View>
         <View style={styles.pickWords}>
           {groups.map((entry, g) => {
             const text = row.words.slice(entry.from, entry.to + 1).map((word, k) => word.text.trimEnd() + (k < entry.to - entry.from ? unitSeparator(row, entry.from + k) : '')).join('');
@@ -951,7 +978,7 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
         <Button style={[styles.secondary, group.to === group.from && styles.disabled]} disabled={group.to === group.from}
           onPress={() => { apply((p) => joinWordGroup(p, index, group)); setCaret(1); }} accessibilityLabel="Remove all splits from this word">
           <Ionicons name="close-circle-outline" size={17} color={Design.text} />
-          <Text style={styles.buttonText}>Remove all splits{group.to > group.from ? ` (${group.to - group.from})` : ''}</Text>
+          <Text style={styles.buttonText}>Remove splits in word{group.to > group.from ? ` (${group.to - group.from})` : ''}</Text>
         </Button>
         <Text style={styles.dockHint}>Move the cursor with the arrows or tap a letter to put it after that letter. Each part is synced on its own (tap or slide) and still exported as one word. A synced word keeps its time, shared between the parts.</Text>
         <Pressable onPress={() => setPicking((open) => !open)} style={styles.languagePicker} accessibilityRole="button"
@@ -1353,6 +1380,8 @@ const styles = StyleSheet.create({
   buttonText: { color: Design.text, fontSize: 14, fontWeight: '600' },
   chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)' },
   chipText: { color: Design.text, fontSize: 12, fontWeight: '600' },
+  dangerChip: { backgroundColor: 'rgba(255,90,110,0.22)' },
+  dangerChipText: { color: '#FF93A4', fontSize: 12, fontWeight: '700' },
   chipActive: { backgroundColor: 'rgba(168,240,207,0.25)' },
   preview: { flex: 1 },
   backdropTop: { justifyContent: 'flex-start', paddingTop: 48 },
