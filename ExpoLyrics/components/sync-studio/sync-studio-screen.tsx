@@ -700,8 +700,9 @@ const WORD_FINE_NUDGE_MS = 100;
 
 /**
  * One time: −0.25 s, the time (tap it to type a value), +0.25 s. With `snap`,
- * a commit nudge on its side: ←C before a start (to the end before it), C→
- * after an end (to the start after it).
+ * the nudges on each side are a small grid, with a wide commit nudge under
+ * its pair: ←C under the earlier ones for a start (to the end before it), C→
+ * under the later ones for an end (to the start after it).
  */
 function TimeField({ label, value, onChange, snap }: { label: string; value: number | null; onChange: (value: number | null) => void;
   snap?: { edge: 'start' | 'end'; onPress?: () => void } }) {
@@ -715,8 +716,10 @@ function TimeField({ label, value, onChange, snap }: { label: string; value: num
   return <View style={styles.timeField}>
     <Text style={styles.timeLabel}>{label}</Text>
     <View style={styles.timeRow}>
-      {snap?.edge === 'start' ? <SnapChip edge="start" onPress={snap.onPress} /> : null}
-      <NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} />
+      {snap ? <View style={styles.nudgeGrid}>
+        <View style={styles.timeRow}><NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} grow /></View>
+        {snap.edge === 'start' ? <SnapChip edge="start" onPress={snap.onPress} /> : null}
+      </View> : <NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} />}
       {typing != null
         ? <TextInput autoFocus value={typing} onChangeText={setTyping} onSubmitEditing={commit} onBlur={commit}
             keyboardType="numbers-and-punctuation" returnKeyType="done" selectTextOnFocus
@@ -725,8 +728,10 @@ function TimeField({ label, value, onChange, snap }: { label: string; value: num
             accessibilityRole="button" accessibilityLabel={`${label} ${formatTime(value)}, tap to type a time`}>
             <Text style={styles.timeValueText}>{formatTime(value)}</Text>
           </Pressable>}
-      <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />
-      {snap?.edge === 'end' ? <SnapChip edge="end" onPress={snap.onPress} /> : null}
+      {snap ? <View style={styles.nudgeGrid}>
+        <View style={styles.timeRow}><NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} grow /></View>
+        {snap.edge === 'end' ? <SnapChip edge="end" onPress={snap.onPress} /> : null}
+      </View> : <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />}
     </View>
   </View>;
 }
@@ -741,8 +746,8 @@ function SnapChip({ edge, onPress, style }: { edge: 'start' | 'end'; onPress?: (
 
 const nudgeLabel = (ms: number) => `${ms < 0 ? '−' : '+'}${(Math.abs(ms) / 1000).toFixed(2)}`;
 
-function NudgeChips({ value, steps, onChange }: { value: number | null; steps: number[]; onChange: (value: number) => void }) {
-  return <>{steps.map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, value == null && styles.disabled]} disabled={value == null}
+function NudgeChips({ value, steps, onChange, grow }: { value: number | null; steps: number[]; onChange: (value: number) => void; grow?: boolean }) {
+  return <>{steps.map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, grow && styles.flex, value == null && styles.disabled]} disabled={value == null}
     accessibilityLabel={`${step < 0 ? 'Earlier' : 'Later'} by ${Math.abs(step) / 1000} seconds`}
     onPress={() => value != null && onChange(Math.max(0, value + step))}><Text style={styles.chipText}>{nudgeLabel(step)}</Text></Button>)}</>;
 }
@@ -880,7 +885,6 @@ function WordTimingModal({ index, project, apply, onClose }: {
           <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => linked && end != null && word.end != null
             ? shiftWords(p, index, [wordIndex], end - word.end) : setWordTiming(p, index, wordIndex, { end }))}
             snap={{ edge: 'end', onPress: nextStart(project, index, wordIndex) != null ? () => apply((p) => snapWordEdge(p, index, wordIndex, 'end')) : undefined }} />
-          <Text style={styles.dockHint}>{linked ? 'Linked: start and end move together, so the word keeps its length.' : 'Only this word changes.'} Tap a time to type one (like 1:23.45). ←C starts it where the word before ends, C→ ends it where the word after starts. Fixing the spelling keeps its timing.</Text>
         </> : null}
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex, earliest == null && styles.disabled]} disabled={earliest == null}
@@ -1408,6 +1412,7 @@ const styles = StyleSheet.create({
   timeField: { gap: 6, paddingVertical: 4 },
   timeLabel: { color: Design.muted, fontSize: 12, fontWeight: '600' },
   timeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  nudgeGrid: { width: 104, gap: 8 },
   timeValue: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(3,8,15,0.4)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
   timeValueText: { color: Design.text, fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
   timeInput: { flex: 1, textAlign: 'center', fontSize: 18 },
