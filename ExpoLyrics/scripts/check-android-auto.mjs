@@ -148,7 +148,7 @@ assert.match(read('../native/lyrics-renderer/src/typography.rs'), /#\[serde\(def
 // A still background: no turning layers, and no frames for a message screen.
 assert.doesNotMatch(kotlin('CarArtwork.kt'), /postRotate/);
 // Text size from the car screen's height, split screen at 80% of full screen.
-assert.match(kotlin('CarRustLyrics.kt'), /val nextScale = max\(MIN_SCALE, screenHeight \/ LOGICAL_SCREEN_HEIGHT\)/);
+assert.match(kotlin('CarRustLyrics.kt'), /val nextScale = max\(MIN_SCALE, screenHeight \/ LOGICAL_SCREEN_HEIGHT \*/);
 assert.match(kotlin('CarRustLyrics.kt'), /prepare\(width, height, canvas\.height, split\)/);
 assert.match(kotlin('CarRustLyrics.kt'), /if \(split\) SPLIT_TEXT_SHARE else 1f/, 'split screen text a little smaller');
 // The car holds lrc.red lines as the phone does (lib/line-hold), and follows the setting.
