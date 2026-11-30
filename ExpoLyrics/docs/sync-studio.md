@@ -67,7 +67,9 @@ ended the line ("Last G: End") leaves everything as it is when you let go. End e
    modes keep the same timing). Once the last letter is lit, letting go moves
    to the next line at
    once. The "Rewind 0.5 s / Keep playing" toggle chooses whether moving on
-   jumps to 0.5 s before the next line or lets the song continue.
+   jumps to 0.5 s before the next line or lets the song continue. Switching it,
+   "Last G" or "Hold" shows a short message saying what the new setting does,
+   gone after a few seconds.
 4. **Preview** in KineSync's own renderer, nudge everything earlier/later,
    then **Save** (KineSync plays your sync for that song from then on) or
    **Export** a TTML or an LRC.
@@ -81,8 +83,10 @@ other way, nothing is lost: each finished edit (a synced line, a nudge, a menu a
 the device straight away. Nothing is written during a slide. Backing out
 never loses work: "Continue" lists up to five songs in progress (newest first, each with its progress and when it was last edited) and reopens the latest version of any of them. A sixth song replaces the oldest. Back from the preview returns to
 the editor, scrolled to the line playing. While the song plays, the editor
-lights each word (main lines and ad-libs) as it is sung. The "Lead-in" chip
-sets how early (0–2 s) a tapped line starts playing. In the Words stage an
+lights each word (main lines and ad-libs) as it is sung. The lead-in chip
+(a timer and the seconds) sets how early (0–2 s) a tapped line starts
+playing. A tapped line scrolls to the middle of the list, with the lines
+before and after it in view. In the Words stage an
 instrumental break can be re-tapped too.
 
 In the preview, the line playing can be nudged ±50 ms, its first word alone
@@ -128,8 +132,9 @@ Words you already split are never changed, synced words keep their timing,
 and Undo takes a guess back. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). The commit
-nudges snap an edge to its neighbour: ← Commit starts the word where the word or
-syllable before it ends, and Commit → ends it where the next one starts (for the
+nudges under each time snap an edge to its neighbour: "← Commit to Previous"
+starts the word where the word or syllable before it ends, and "→ Commit to
+Next" ends it where the next one starts (for the
 line's first or last word, the line before or after). A spelling fix is saved on Enter, on
 leaving the field, or with Done. If the same line appears elsewhere, you are
 asked whether to fix it in all of them. "Select
@@ -151,9 +156,8 @@ ad-libs, and picked lines are never overwritten. Back cancels picking. A main li
 player never treats the end of the main words as an instrumental gap.
 
 Duets: hold a main line and choose "Duet: sung by the other singer" (or
-"Back to the main singer"). "Mark several lines as duet…" picks lines right in
-the list (tap each, or hold a line to pick every line from the last one picked
-to it), then Duet or Main singer. Duet lines show "DUET" and sit on the right.
+"Back to the main singer") in the Lines stage. Several lines at once: select
+them in Advanced, then Duet or Main singer. Duet lines show "DUET" and sit on the right.
 Their ad-libs go with them, a line added below a duet line is sung by the
 same singer, and the TTML marks them as the second singer (`ttm:agent="v2"`).
 
@@ -170,7 +174,14 @@ words must not change, and a word split into syllables is never touched.
 Otherwise that line stays as it was. Every word keeps its timing, and Undo
 puts the old spelling back.
 
-Hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
+Holding a row opens the menu for the stage you are in. Lines: edit the text,
+duet, ad-lib, Adjust timing and adding rows below. Words: Adjust words, Split
+syllables, Apply timing to all similar lines and Redo this line's words. Both
+have "Turn some words into an ad-lib", Delete, and "Word by word settings…" or
+"Line by line settings…" to show the other stage's menu for the same line
+without switching stage.
+
+In short: hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into ad-libs (tap each
 word, bracketed words are pre-selected, and each run of picked words next to
 each other becomes its own ad-lib, so ad-libs between main words work. Every
@@ -184,7 +195,8 @@ is kept on the device.
 
 ## Advanced
 
-The Advanced button, next to Preview, opens quick edits for many lines at
+The Advanced button (the tools icon, next to the eye icon for Preview, on
+the row with Rewind and the lead-in) opens quick edits for many lines at
 once. "Select lines" picks lines in the list (tap each, or hold a line to pick
 every line from the last one picked to it), and Done brings them back. Tools
 that work on lines use the selected ones, the rest work on the whole song or

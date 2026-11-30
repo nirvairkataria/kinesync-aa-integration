@@ -82,11 +82,26 @@ export default function SyncStudioScreen() {
   const rowY = useRef<number[]>([]);
   const lyricsStyle = usePlaybackStore((state) => state.lyricsStyle);
 
-  // Keep the active row in view.
+  /** The list's height and each row's place, to put a row in the middle (the one before and after it in view too). */
+  const listHeight = useRef(0);
+  const rowHeight = useRef<number[]>([]);
+  const centeredY = (index: number, y: number) =>
+    Math.max(0, y - Math.max(0, (listHeight.current - (rowHeight.current[index] ?? 60)) / 2));
+  // Keep the active row in the middle of the list.
   useEffect(() => {
     const y = rowY.current[cursor];
-    if (y != null) listRef.current?.scrollTo({ y: Math.max(0, y - 140), animated: true });
+    if (y != null) listRef.current?.scrollTo({ y: centeredY(cursor, y), animated: true });
   }, [cursor, stage]);
+
+  /** A short message over the bottom of the list that goes away by itself. */
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((message: string) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+  }, []);
+  useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
 
   /** "Apply timing to all similar lines" / "Split similar lines": confirm first, or say there are none. */
   const openSimilar = useCallback((index: number, kind: SimilarKind) => {
@@ -126,13 +141,13 @@ export default function SyncStudioScreen() {
    * Batch "Apply timing to all similar lines": lines are picked right in the
    * lyrics list. Only word-synced lines with a match can be picked.
    */
-  const [batch, setBatch] = useState<{ mode: 'timing' | 'duet' | 'select'; picked: number[]; include: boolean; anchor: number } | null>(null);
+  const [batch, setBatch] = useState<{ mode: 'timing' | 'select'; picked: number[]; include: boolean; anchor: number } | null>(null);
   const batchRef = useRef(batch);
   batchRef.current = batch;
   const batchMode = batch?.mode;
-  // Timing: word-synced lines with a match can lend their timing. Duet: any main lyric line.
+  // Timing: word-synced lines with a match can lend their timing. Select (Advanced): any line.
   const pickable = useMemo(() => new Set(batchMode && project ? project.lines.flatMap((line, i) =>
-    (batchMode === 'select' ? true : batchMode === 'duet' ? canBeDuet(line) : !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length) ? [i] : []) : []),
+    (batchMode === 'select' ? true : !line.instrumental && isLineWordSynced(line) && matchingLines(project, i).length) ? [i] : []) : []),
   [batchMode, project]);
   const batchPreview = useMemo(() => batch?.mode === 'timing' && project
     ? { off: applyTimingFromLines(project, batch.picked), on: applyTimingFromLines(project, batch.picked, { includeSynced: true }) } : null, [batch, project]);
@@ -150,11 +165,12 @@ export default function SyncStudioScreen() {
     setBatch((current) => current && ({ ...current, anchor: index, picked: current.picked.includes(index)
       ? current.picked.filter((i) => i !== index) : [...current.picked, index].sort((a, b) => a - b) }));
   }, [batch, goTo, pickable, setBatch]);
-  const measureRow = useCallback((index: number, y: number) => {
+  const measureRow = useCallback((index: number, y: number, height: number) => {
     rowY.current[index] = y;
+    rowHeight.current[index] = height;
     if (pendingScroll.current === index) {
       pendingScroll.current = null;
-      requestAnimationFrame(() => listRef.current?.scrollTo({ y: Math.max(0, y - 140), animated: false }));
+      requestAnimationFrame(() => listRef.current?.scrollTo({ y: centeredY(index, y), animated: false }));
     }
   }, []);
 
@@ -242,26 +258,33 @@ export default function SyncStudioScreen() {
           if (target >= 0) moveCursor(target);
         }} />
         {stage === 'words' ? <Segmented value={settings.wordMethod} options={[['tap', 'Tap'], ['swipe', 'Slide']]} onChange={(wordMethod) => studio.updateSettings({ wordMethod })} /> : null}
-        {stage === 'words' ? <Button style={[styles.chip, styles.toggle, settings.autoRewind && styles.chipActive]} onPress={() => studio.updateSettings({ autoRewind: !settings.autoRewind })}
+        {stage === 'words' ? <Button style={[styles.chip, styles.toggle, settings.autoRewind && styles.chipActive]} onPress={() => {
+          const autoRewind = !settings.autoRewind;
+          studio.updateSettings({ autoRewind });
+          showToast(autoRewind ? 'Song will rewind 0.5 s after each line is synced.' : 'Song will keep playing after you sync a line.');
+        }}
           accessibilityRole="switch" accessibilityState={{ checked: settings.autoRewind }}
           accessibilityLabel={settings.autoRewind ? 'Next line: rewind to 0.5 seconds before it' : 'Next line: keep playing'}>
           <Ionicons name={settings.autoRewind ? 'play-skip-back' : 'play-forward'} size={14} color={Design.text} />
           <Text style={styles.chipText}>{settings.autoRewind ? 'Rewind 0.5 s' : 'Keep playing'}</Text>
         </Button> : null}
-        <Button style={[styles.chip, styles.toggle]} onPress={() => setLeadInOpen(true)} accessibilityLabel="How early a tapped line starts playing">
+        <Button style={[styles.chip, styles.toggle]} onPress={() => setLeadInOpen(true)}
+          accessibilityLabel={`Lead-in ${(settings.leadInMs / 1000).toFixed(2)} seconds: how early a tapped line starts playing`}>
           <Ionicons name="timer-outline" size={14} color={Design.text} />
-          <Text style={styles.chipText}>Lead-in {(settings.leadInMs / 1000).toFixed(2)} s</Text>
+          <Text style={styles.chipText}>{(settings.leadInMs / 1000).toFixed(2)}s</Text>
         </Button>
-        <Button style={[styles.previewButton, styles.advancedButton]} onPress={() => setAdvancedOpen(true)} accessibilityLabel="Advanced tools">
-          <Ionicons name="construct-outline" size={18} color={Design.text} /><Text style={styles.advancedText}>Advanced</Text>
+        <Button style={[styles.iconTool, styles.advancedButton]} onPress={() => setAdvancedOpen(true)} accessibilityLabel="Advanced tools">
+          <Ionicons name="construct-outline" size={18} color={Design.text} />
         </Button>
-        <Button style={[styles.previewButton, styles.previewAfterAdvanced]} onPress={() => { setFixRow(null); openPreview(); }} accessibilityLabel="Preview">
-          <Ionicons name="eye-outline" size={18} color={Design.accentInk} /><Text style={styles.previewText}>Preview</Text>
+        <Button style={[styles.previewButton, styles.iconTool, styles.previewAfterAdvanced]} onPress={() => { setFixRow(null); openPreview(); }} accessibilityLabel="Preview">
+          <Ionicons name="eye-outline" size={18} color={Design.accentInk} />
         </Button>
       </View>
       {stats ? <Text style={styles.progress}>{stats.lineTimed}/{stats.lines} lines timed · {stats.wordTimed}/{stats.lines} word-synced{stats.adLibs ? ` · ${stats.adLibs} ad-libs` : ''}{stats.instrumentals ? ` · ${stats.instrumentals} instrumental` : ''}</Text> : null}
 
-      <ScrollView ref={listRef} style={styles.flex} contentContainerStyle={styles.list}>
+      <View style={styles.flex}>
+      <ScrollView ref={listRef} style={styles.flex} contentContainerStyle={styles.list}
+        onLayout={(event) => { listHeight.current = event.nativeEvent.layout.height; }}>
         {project.lines.map((row, index) => {
           const window = windows[index];
           // Only rows being sung get the live position, so the rest skip re-rendering.
@@ -272,6 +295,8 @@ export default function SyncStudioScreen() {
         })}
         <Text style={styles.listHint}>Tap a line to jump there. Hold a line to edit it, make it an ad-lib or add one.</Text>
       </ScrollView>
+      {toast ? <View style={styles.toast} pointerEvents="none"><Text style={styles.toastText}>{toast}</Text></View> : null}
+      </View>
 
       {batch?.mode === 'select' ? <View style={styles.dock}>
         <Text style={styles.sheetTitle}>{batch.picked.length} {batch.picked.length === 1 ? 'line' : 'lines'} selected</Text>
@@ -280,20 +305,6 @@ export default function SyncStudioScreen() {
           <Button style={[styles.secondary, styles.slim]} onPress={() => { setBatch(null); setAdvancedOpen(true); }}><Text style={styles.buttonText}>Cancel</Text></Button>
           <Button style={[styles.primary, styles.slim, styles.flex]} onPress={() => { setSelection(batch.picked); setBatch(null); setAdvancedOpen(true); }}>
             <Text style={styles.primaryText}>Done</Text>
-          </Button>
-        </View>
-      </View> : batch?.mode === 'duet' ? <View style={styles.dock}>
-        <Text style={styles.sheetTitle}>{batch.picked.length} {batch.picked.length === 1 ? 'line' : 'lines'} picked</Text>
-        <Text style={styles.dockHint}>Tap lines to pick them; hold a line to pick every line from the last one picked to it. Ad-libs follow their line.</Text>
-        <View style={styles.row}>
-          <Button style={[styles.secondary, styles.slim]} onPress={() => setBatch(null)}><Text style={styles.buttonText}>Cancel</Text></Button>
-          <Button style={[styles.secondary, styles.slim, styles.flex, !batch.picked.length && styles.disabled]} disabled={!batch.picked.length}
-            onPress={() => { apply((p) => setDuet(p, batch.picked, false)); setBatch(null); setNotice('Back to the main singer.'); }}>
-            <Ionicons name="person-outline" size={16} color={Design.text} /><Text style={styles.buttonText}>Main singer</Text>
-          </Button>
-          <Button style={[styles.primary, styles.slim, styles.flex, !batch.picked.length && styles.disabled]} disabled={!batch.picked.length}
-            onPress={() => { apply((p) => setDuet(p, batch.picked, true)); setBatch(null); setNotice('Marked as duet: the other singer.'); }}>
-            <Ionicons name="people" size={16} color={Design.accentInk} /><Text style={styles.primaryText}>Duet</Text>
           </Button>
         </View>
       </View> : batch && batchPreview ? <View style={styles.dock}>
@@ -330,14 +341,24 @@ export default function SyncStudioScreen() {
             <Text style={[styles.dockLabel, styles.flex]} numberOfLines={1}>{local.name}</Text>
           </> : <View style={styles.flex} />}
           {tapKeys ? <Button style={[styles.chip, styles.speedChip, settings.lastCommitEnds && styles.chipActive]}
-            onPress={() => studio.updateSettings({ lastCommitEnds: !settings.lastCommitEnds })}
+            onPress={() => {
+              const lastCommitEnds = !settings.lastCommitEnds;
+              studio.updateSettings({ lastCommitEnds });
+              showToast(lastCommitEnds ? 'Last G: End. Commit on a line\'s last word ends that word and the line. Commit again to start the next line.'
+                : 'Last G: Carry. Commit on a line\'s last word ends it and starts the next line\'s first word right away.');
+            }}
             accessibilityRole="switch" accessibilityState={{ checked: settings.lastCommitEnds }}
             accessibilityLabel={settings.lastCommitEnds ? 'Commit on the last word ends the line' : 'Commit on the last word carries into the next line'}>
             <Ionicons name={settings.lastCommitEnds ? 'stop-circle-outline' : 'return-down-forward'} size={14} color={Design.text} />
             <Text style={styles.chipText}>Last G: {settings.lastCommitEnds ? 'End' : 'Carry'}</Text>
           </Button> : null}
           {tapKeys ? <Button style={[styles.chip, styles.speedChip, settings.holdEnds && styles.chipActive]}
-            onPress={() => studio.updateSettings({ holdEnds: !settings.holdEnds })}
+            onPress={() => {
+              const holdEnds = !settings.holdEnds;
+              studio.updateSettings({ holdEnds });
+              showToast(holdEnds ? 'Hold: End. Hold Start or Commit while the word is sung. Letting go ends it.'
+                : 'Hold: Off. Start and Commit only start words. End (H) ends the word.');
+            }}
             accessibilityRole="switch" accessibilityState={{ checked: settings.holdEnds }}
             accessibilityLabel={settings.holdEnds ? 'Holding Start or Commit ends the word when you let go' : 'Start and Commit only start words'}>
             <Ionicons name={settings.holdEnds ? 'hand-left-outline' : 'finger-print-outline'} size={14} color={Design.text} />
@@ -401,7 +422,6 @@ export default function SyncStudioScreen() {
 
     <LineMenu index={lineMenu} project={project} stage={stage} onClose={() => setLineMenu(null)} apply={apply}
       onLineTiming={(index) => setLineTimer(index)}
-      onPickDuet={(index) => setBatch({ mode: 'duet', picked: [index], include: false, anchor: index })}
       onSyllables={(index) => setSyllables(index)}
       onEditText={(index) => setTextEdit({ index, value: lineText(project.lines[index]) })}
       onInsert={(index, insert) => setTextEdit({ index, value: '', insert })}
@@ -492,14 +512,14 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, pick, onPr
   row: StudioLine; index: number; active: boolean; live: number | null;
   /** Picking lines for a batch timing copy: 'picked', 'open' (can be picked) or 'off' (cannot). */
   pick?: 'picked' | 'open' | 'off';
-  onPress: (index: number) => void; onLongPress: (index: number) => void; onMeasure: (index: number, y: number) => void;
+  onPress: (index: number) => void; onLongPress: (index: number) => void; onMeasure: (index: number, y: number, height: number) => void;
 }) {
   const synced = isLineWordSynced(row);
   const start = rowStart(row);
   const wordTimed = row.words.some((word) => word.start != null);
   const textStyle = [styles.rowText, row.background && styles.rowTextAdLib, row.instrumental && styles.rowInstrumental,
     live != null && (!wordTimed || row.instrumental) && styles.rowPlaying];
-  return <Pressable onLayout={(event) => onMeasure(index, event.nativeEvent.layout.y)}
+  return <Pressable onLayout={(event) => onMeasure(index, event.nativeEvent.layout.y, event.nativeEvent.layout.height)}
     onPress={() => onPress(index)} onLongPress={() => onLongPress(index)} delayLongPress={350}
     style={[styles.rowItem, row.background && styles.rowAdLib, active && styles.rowActive, row.flagged && styles.rowFlagged,
       pick === 'picked' && styles.rowActive, pick === 'off' && styles.rowUnpickable]}
@@ -647,21 +667,29 @@ function Transport({ position, isPlaying, onReplay }: { position: number; isPlay
   </View>;
 }
 
-function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onApplySimilar, onPickDuet }: {
+/**
+ * Hold a line: what fits the stage it was held in. Lines: text, duet, ad-lib,
+ * line timing, adding rows below. Words: word timing, syllables, copying
+ * timing, redoing the words. "… settings…" shows the other stage's menu for
+ * the same line, without switching stage. Several lines at once (duet and
+ * more) live in Advanced.
+ */
+function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert, onClear, onPickAdLib, onWordTimes, onLineTiming, onSyllables, onApplySimilar }: {
   index: number | null; project: StudioProject; stage: StudioStage; onClose: () => void; onLineTiming: (index: number) => void;
   onSyllables: (index: number) => void; apply: (edit: (p: StudioProject) => StudioProject) => unknown;
   /** Hindi / English script: English words back to English letters, or Hindi words to Devanagari. */
   onEditText: (index: number) => void; onInsert: (index: number, kind: 'line' | 'adlib') => void; onClear: (index: number) => void;
   onPickAdLib: (index: number) => void; onWordTimes: (index: number) => void; onApplySimilar: (index: number) => void;
-  /** Mark several lines as duet at once, picked in the lyrics list. */
-  onPickDuet: (index: number) => void;
 }) {
   const instrumental = index != null && Boolean(project.lines[index]?.instrumental);
   const row = index != null ? project.lines[index] : null;
   const act = (work: () => void) => () => { onClose(); work(); };
   /** "Add below…" opens its three choices in place. */
   const [adding, setAdding] = useState(false);
-  useEffect(() => { setAdding(false); }, [index]);
+  /** The stage whose items show: the one the line was held in, until "… settings…" switches it. */
+  const [shown, setShown] = useState(stage);
+  useEffect(() => { setAdding(false); setShown(stage); }, [index, stage]);
+  const lines = shown === 'lines';
   return <GestureModal visible={row != null} transparent animationType="fade" onRequestClose={onClose}>
     <Pressable style={styles.backdrop} onPress={onClose}>
       {row && index != null ? <Pressable style={styles.sheet}>
@@ -671,33 +699,36 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
           <Chip label="Line +50 ms" onPress={() => apply((p) => shiftLine(p, index, 50))} />
         </View>
         <MenuItem icon="create-outline" label={instrumental ? 'Turn into a lyric line' : 'Edit text'} onPress={act(() => onEditText(index))} />
-        {canBeDuet(row) ? <MenuItem icon={row.oppositeAligned ? 'person-outline' : 'people-outline'}
+        {lines && canBeDuet(row) ? <MenuItem icon={row.oppositeAligned ? 'person-outline' : 'people-outline'}
           label={row.oppositeAligned ? 'Back to the main singer' : 'Duet: sung by the other singer'}
           onPress={act(() => apply((p) => setDuet(p, [index], !row.oppositeAligned)))} /> : null}
-        {canBeDuet(row) ? <MenuItem icon="list-outline" label="Mark several lines as duet…" onPress={act(() => onPickDuet(index))} /> : null}
         {instrumental ? null : <MenuItem icon={row.background ? 'person-outline' : 'chatbubble-ellipses-outline'} label={row.background ? 'Make it a main line' : 'Make it an ad-lib (small, background)'}
           onPress={act(() => apply((p) => setBackground(p, index, !row.background)))} />}
-        {stage === 'lines'
+        {lines
           ? <MenuItem icon="time-outline" label="Adjust timing" onPress={act(() => onLineTiming(index))} />
           : !instrumental && row.words.length ? <MenuItem icon="time-outline" label="Adjust words (timing, spelling)" onPress={act(() => onWordTimes(index))} /> : null}
-        {!instrumental && row.words.length ? <MenuItem icon="cut-outline" label="Split syllables" onPress={act(() => onSyllables(index))} /> : null}
-        {!instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
+        {!lines && !instrumental && row.words.length ? <MenuItem icon="cut-outline" label="Split syllables" onPress={act(() => onSyllables(index))} /> : null}
+        {!lines && !instrumental && isLineWordSynced(row) ? <MenuItem icon="copy-outline" label="Apply timing to all similar lines" onPress={act(() => onApplySimilar(index))} /> : null}
         {!instrumental && !row.background && row.words.length > 1
           ? <MenuItem icon="cut-outline" label="Turn some words into an ad-lib" onPress={act(() => onPickAdLib(index))} /> : null}
-        <MenuItem icon={adding ? 'remove-outline' : 'add-outline'} label="Add a line, ad-lib or instrumental below" onPress={() => setAdding((open) => !open)} />
-        {adding ? <View style={styles.subMenu}>
+        {lines ? <MenuItem icon={adding ? 'remove-outline' : 'add-outline'} label="Add a line, ad-lib or instrumental below" onPress={() => setAdding((open) => !open)} /> : null}
+        {lines && adding ? <View style={styles.subMenu}>
           <MenuItem icon="reorder-two-outline" label="Line" onPress={act(() => onInsert(index, 'line'))} />
           <MenuItem icon="chatbubble-outline" label="Ad-lib" onPress={act(() => onInsert(index, 'adlib'))} />
           <MenuItem icon="musical-notes-outline" label="Instrumental break" onPress={act(() => apply((p) => insertInstrumentalAfter(p, index)))} />
         </View> : null}
         {row.flagged ? <MenuItem icon="flag-outline" label="Clear the fix mark" onPress={act(() => apply((p) => setFlagged(p, index, false)))} /> : null}
-        {instrumental ? null : <MenuItem icon="refresh-outline" label="Redo this line's words" onPress={act(() => onClear(index))} />}
+        {lines || instrumental ? null : <MenuItem icon="refresh-outline" label="Redo this line's words" onPress={act(() => onClear(index))} />}
+        <MenuItem icon={lines ? 'text-outline' : 'reorder-four-outline'} label={lines ? 'Word by word settings…' : 'Line by line settings…'}
+          onPress={() => { setAdding(false); setShown(lines ? 'words' : 'lines'); }} />
         <MenuItem icon="trash-outline" label="Delete line" danger onPress={act(() => apply((p) => deleteLine(p, index)))} />
       </Pressable> : null}
     </Pressable>
   </GestureModal>;
 }
 
+/** How long a toast stays. */
+const TOAST_MS = 3500;
 const WORD_NUDGE_MS = 250;
 /** The Adjust words link toggle, remembered between words and lines while the app is open. */
 let wordTimingLinked = false;
@@ -705,9 +736,9 @@ const WORD_FINE_NUDGE_MS = 100;
 
 /**
  * One time: −0.25 s, the time (tap it to type a value), +0.25 s. With `snap`,
- * the nudges on each side are a small grid, with a wide commit nudge under
- * its pair: ←C under the earlier ones for a start (to the end before it), C→
- * under the later ones for an end (to the start after it).
+ * a commit nudge across the whole width under them: "Commit to Previous" for
+ * a start (to the end before it), "Commit to Next" for an end (to the start
+ * after it).
  */
 function TimeField({ label, value, onChange, snap }: { label: string; value: number | null; onChange: (value: number | null) => void;
   snap?: { edge: 'start' | 'end'; onPress?: () => void } }) {
@@ -721,10 +752,7 @@ function TimeField({ label, value, onChange, snap }: { label: string; value: num
   return <View style={styles.timeField}>
     <Text style={styles.timeLabel}>{label}</Text>
     <View style={styles.timeRow}>
-      {snap ? <View style={styles.nudgeGrid}>
-        <View style={styles.timeRow}><NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} grow /></View>
-        {snap.edge === 'start' ? <SnapChip edge="start" onPress={snap.onPress} wide /> : null}
-      </View> : <NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} />}
+      <NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} />
       {typing != null
         ? <TextInput autoFocus value={typing} onChangeText={setTyping} onSubmitEditing={commit} onBlur={commit}
             keyboardType="numbers-and-punctuation" returnKeyType="done" selectTextOnFocus
@@ -733,26 +761,24 @@ function TimeField({ label, value, onChange, snap }: { label: string; value: num
             accessibilityRole="button" accessibilityLabel={`${label} ${formatTime(value)}, tap to type a time`}>
             <Text style={styles.timeValueText}>{formatTime(value)}</Text>
           </Pressable>}
-      {snap ? <View style={styles.nudgeGrid}>
-        <View style={styles.timeRow}><NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} grow /></View>
-        {snap.edge === 'end' ? <SnapChip edge="end" onPress={snap.onPress} wide /> : null}
-      </View> : <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />}
+      <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />
     </View>
+    {snap ? <SnapChip edge={snap.edge} onPress={snap.onPress} wide /> : null}
   </View>;
 }
 
-/** ← Commit (←C when narrow): the start to where the word before ends. Commit → (C→): the end to where the word after starts. Off with nothing to snap to. */
+/** ← Commit to Previous (←C when narrow): the start to where the word before ends. → Commit to Next (C→): the end to where the word after starts. Off with nothing to snap to. */
 function SnapChip({ edge, onPress, style, wide }: { edge: 'start' | 'end'; onPress?: () => void; style?: StyleProp<ViewStyle>; wide?: boolean }) {
   return <Button style={[styles.chip, styles.nudgeChip, style, !onPress && styles.disabled]} disabled={!onPress} onPress={onPress}
     accessibilityLabel={edge === 'start' ? 'Start where the word before ends' : 'End where the word after starts'}>
-    <Text style={styles.chipText}>{wide ? (edge === 'start' ? '← Commit' : 'Commit →') : (edge === 'start' ? '←C' : 'C→')}</Text>
+    <Text style={styles.chipText}>{wide ? (edge === 'start' ? '← Commit to Previous' : '→ Commit to Next') : (edge === 'start' ? '←C' : 'C→')}</Text>
   </Button>;
 }
 
 const nudgeLabel = (ms: number) => `${ms < 0 ? '−' : '+'}${(Math.abs(ms) / 1000).toFixed(2)}`;
 
-function NudgeChips({ value, steps, onChange, grow }: { value: number | null; steps: number[]; onChange: (value: number) => void; grow?: boolean }) {
-  return <>{steps.map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, grow && styles.flex, value == null && styles.disabled]} disabled={value == null}
+function NudgeChips({ value, steps, onChange }: { value: number | null; steps: number[]; onChange: (value: number) => void }) {
+  return <>{steps.map((step) => <Button key={step} style={[styles.chip, styles.nudgeChip, value == null && styles.disabled]} disabled={value == null}
     accessibilityLabel={`${step < 0 ? 'Earlier' : 'Later'} by ${Math.abs(step) / 1000} seconds`}
     onPress={() => value != null && onChange(Math.max(0, value + step))}><Text style={styles.chipText}>{nudgeLabel(step)}</Text></Button>)}</>;
 }
@@ -1332,9 +1358,11 @@ const styles = StyleSheet.create({
   segmentText: { color: Design.muted, fontSize: 13, fontWeight: '600' },
   segmentTextActive: { color: Design.text },
   previewButton: { marginLeft: 'auto', flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, backgroundColor: Design.accent },
-  previewText: { color: Design.accentInk, fontSize: 13, fontWeight: '700' },
   advancedButton: { backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: Design.border },
-  advancedText: { color: Design.text, fontSize: 13, fontWeight: '700' },
+  iconTool: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 7 },
+  toast: { position: 'absolute', left: 16, right: 16, bottom: 10, alignItems: 'center' },
+  toastText: { color: Design.text, fontSize: 13, fontWeight: '600', textAlign: 'center', paddingHorizontal: 14, paddingVertical: 10,
+    borderRadius: 14, overflow: 'hidden', backgroundColor: 'rgba(30,38,52,0.97)', borderWidth: 1, borderColor: Design.border },
   previewAfterAdvanced: { marginLeft: 0 },
   progress: { color: Design.muted, fontSize: 12, paddingHorizontal: 20, paddingBottom: 4 },
   list: { paddingHorizontal: 12, paddingBottom: 24, gap: 4 },
@@ -1416,7 +1444,6 @@ const styles = StyleSheet.create({
   timeField: { gap: 6, paddingVertical: 4 },
   timeLabel: { color: Design.muted, fontSize: 12, fontWeight: '600' },
   timeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  nudgeGrid: { width: 104, gap: 8 },
   timeValue: { flex: 1, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(3,8,15,0.4)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
   timeValueText: { color: Design.text, fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
   timeInput: { flex: 1, textAlign: 'center', fontSize: 18 },
