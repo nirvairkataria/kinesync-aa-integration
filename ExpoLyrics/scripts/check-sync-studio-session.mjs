@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = `export { createStudioHistory } from './lib/sync-studio/history';
 export { createStudioController, HOLD_END_MS } from './lib/sync-studio/session';
 export { projectFromPlainText } from './lib/sync-studio/engine';
-export { normalizeSyncStudioSettings, hearRange } from './lib/sync-studio/settings';`;
+export { normalizeSyncStudioSettings, hearRange, learnHearEnd, hearEndTrim } from './lib/sync-studio/settings';`;
 const bundled = await build({ stdin: { contents: entry, resolveDir: root, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node',
   write: false, logLevel: 'silent', alias: { '@': root } });
 const api = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
@@ -33,5 +33,20 @@ runSessionScenarios(api, assert);
   assert.deepEqual(hearRange(trimmed, 1000, 1100), { start: 1000, end: 1050 });
   assert.deepEqual(hearRange({ ...trimmed, hearOffsetEnabled: false }, 1000, 2000), { start: 1000, end: 2000 });
   assert.equal(normalize({ hearEndTrimMs: -20 }).hearEndTrimMs, 0);
+  // Auto: the stop delay learned from presses; the value set by hand until something is learned, or with Auto off.
+  const { learnHearEnd, hearEndTrim } = api;
+  let auto = normalize({ hearOffsetEnabled: true, hearEndTrimMs: 40 });
+  assert.equal(auto.hearEndAuto, true, 'Auto by default');
+  assert.equal(hearEndTrim(auto), 40, 'nothing learned yet');
+  auto = { ...auto, ...learnHearEnd(auto, 200) };
+  assert.deepEqual([auto.hearEndLearnedMs, auto.hearEndSamples], [200, 1], 'the first press counts fully');
+  auto = { ...auto, ...learnHearEnd(auto, 100) };
+  assert.equal(auto.hearEndLearnedMs, 150, 'then an average of recent presses');
+  assert.equal(learnHearEnd(auto, 4000), null, 'impossible readings are left out');
+  assert.equal(learnHearEnd(auto, -300), null);
+  assert.deepEqual(hearRange(auto, 1000, 2000), { start: 1000, end: 1850 });
+  assert.equal(hearEndTrim({ ...auto, hearEndAuto: false }), 40);
+  for (let i = 0; i < 40; i++) auto = { ...auto, ...learnHearEnd(auto, 300) };
+  assert.ok(auto.hearEndLearnedMs > 290, 'old presses fade out');
 }
 console.log('Sync Studio session checks passed: carrying into the next line, Last G, Hold, picked units, End, restarts, rewind, tap offset, lines stage, slide passes, leaving, settings, Hear it offset.');

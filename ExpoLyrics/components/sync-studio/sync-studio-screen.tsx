@@ -26,7 +26,7 @@ import {
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 import { characters } from '@/lib/sync-studio/swipe';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, playSongRange, seekSong, setLocalRate, songPositionMs, toggleSong } from '@/lib/sync-studio/playback';
-import { HEAR_OFFSET_MAX_MS, hearRange, type SyncStudioSettings } from '@/lib/sync-studio/settings';
+import { HEAR_OFFSET_MAX_MS, HEAR_LEARN_WINDOW, hearEndTrim, hearRange, learnHearEnd, type SyncStudioSettings } from '@/lib/sync-studio/settings';
 import { usePlaybackStore } from '@/store/playback-store';
 
 const formatTime = (ms: number | null | undefined) => {
@@ -101,11 +101,17 @@ export default function SyncStudioScreen() {
    * offset when it is on. Without one, says once per sheet that the preview
    * can differ and where to adjust it.
    */
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const hear = useCallback((start: number, end: number) => {
     const range = hearRange(settings, start, end);
-    playSongRange(range.start, range.end);
+    // Each press measures how far the song ran on after its pause, so "Stop earlier by" can learn it (Auto).
+    playSongRange(range.start, range.end, (lateMs) => {
+      const learned = learnHearEnd(settingsRef.current, lateMs);
+      if (learned) studio.updateSettings(learned);
+    });
     return !settings.hearOffsetEnabled;
-  }, [settings]);
+  }, [settings, studio]);
 
   /** "Apply timing to all similar lines" / "Split similar lines": confirm first, or say there are none. */
   const openSimilar = useCallback((index: number, kind: SimilarKind) => {
@@ -1369,10 +1375,37 @@ function HearOffsetPanel({ settings, onSettings }: {
     </View>
     {settings.hearOffsetEnabled ? <Stepper label="Moves by" value={settings.hearOffsetMs} step={10} min={-HEAR_OFFSET_MAX_MS} max={HEAR_OFFSET_MAX_MS}
       format={formatOffset} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
-    {settings.hearOffsetEnabled ? <Stepper label="Stop earlier by" value={settings.hearEndTrimMs} step={10} min={0} max={HEAR_OFFSET_MAX_MS}
-      format={(value) => `${value} ms`} onChange={(hearEndTrimMs) => onSettings({ hearEndTrimMs })} /> : null}
+    {settings.hearOffsetEnabled ? <HearEndControls settings={settings} onSettings={onSettings} /> : null}
     <Text style={styles.dockHint}>Press Hear it again to check. Moves by: negative plays from earlier, positive from later. Stop earlier by: for an end that runs on a little. Only Hear it changes, never the timing.</Text>
   </View>;
+}
+
+/**
+ * "Stop earlier by": Auto uses the delay learned from your Hear it presses
+ * (each press measures how far the song ran on after its pause); off, the
+ * value set by hand.
+ */
+function HearEndControls({ settings, onSettings }: {
+  settings: SyncStudioSettings; onSettings: (patch: Partial<SyncStudioSettings>) => void;
+}) {
+  return <>
+    <View style={styles.switchRow}>
+      <Text style={[styles.stepperLabel, styles.flex]}>Stop earlier by: {settings.hearEndAuto
+        ? settings.hearEndSamples ? `${hearEndTrim(settings)} ms (learned)` : 'learning…' : `${settings.hearEndTrimMs} ms`}</Text>
+      <Text style={styles.dockLabel}>Auto</Text>
+      <Switch value={settings.hearEndAuto} onValueChange={(hearEndAuto) => onSettings({ hearEndAuto })} />
+    </View>
+    {settings.hearEndAuto
+      ? <View style={styles.row}>
+          <Text style={[styles.dockHint, styles.flex]}>{settings.hearEndSamples
+            ? `From your last ${Math.min(settings.hearEndSamples, HEAR_LEARN_WINDOW)} Hear it ${settings.hearEndSamples === 1 ? 'press' : 'presses'}. It keeps adjusting as you use Hear it.`
+            : 'Press Hear it a few times: each press measures how late the song stops.'}</Text>
+          {settings.hearEndSamples ? <Button style={styles.chip} onPress={() => onSettings({ hearEndLearnedMs: 0, hearEndSamples: 0 })}
+            accessibilityLabel="Forget the learned delay and learn it again"><Text style={styles.chipText}>Relearn</Text></Button> : null}
+        </View>
+      : <Stepper label="Stop earlier by" value={settings.hearEndTrimMs} step={10} min={0} max={HEAR_OFFSET_MAX_MS}
+          format={(value) => `${value} ms`} onChange={(hearEndTrimMs) => onSettings({ hearEndTrimMs })} />}
+  </>;
 }
 
 const formatOffset = (value: number) => `${value > 0 ? '+' : ''}${value} ms`;
@@ -1419,8 +1452,7 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
         </View>
         {settings.hearOffsetEnabled ? <Stepper label="Hear it moves by" value={settings.hearOffsetMs} step={10} min={-HEAR_OFFSET_MAX_MS} max={HEAR_OFFSET_MAX_MS}
           format={formatOffset} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
-        {settings.hearOffsetEnabled ? <Stepper label="Hear it stops earlier by" value={settings.hearEndTrimMs} step={10} min={0} max={HEAR_OFFSET_MAX_MS}
-          format={(value) => `${value} ms`} onChange={(hearEndTrimMs) => onSettings({ hearEndTrimMs })} /> : null}
+        {settings.hearOffsetEnabled ? <HearEndControls settings={settings} onSettings={onSettings} /> : null}
         <Text style={styles.dockHint}>For when a word sounds right with Hear it (Adjust words, Adjust timing) but off in the preview. Negative plays from earlier, positive from later; stopping earlier is for an end that runs on a little. Only Hear it changes, never the timing.</Text>
         <View style={styles.switchRow}>
           <Text style={styles.stepperLabel}>After each line, rewind to 0.5 s before the next one (off: keep playing)</Text>

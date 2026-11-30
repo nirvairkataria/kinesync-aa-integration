@@ -86,25 +86,54 @@ export function playSong() { if (!songIsPlaying()) toggleSong(); }
 export function pauseSong() { if (songIsPlaying()) toggleSong(); }
 export const hasSongControls = () => player != null || controls != null;
 
-let rangeTimer: ReturnType<typeof setInterval> | null = null;
+let rangeTimer: ReturnType<typeof setTimeout> | null = null;
+let settleTimer: ReturnType<typeof setTimeout> | null = null;
 /** Stop a "Hear it" range early (another seek or play takes over). */
 export function stopSongRange() {
-  if (rangeTimer) clearInterval(rangeTimer);
+  if (rangeTimer) clearTimeout(rangeTimer);
+  if (settleTimer) clearTimeout(settleTimer);
   rangeTimer = null;
+  settleTimer = null;
 }
+
+/** How often Hear it looks for the song to start. */
+const START_POLL_MS = 10;
+/** Paused this long, the song's position has settled and the stop delay can be measured. */
+const SETTLE_MS = 700;
+const playbackRate = () => (player ? useLocalAudio.getState().local?.rate ?? 1 : 1);
+
 /**
  * "Hear it": play exactly from `startMs` and pause at `endMs`, no lead-in.
- * Spotify reacts to pause a moment late, so a little more may be heard there.
+ * Once the song is really playing, the pause is timed for the moment it
+ * reaches `endMs` (checked again when the timer fires, in case the position
+ * was corrected meanwhile), instead of looking every few milliseconds.
+ * `onStopped` gets how far the song ran on after the pause was sent, once the
+ * pause has settled: the player's own delay, for Hear it to learn.
  */
-export function playSongRange(startMs: number, endMs: number) {
+export function playSongRange(startMs: number, endMs: number, onStopped?: (lateMs: number) => void) {
   stopSongRange();
   seekSong(startMs);
   playSong();
   // Safety net when the clock never moves (the song failed to start).
   const giveUpAt = Date.now() + Math.max(0, endMs - startMs) + 5000;
-  rangeTimer = setInterval(() => {
-    if (songPositionMs() < endMs && Date.now() < giveUpAt) return;
-    stopSongRange();
+  const pauseNow = (measure: boolean) => {
+    rangeTimer = null;
+    const sentAt = songPositionMs();
     pauseSong();
-  }, 20);
+    if (!measure || !onStopped) return;
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      if (!songIsPlaying()) onStopped(songPositionMs() - sentAt);
+    }, SETTLE_MS);
+  };
+  const timeTheStop = () => {
+    const position = songPositionMs();
+    if (Date.now() >= giveUpAt) { pauseNow(false); return; }
+    // Not playing from the start yet: look again shortly.
+    if (!songIsPlaying() || position < startMs - 50) { rangeTimer = setTimeout(timeTheStop, START_POLL_MS); return; }
+    const left = (endMs - position) / playbackRate();
+    if (left <= 4) { pauseNow(true); return; }
+    rangeTimer = setTimeout(timeTheStop, left);
+  };
+  rangeTimer = setTimeout(timeTheStop, START_POLL_MS);
 }

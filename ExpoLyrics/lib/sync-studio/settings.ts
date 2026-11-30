@@ -34,10 +34,16 @@ export type SyncStudioSettings = {
    * a player pauses a moment late, so the end otherwise runs on a little.
    */
   hearEndTrimMs: number;
+  /** Stop earlier by the delay learned from earlier Hear it presses instead of hearEndTrimMs. */
+  hearEndAuto: boolean;
+  /** The learned delay: how far the song runs on after Hear it sends its pause, averaged over recent presses. */
+  hearEndLearnedMs: number;
+  /** How many presses it is learned from (up to HEAR_LEARN_WINDOW count fully). */
+  hearEndSamples: number;
 };
 /** How far the "Hear it" offset goes either way. */
 export const HEAR_OFFSET_MAX_MS = 1000;
-export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en', lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0, hearEndTrimMs: 0 };
+export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en', lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0, hearEndTrimMs: 0, hearEndAuto: true, hearEndLearnedMs: 0, hearEndSamples: 0 };
 
 /** Saved settings (possibly from an older version, or hand-edited) made safe to use. */
 export function normalizeSyncStudioSettings(saved: Partial<SyncStudioSettings> | null | undefined): SyncStudioSettings {
@@ -53,6 +59,9 @@ export function normalizeSyncStudioSettings(saved: Partial<SyncStudioSettings> |
   settings.hearOffsetEnabled = settings.hearOffsetEnabled === true;
   settings.hearOffsetMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(-HEAR_OFFSET_MAX_MS, Math.round(Number(settings.hearOffsetMs) || 0)));
   settings.hearEndTrimMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(0, Math.round(Number(settings.hearEndTrimMs) || 0)));
+  settings.hearEndAuto = settings.hearEndAuto !== false;
+  settings.hearEndLearnedMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(0, Math.round(Number(settings.hearEndLearnedMs) || 0)));
+  settings.hearEndSamples = Math.max(0, Math.floor(Number(settings.hearEndSamples) || 0));
   return settings;
 }
 
@@ -62,7 +71,28 @@ const HEAR_MIN_MS = 50;
 /** Where "Hear it" plays a range, with the user's offset and end trim when they are on. */
 export function hearRange(settings: SyncStudioSettings, startMs: number, endMs: number) {
   const offset = settings.hearOffsetEnabled ? settings.hearOffsetMs : 0;
-  const trim = settings.hearOffsetEnabled ? settings.hearEndTrimMs : 0;
+  const trim = settings.hearOffsetEnabled ? hearEndTrim(settings) : 0;
   const start = Math.max(0, startMs + offset);
   return { start, end: Math.max(start + HEAR_MIN_MS, endMs + offset - trim) };
+}
+
+/** How much earlier Hear it stops: the learned delay on Auto (once learned), else the value set by hand. */
+export const hearEndTrim = (settings: SyncStudioSettings) =>
+  settings.hearEndAuto && settings.hearEndSamples > 0 ? settings.hearEndLearnedMs : settings.hearEndTrimMs;
+
+/** Recent presses count equally; older ones fade out. */
+export const HEAR_LEARN_WINDOW = 8;
+
+/**
+ * Learn from one Hear it press: the song ran `lateMs` past the moment its
+ * pause was sent. Readings that cannot be right (the song went backwards, or
+ * ran on for over 1.5 s) are left out. Returns the settings to save, or null.
+ */
+export function learnHearEnd(settings: SyncStudioSettings, lateMs: number): Partial<SyncStudioSettings> | null {
+  if (!Number.isFinite(lateMs) || lateMs < -50 || lateMs > 1500) return null;
+  const sample = Math.max(0, lateMs);
+  const samples = settings.hearEndSamples + 1;
+  const weight = 1 / Math.min(samples, HEAR_LEARN_WINDOW);
+  const learned = settings.hearEndSamples ? settings.hearEndLearnedMs + (sample - settings.hearEndLearnedMs) * weight : sample;
+  return { hearEndLearnedMs: Math.min(HEAR_OFFSET_MAX_MS, Math.round(learned)), hearEndSamples: samples };
 }

@@ -147,8 +147,12 @@ moment past the end because it pauses a little late). If Hear it sounds
 right but the preview is off, turn on "Hear it offset" in Sync settings and
 set how far Hear it moves its range (negative plays from earlier, positive
 from later, up to 1 s either way), and "Stop earlier by" for an end that runs
-on a little (the player pauses a moment late). It only changes what Hear it
-plays, never the timing. The same offset can be set right in Adjust words and Adjust
+on a little (the player pauses a moment late). "Stop earlier by" is on Auto
+by default: every Hear it press measures how far the song ran on after its
+pause, and the average of the recent presses is used ("Relearn" starts over).
+Turn Auto off to set it by hand. Hear it times its pause from the moment the
+song is really playing, so it stops at the same point each press. It only
+changes what Hear it plays, never the timing. The same offset can be set right in Adjust words and Adjust
 timing: the settings button next to Hear it opens it, so you can set it and
 press Hear it again to check. While no offset is on, Hear it shows a short
 tip pointing to that button. In Sync settings, tap a number (tap delay,
