@@ -743,7 +743,7 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
 
 /** How long a toast stays. */
 const TOAST_MS = 3500;
-const HEAR_OFFSET_TIP = 'Hear it can sound a little early or late against the sync. Set an offset below and press Hear it again to check.';
+const HEAR_OFFSET_TIP = 'Hear it can start or stop a little off against the sync. Adjust it with the settings button next to Hear it.';
 
 /** A message that goes away by itself after TOAST_MS; a new one replaces it. */
 function useToast(): [string | null, (message: string) => void] {
@@ -831,7 +831,7 @@ function WordTimingModal({ index, project, apply, onHear, settings, onSettings, 
   onHear: (start: number, end: number) => boolean;
 }) {
   const [toast, showToast] = useToast();
-  /** The Hear it offset panel: opens on its button, or with the tip after Hear it while no offset is set. */
+  /** The Hear it offset panel, opened with its button next to Hear it. */
   const [offsetOpen, setOffsetOpen] = useState(false);
   const row = index != null ? project.lines[index] : null;
   const [selected, setSelected] = useState<number[]>([0]);
@@ -955,7 +955,6 @@ function WordTimingModal({ index, project, apply, onHear, settings, onSettings, 
         <HearRow disabled={earliest == null} settings={settings} panelOpen={offsetOpen} onTogglePanel={() => setOffsetOpen((open) => !open)}
           onHear={() => {
             if (earliest == null || latest == null || !onHear(earliest, Math.max(earliest + 100, latest))) return;
-            setOffsetOpen(true);
             showToast(HEAR_OFFSET_TIP);
           }}>
           <Button style={[styles.primary, styles.flex]} onPress={done}><Text style={styles.primaryText}>Done</Text></Button>
@@ -1113,7 +1112,6 @@ function LineTimingModal({ index, project, apply, onHear, settings, onSettings, 
         <HearRow disabled={start == null} settings={settings} panelOpen={offsetOpen} onTogglePanel={() => setOffsetOpen((open) => !open)}
           onHear={() => {
             if (start == null || !onHear(start, end ?? start + 4000)) return;
-            setOffsetOpen(true);
             showToast(HEAR_OFFSET_TIP);
           }}>
           <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
@@ -1371,7 +1369,9 @@ function HearOffsetPanel({ settings, onSettings }: {
     </View>
     {settings.hearOffsetEnabled ? <Stepper label="Moves by" value={settings.hearOffsetMs} step={10} min={-HEAR_OFFSET_MAX_MS} max={HEAR_OFFSET_MAX_MS}
       format={formatOffset} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
-    <Text style={styles.dockHint}>Press Hear it again to check. Negative plays from earlier, positive from later. Only Hear it changes, never the timing.</Text>
+    {settings.hearOffsetEnabled ? <Stepper label="Stop earlier by" value={settings.hearEndTrimMs} step={10} min={0} max={HEAR_OFFSET_MAX_MS}
+      format={(value) => `${value} ms`} onChange={(hearEndTrimMs) => onSettings({ hearEndTrimMs })} /> : null}
+    <Text style={styles.dockHint}>Press Hear it again to check. Moves by: negative plays from earlier, positive from later. Stop earlier by: for an end that runs on a little. Only Hear it changes, never the timing.</Text>
   </View>;
 }
 
@@ -1419,7 +1419,9 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
         </View>
         {settings.hearOffsetEnabled ? <Stepper label="Hear it moves by" value={settings.hearOffsetMs} step={10} min={-HEAR_OFFSET_MAX_MS} max={HEAR_OFFSET_MAX_MS}
           format={formatOffset} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
-        <Text style={styles.dockHint}>For when a word sounds right with Hear it (Adjust words, Adjust timing) but off in the preview. Negative plays from earlier, positive from later. Only Hear it changes, never the timing.</Text>
+        {settings.hearOffsetEnabled ? <Stepper label="Hear it stops earlier by" value={settings.hearEndTrimMs} step={10} min={0} max={HEAR_OFFSET_MAX_MS}
+          format={(value) => `${value} ms`} onChange={(hearEndTrimMs) => onSettings({ hearEndTrimMs })} /> : null}
+        <Text style={styles.dockHint}>For when a word sounds right with Hear it (Adjust words, Adjust timing) but off in the preview. Negative plays from earlier, positive from later; stopping earlier is for an end that runs on a little. Only Hear it changes, never the timing.</Text>
         <View style={styles.switchRow}>
           <Text style={styles.stepperLabel}>After each line, rewind to 0.5 s before the next one (off: keep playing)</Text>
           <Switch value={settings.autoRewind} onValueChange={(autoRewind) => onSettings({ autoRewind })} />

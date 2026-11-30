@@ -27,5 +27,11 @@ runSessionScenarios(api, assert);
   assert.deepEqual(hearRange(on, 100, 400), { start: 0, end: 150 }, 'never before the song starts');
   assert.equal(normalize({ hearOffsetMs: 5000 }).hearOffsetMs, 1000);
   assert.equal(normalize({ hearOffsetEnabled: 'yes' }).hearOffsetEnabled, false);
+  // Stopping earlier: only with the offset on, and never shorter than a sliver.
+  const trimmed = normalize({ hearOffsetEnabled: true, hearOffsetMs: 0, hearEndTrimMs: 150 });
+  assert.deepEqual(hearRange(trimmed, 1000, 2000), { start: 1000, end: 1850 });
+  assert.deepEqual(hearRange(trimmed, 1000, 1100), { start: 1000, end: 1050 });
+  assert.deepEqual(hearRange({ ...trimmed, hearOffsetEnabled: false }, 1000, 2000), { start: 1000, end: 2000 });
+  assert.equal(normalize({ hearEndTrimMs: -20 }).hearEndTrimMs, 0);
 }
 console.log('Sync Studio session checks passed: carrying into the next line, Last G, Hold, picked units, End, restarts, rewind, tap offset, lines stage, slide passes, leaving, settings, Hear it offset.');

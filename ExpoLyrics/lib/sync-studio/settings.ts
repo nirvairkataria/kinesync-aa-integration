@@ -29,10 +29,15 @@ export type SyncStudioSettings = {
    */
   hearOffsetEnabled: boolean;
   hearOffsetMs: number;
+  /**
+   * With the offset on, Hear it also stops this much before the range's end:
+   * a player pauses a moment late, so the end otherwise runs on a little.
+   */
+  hearEndTrimMs: number;
 };
 /** How far the "Hear it" offset goes either way. */
 export const HEAR_OFFSET_MAX_MS = 1000;
-export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en', lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0 };
+export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en', lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0, hearEndTrimMs: 0 };
 
 /** Saved settings (possibly from an older version, or hand-edited) made safe to use. */
 export function normalizeSyncStudioSettings(saved: Partial<SyncStudioSettings> | null | undefined): SyncStudioSettings {
@@ -47,11 +52,17 @@ export function normalizeSyncStudioSettings(saved: Partial<SyncStudioSettings> |
   settings.holdEnds = settings.holdEnds === true;
   settings.hearOffsetEnabled = settings.hearOffsetEnabled === true;
   settings.hearOffsetMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(-HEAR_OFFSET_MAX_MS, Math.round(Number(settings.hearOffsetMs) || 0)));
+  settings.hearEndTrimMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(0, Math.round(Number(settings.hearEndTrimMs) || 0)));
   return settings;
 }
 
-/** Where "Hear it" plays a range, with the user's offset when it is on. */
+/** The shortest range Hear it plays once its end is trimmed. */
+const HEAR_MIN_MS = 50;
+
+/** Where "Hear it" plays a range, with the user's offset and end trim when they are on. */
 export function hearRange(settings: SyncStudioSettings, startMs: number, endMs: number) {
   const offset = settings.hearOffsetEnabled ? settings.hearOffsetMs : 0;
-  return { start: Math.max(0, startMs + offset), end: Math.max(0, endMs + offset) };
+  const trim = settings.hearOffsetEnabled ? settings.hearEndTrimMs : 0;
+  const start = Math.max(0, startMs + offset);
+  return { start, end: Math.max(start + HEAR_MIN_MS, endMs + offset - trim) };
 }
