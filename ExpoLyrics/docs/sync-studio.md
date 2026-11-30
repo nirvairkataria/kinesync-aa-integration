@@ -128,8 +128,8 @@ Words you already split are never changed, synced words keep their timing,
 and Undo takes a guess back. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
 by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). The commit
-nudges snap an edge to its neighbour: ←C starts the word where the word or
-syllable before it ends, and C→ ends it where the next one starts (for the
+nudges snap an edge to its neighbour: ← Commit starts the word where the word or
+syllable before it ends, and Commit → ends it where the next one starts (for the
 line's first or last word, the line before or after). A spelling fix is saved on Enter, on
 leaving the field, or with Done. If the same line appears elsewhere, you are
 asked whether to fix it in all of them. "Select

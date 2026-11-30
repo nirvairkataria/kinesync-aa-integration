@@ -723,7 +723,7 @@ function TimeField({ label, value, onChange, snap }: { label: string; value: num
     <View style={styles.timeRow}>
       {snap ? <View style={styles.nudgeGrid}>
         <View style={styles.timeRow}><NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} grow /></View>
-        {snap.edge === 'start' ? <SnapChip edge="start" onPress={snap.onPress} /> : null}
+        {snap.edge === 'start' ? <SnapChip edge="start" onPress={snap.onPress} wide /> : null}
       </View> : <NudgeChips value={value} steps={[-WORD_NUDGE_MS, -WORD_FINE_NUDGE_MS]} onChange={onChange} />}
       {typing != null
         ? <TextInput autoFocus value={typing} onChangeText={setTyping} onSubmitEditing={commit} onBlur={commit}
@@ -735,17 +735,17 @@ function TimeField({ label, value, onChange, snap }: { label: string; value: num
           </Pressable>}
       {snap ? <View style={styles.nudgeGrid}>
         <View style={styles.timeRow}><NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} grow /></View>
-        {snap.edge === 'end' ? <SnapChip edge="end" onPress={snap.onPress} /> : null}
+        {snap.edge === 'end' ? <SnapChip edge="end" onPress={snap.onPress} wide /> : null}
       </View> : <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />}
     </View>
   </View>;
 }
 
-/** ←C: the start to where the word before ends. C→: the end to where the word after starts. Off with nothing to snap to. */
-function SnapChip({ edge, onPress, style }: { edge: 'start' | 'end'; onPress?: () => void; style?: StyleProp<ViewStyle> }) {
+/** ← Commit (←C when narrow): the start to where the word before ends. Commit → (C→): the end to where the word after starts. Off with nothing to snap to. */
+function SnapChip({ edge, onPress, style, wide }: { edge: 'start' | 'end'; onPress?: () => void; style?: StyleProp<ViewStyle>; wide?: boolean }) {
   return <Button style={[styles.chip, styles.nudgeChip, style, !onPress && styles.disabled]} disabled={!onPress} onPress={onPress}
     accessibilityLabel={edge === 'start' ? 'Start where the word before ends' : 'End where the word after starts'}>
-    <Text style={styles.chipText}>{edge === 'start' ? '←C' : 'C→'}</Text>
+    <Text style={styles.chipText}>{wide ? (edge === 'start' ? '← Commit' : 'Commit →') : (edge === 'start' ? '←C' : 'C→')}</Text>
   </Button>;
 }
 
