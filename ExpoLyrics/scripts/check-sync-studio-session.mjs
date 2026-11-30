@@ -11,9 +11,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = `export { createStudioHistory } from './lib/sync-studio/history';
 export { createStudioController, HOLD_END_MS } from './lib/sync-studio/session';
 export { projectFromPlainText } from './lib/sync-studio/engine';
-export { normalizeSyncStudioSettings } from './lib/sync-studio/settings';`;
+export { normalizeSyncStudioSettings, hearRange } from './lib/sync-studio/settings';`;
 const bundled = await build({ stdin: { contents: entry, resolveDir: root, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node',
   write: false, logLevel: 'silent', alias: { '@': root } });
 const api = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 runSessionScenarios(api, assert);
-console.log('Sync Studio session checks passed: carrying into the next line, Last G, Hold, picked units, End, restarts, rewind, tap offset, lines stage, slide passes, leaving, settings.');
+// The Hear it offset: off until turned on, kept within ±1 s, and only moves where Hear it plays.
+{
+  const { normalizeSyncStudioSettings: normalize, hearRange } = api;
+  const plain = normalize(null);
+  assert.deepEqual([plain.hearOffsetEnabled, plain.hearOffsetMs], [false, 0]);
+  assert.deepEqual(hearRange({ ...plain, hearOffsetMs: 200 }, 1000, 2000), { start: 1000, end: 2000 }, 'no offset while off');
+  const on = normalize({ hearOffsetEnabled: true, hearOffsetMs: -250 });
+  assert.deepEqual(hearRange(on, 1000, 2000), { start: 750, end: 1750 });
+  assert.deepEqual(hearRange(on, 100, 400), { start: 0, end: 150 }, 'never before the song starts');
+  assert.equal(normalize({ hearOffsetMs: 5000 }).hearOffsetMs, 1000);
+  assert.equal(normalize({ hearOffsetEnabled: 'yes' }).hearOffsetEnabled, false);
+}
+console.log('Sync Studio session checks passed: carrying into the next line, Last G, Hold, picked units, End, restarts, rewind, tap offset, lines stage, slide passes, leaving, settings, Hear it offset.');

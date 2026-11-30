@@ -26,6 +26,7 @@ import {
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 import { characters } from '@/lib/sync-studio/swipe';
 import { closeLocalAudio, hasSongControls, openLocalAudio, playSong, playSongRange, seekSong, setLocalRate, songPositionMs, toggleSong } from '@/lib/sync-studio/playback';
+import { HEAR_OFFSET_MAX_MS, hearRange } from '@/lib/sync-studio/settings';
 import { usePlaybackStore } from '@/store/playback-store';
 
 const formatTime = (ms: number | null | undefined) => {
@@ -94,14 +95,17 @@ export default function SyncStudioScreen() {
   }, [cursor, stage]);
 
   /** A short message over the bottom of the list that goes away by itself. */
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showToast = useCallback((message: string) => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast(message);
-    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
-  }, []);
-  useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
+  const [toast, showToast] = useToast();
+  /**
+   * "Hear it" in Adjust words and Adjust timing: the range with the Hear it
+   * offset when it is on. Without one, says once per sheet that the preview
+   * can differ and where to adjust it.
+   */
+  const hear = useCallback((start: number, end: number) => {
+    const range = hearRange(settings, start, end);
+    playSongRange(range.start, range.end);
+    return !settings.hearOffsetEnabled;
+  }, [settings]);
 
   /** "Apply timing to all similar lines" / "Split similar lines": confirm first, or say there are none. */
   const openSimilar = useCallback((index: number, kind: SimilarKind) => {
@@ -431,7 +435,7 @@ export default function SyncStudioScreen() {
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
-    <WordTimingModal index={wordTimer} project={project} apply={apply} onClose={() => setWordTimer(null)} />
+    <WordTimingModal index={wordTimer} project={project} apply={apply} onHear={hear} onClose={() => setWordTimer(null)} />
     <SyllableModal index={syllables} project={project} apply={apply} onClose={() => setSyllables(null)}
       onSplitSimilar={(index) => { setSyllables(null); openSimilar(index, 'splits'); }}
       language={settings.syllableLanguage} onLanguage={(syllableLanguage) => studio.updateSettings({ syllableLanguage })}
@@ -446,7 +450,7 @@ export default function SyncStudioScreen() {
             setNotice(words ? `Split ${words} ${words === 1 ? 'word' : 'words'} into syllables. Fix any in the Syllables menu.` : `No ${name} words to split.`);
           } }]);
       }} />
-    <LineTimingModal index={lineTimer} project={project} apply={apply} onClose={() => setLineTimer(null)} />
+    <LineTimingModal index={lineTimer} project={project} apply={apply} onHear={hear} onClose={() => setLineTimer(null)} />
     <ExportFormatSheet visible={exportOpen} onClose={() => setExportOpen(false)}
       onExport={(format) => { setExportOpen(false); run(() => exportLyrics(format)); }} />
     <ScriptModal request={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
@@ -728,6 +732,20 @@ function LineMenu({ index, project, stage, onClose, apply, onEditText, onInsert,
 
 /** How long a toast stays. */
 const TOAST_MS = 3500;
+const HEAR_OFFSET_TIP = 'Hear it can sound a little early or late against the sync. Set a Hear it offset in Sync settings to match.';
+
+/** A message that goes away by itself after TOAST_MS; a new one replaces it. */
+function useToast(): [string | null, (message: string) => void] {
+  const [toast, setToast] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const show = useCallback((message: string) => {
+    if (timer.current) clearTimeout(timer.current);
+    setToast(message);
+    timer.current = setTimeout(() => setToast(null), TOAST_MS);
+  }, []);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  return [toast, show];
+}
 const WORD_NUDGE_MS = 250;
 /** The Adjust words link toggle, remembered between words and lines while the app is open. */
 let wordTimingLinked = false;
@@ -795,9 +813,12 @@ function SpellingField({ value, onChange, onDraft }: { value: string; onChange: 
 }
 
 /** Hold a line → "Adjust word timings": pick a word, then nudge or type its start and end. */
-function WordTimingModal({ index, project, apply, onClose }: {
+function WordTimingModal({ index, project, apply, onHear, onClose }: {
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
+  /** Play a range; true when no Hear it offset is set (the sheet then says the preview can differ). */
+  onHear: (start: number, end: number) => boolean;
 }) {
+  const [toast, showToast] = useToast();
   const row = index != null ? project.lines[index] : null;
   const [selected, setSelected] = useState<number[]>([0]);
   const [several, setSeveral] = useState(false);
@@ -918,11 +939,12 @@ function WordTimingModal({ index, project, apply, onClose }: {
         </> : null}
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex, earliest == null && styles.disabled]} disabled={earliest == null}
-            onPress={() => { if (earliest != null && latest != null) playSongRange(earliest, Math.max(earliest + 100, latest)); }}>
+            onPress={() => { if (earliest != null && latest != null && onHear(earliest, Math.max(earliest + 100, latest))) showToast(HEAR_OFFSET_TIP); }}>
             <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
           </Button>
           <Button style={[styles.primary, styles.flex]} onPress={done}><Text style={styles.primaryText}>Done</Text></Button>
         </View>
+        {toast ? <Text style={styles.sheetToast}>{toast}</Text> : null}
       </View>
     </KeyboardAvoidingView>
   </GestureModal>;
@@ -1049,9 +1071,11 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
 }
 
 /** Lines stage → "Adjust timing": type or nudge the line's start and end, and hear just that line. */
-function LineTimingModal({ index, project, apply, onClose }: {
+function LineTimingModal({ index, project, apply, onHear, onClose }: {
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
+  onHear: (start: number, end: number) => boolean;
 }) {
+  const [toast, showToast] = useToast();
   const row = index != null ? project.lines[index] : null;
   if (!row || index == null) return null;
   const start = rowStart(row);
@@ -1069,11 +1093,12 @@ function LineTimingModal({ index, project, apply, onClose }: {
           : 'Tap a time to type one (like 2:08.00), or nudge it.'}</Text>
         <View style={styles.row}>
           <Button style={[styles.secondary, styles.flex, start == null && styles.disabled]} disabled={start == null}
-            onPress={() => { if (start != null) playSongRange(start, end ?? start + 4000); }}>
+            onPress={() => { if (start != null && onHear(start, end ?? start + 4000)) showToast(HEAR_OFFSET_TIP); }}>
             <Ionicons name="play" size={16} color={Design.text} /><Text style={styles.buttonText}>Hear it</Text>
           </Button>
           <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
         </View>
+        {toast ? <Text style={styles.sheetToast}>{toast}</Text> : null}
       </View>
     </KeyboardAvoidingView>
   </GestureModal>;
@@ -1318,6 +1343,13 @@ function SettingsModal({ open, onClose, project, settings, onSettings, onProject
           format={(value) => `${value} ms`} onChange={(tapOffsetMs) => onSettings({ tapOffsetMs })} />
         <Text style={styles.dockHint}>If words light up late in the preview, raise this. It is taken off every tap (your reaction time plus Spotify&apos;s delay).</Text>
         <View style={styles.switchRow}>
+          <Text style={[styles.stepperLabel, styles.flex]}>Hear it offset</Text>
+          <Switch value={settings.hearOffsetEnabled} onValueChange={(hearOffsetEnabled) => onSettings({ hearOffsetEnabled })} />
+        </View>
+        {settings.hearOffsetEnabled ? <Stepper label="Hear it moves by" value={settings.hearOffsetMs} step={10} min={-HEAR_OFFSET_MAX_MS} max={HEAR_OFFSET_MAX_MS}
+          format={(value) => `${value > 0 ? '+' : ''}${value} ms`} onChange={(hearOffsetMs) => onSettings({ hearOffsetMs })} /> : null}
+        <Text style={styles.dockHint}>For when a word sounds right with Hear it (Adjust words, Adjust timing) but off in the preview. Negative plays from earlier, positive from later. Only Hear it changes, never the timing.</Text>
+        <View style={styles.switchRow}>
           <Text style={styles.stepperLabel}>After each line, rewind to 0.5 s before the next one (off: keep playing)</Text>
           <Switch value={settings.autoRewind} onValueChange={(autoRewind) => onSettings({ autoRewind })} />
         </View>
@@ -1359,6 +1391,8 @@ const styles = StyleSheet.create({
   previewButton: { marginLeft: 'auto', flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, backgroundColor: Design.accent },
   advancedButton: { backgroundColor: 'rgba(255,255,255,0.08)', borderWidth: 1, borderColor: Design.border },
   iconTool: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 7 },
+  sheetToast: { color: Design.text, fontSize: 13, fontWeight: '600', textAlign: 'center', paddingHorizontal: 12, paddingVertical: 8,
+    borderRadius: 12, overflow: 'hidden', backgroundColor: 'rgba(30,38,52,0.97)', borderWidth: 1, borderColor: Design.border },
   toast: { position: 'absolute', left: 16, right: 16, bottom: 10, alignItems: 'center' },
   toastText: { color: Design.text, fontSize: 13, fontWeight: '600', textAlign: 'center', paddingHorizontal: 14, paddingVertical: 10,
     borderRadius: 14, overflow: 'hidden', backgroundColor: 'rgba(30,38,52,0.97)', borderWidth: 1, borderColor: Design.border },

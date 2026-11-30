@@ -22,8 +22,17 @@ export type SyncStudioSettings = {
    * the word that press started when you let go, as End would. Taps are unchanged.
    */
   holdEnds: boolean;
+  /**
+   * "Hear it" (Adjust words, Adjust timing) plays its range moved by
+   * hearOffsetMs when on, for a player whose seek lands early or late against
+   * what the sync uses. Off until the user turns it on.
+   */
+  hearOffsetEnabled: boolean;
+  hearOffsetMs: number;
 };
-export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en', lastCommitEnds: false, holdEnds: false };
+/** How far the "Hear it" offset goes either way. */
+export const HEAR_OFFSET_MAX_MS = 1000;
+export const DEFAULT_SYNC_STUDIO_SETTINGS: SyncStudioSettings = { tapOffsetMs: 0, leadInMs: 1000, wordMethod: 'tap', autoRewind: true, syllableLanguage: 'en', lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0 };
 
 /** Saved settings (possibly from an older version, or hand-edited) made safe to use. */
 export function normalizeSyncStudioSettings(saved: Partial<SyncStudioSettings> | null | undefined): SyncStudioSettings {
@@ -36,5 +45,13 @@ export function normalizeSyncStudioSettings(saved: Partial<SyncStudioSettings> |
   if (!SYLLABLE_LANGUAGES.some((entry) => entry.id === settings.syllableLanguage)) settings.syllableLanguage = 'en';
   settings.lastCommitEnds = settings.lastCommitEnds === true;
   settings.holdEnds = settings.holdEnds === true;
+  settings.hearOffsetEnabled = settings.hearOffsetEnabled === true;
+  settings.hearOffsetMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(-HEAR_OFFSET_MAX_MS, Math.round(Number(settings.hearOffsetMs) || 0)));
   return settings;
+}
+
+/** Where "Hear it" plays a range, with the user's offset when it is on. */
+export function hearRange(settings: SyncStudioSettings, startMs: number, endMs: number) {
+  const offset = settings.hearOffsetEnabled ? settings.hearOffsetMs : 0;
+  return { start: Math.max(0, startMs + offset), end: Math.max(0, endMs + offset) };
 }

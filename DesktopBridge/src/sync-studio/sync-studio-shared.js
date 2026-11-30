@@ -53999,7 +53999,8 @@
   }
 
   // lib/sync-studio/settings.ts
-  var DEFAULT_SYNC_STUDIO_SETTINGS = { tapOffsetMs: 0, leadInMs: 1e3, wordMethod: "tap", autoRewind: true, syllableLanguage: "en", lastCommitEnds: false, holdEnds: false };
+  var HEAR_OFFSET_MAX_MS = 1e3;
+  var DEFAULT_SYNC_STUDIO_SETTINGS = { tapOffsetMs: 0, leadInMs: 1e3, wordMethod: "tap", autoRewind: true, syllableLanguage: "en", lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0 };
   function normalizeSyncStudioSettings(saved) {
     const settings = { ...DEFAULT_SYNC_STUDIO_SETTINGS, ...saved && typeof saved === "object" ? saved : {} };
     settings.leadInMs = Math.min(2e3, Math.max(0, Math.round(Number(settings.leadInMs) / 250) * 250 || 0));
@@ -54009,6 +54010,8 @@
     if (!SYLLABLE_LANGUAGES.some((entry) => entry.id === settings.syllableLanguage)) settings.syllableLanguage = "en";
     settings.lastCommitEnds = settings.lastCommitEnds === true;
     settings.holdEnds = settings.holdEnds === true;
+    settings.hearOffsetEnabled = settings.hearOffsetEnabled === true;
+    settings.hearOffsetMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(-HEAR_OFFSET_MAX_MS, Math.round(Number(settings.hearOffsetMs) || 0)));
     return settings;
   }
 

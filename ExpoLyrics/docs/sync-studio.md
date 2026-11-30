@@ -143,7 +143,11 @@ button next to it ties a word's start and end: on, changing either moves the
 whole word (it keeps its length). Off, they move separately (with several
 words picked, separate Starts and Ends rows move just those edges). "Hear it"
 plays exactly the picked words and pauses (no lead-in, Spotify may run a
-moment past the end because it pauses a little late).
+moment past the end because it pauses a little late). If Hear it sounds
+right but the preview is off, turn on "Hear it offset" in Sync settings and
+set how far Hear it moves its range (negative plays from earlier, positive
+from later, up to 1 s either way). It only changes what Hear it plays, never
+the timing. Until it is on, Hear it shows a short tip saying so.
 "Apply timing to all similar lines" copies a word-synced line's rhythm to every
 other line with exactly the same words (main lines match main lines, ad-libs
 match ad-libs, however they are split). Each keeps its own start and also gets
