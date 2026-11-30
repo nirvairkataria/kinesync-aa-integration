@@ -392,9 +392,12 @@
       "make-adlib": () => {
         const { index, picked } = view;
         if (!picked || !picked.length) return;
-        apply((p) => K.extractAdLibWords(p, index, picked));
+        // The same words in the lines with exactly this text: ask whether to move them there too.
+        const others = K.matchingAdLibWords(project(), index, picked);
+        const all = others.length > 0 && window.confirm(`Make these ad-libs in the matching lines too? This line appears ${others.length} more ${others.length === 1 ? "time" : "times"}. OK does all ${others.length + 1} lines, Cancel only this one.`);
+        apply((p) => all ? K.extractAdLibWordsInLines(p, [{ line: index, units: picked }, ...others]) : K.extractAdLibWords(p, index, picked));
         close();
-        say("Moved to an ad-lib below the line. Timing kept.");
+        say(all ? `Moved to ad-libs in ${others.length + 1} lines. Timing kept.` : "Moved to an ad-lib below the line. Timing kept.");
       },
       "all-bracketed": () => {
         const result = K.extractAllBracketed(project());

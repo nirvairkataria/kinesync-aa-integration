@@ -193,7 +193,9 @@ In short: hold a row to edit its text, make it an ad-lib, add a line, ad-lib or
 instrumental break below, turn some of its words into ad-libs (tap each
 word, bracketed words are pre-selected, and all the picked words make one
 ad-lib under the line, even when they alternate with main words. Every
-word keeps its timing, including the main-line words around them),
+word keeps its timing, including the main-line words around them. When the
+same line appears elsewhere in the song, you are asked whether to make the
+same words ad-libs there too),
 nudge it, redo its words or delete it. The ad-lib sheet also has "All
 (brackets) in the song → ad-libs", which does the same for every bracketed part
 of every line at once: a part inside a line becomes an ad-lib below it, a whole

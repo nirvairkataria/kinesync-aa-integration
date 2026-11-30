@@ -745,6 +745,14 @@ await import('./check-sync-studio-session.mjs');
   const one = S.extractAdLibWords(won, 0, [5, 6, 7]);
   assert.deepEqual(one.lines.map((l) => [S.lineText(l), l.background]), [['Bet you think you won,', false], ['won, won, won', true]]);
   assert.equal(S.extractAdLibWords(base, 0, [0, 1, 2, 3, 4, 5, 6]), base, 'every word is refused');
+  // The same words in matching lines: found, and moved with this one, each under its own line.
+  const twice = S.projectFromPlainText('Bet you won, won\nSomething else\nBet you won, won', meta);
+  const matches = S.matchingAdLibWords(twice, 0, [3]);
+  assert.deepEqual(matches, [{ line: 2, units: [3] }]);
+  const both = S.extractAdLibWordsInLines(twice, [{ line: 0, units: [3] }, ...matches]);
+  assert.deepEqual(both.lines.map((l) => [S.lineText(l), l.background]),
+    [['Bet you won,', false], ['won', true], ['Something else', false], ['Bet you won,', false], ['won', true]]);
+  assert.deepEqual(S.matchingAdLibWords(twice, 1, [0]), [], 'no matching lines');
   assert.equal(S.extractAdLibWords(base, 0, []), base);
 }
 

@@ -52002,6 +52002,7 @@
     endUnit: () => endUnit,
     extractAdLib: () => extractAdLib,
     extractAdLibWords: () => extractAdLibWords,
+    extractAdLibWordsInLines: () => extractAdLibWordsInLines,
     extractAllBracketed: () => extractAllBracketed,
     insertInstrumentalAfter: () => insertInstrumentalAfter,
     insertLineAfter: () => insertLineAfter,
@@ -52016,6 +52017,7 @@
     lyricsFromProject: () => lyricsFromProject,
     markLineEnd: () => markLineEnd,
     markLineStart: () => markLineStart,
+    matchingAdLibWords: () => matchingAdLibWords,
     matchingLines: () => matchingLines,
     newInstrumentalRow: () => newInstrumentalRow,
     newStudioLine: () => newStudioLine,
@@ -52808,6 +52810,27 @@
     const lines = project.lines.slice();
     lines.splice(index, 1, main, adLib);
     return touch(project, lines);
+  }
+  function matchingAdLibWords(project, index, picked) {
+    const source = at(project, index);
+    if (!source || source.background || source.instrumental) return [];
+    const chosen = new Set(picked);
+    const groups = wordGroups(source);
+    const pickedGroups = groups.flatMap((group, g) => {
+      for (let u = group.from; u <= group.to; u++) if (chosen.has(u)) return [g];
+      return [];
+    });
+    return matchingLines(project, index).flatMap((line2) => {
+      const row = project.lines[line2];
+      if (sameSplits(row, source)) return [{ line: line2, units: [...chosen].sort((a, b) => a - b) }];
+      const theirs = wordGroups(row);
+      if (theirs.length !== groups.length) return [];
+      const units = pickedGroups.flatMap((g) => Array.from({ length: theirs[g].to - theirs[g].from + 1 }, (_, k) => theirs[g].from + k));
+      return units.length && units.length < row.words.length ? [{ line: line2, units }] : [];
+    });
+  }
+  function extractAdLibWordsInLines(project, entries) {
+    return entries.slice().sort((a, b) => b.line - a.line).reduce((next, entry) => extractAdLibWords(next, entry.line, entry.units), project);
   }
   var bracketedUnits = (lineValue) => bracketGroups(lineValue).flatMap((group) => Array.from({ length: group.to - group.from + 1 }, (_, k) => group.from + k));
   function pasteLineAfter(project, index, clip) {

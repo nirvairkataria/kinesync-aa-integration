@@ -19,7 +19,7 @@ import { Design } from '@/constants/design';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { applyScript, convertScript, scriptLines, type ScriptTarget } from '@/lib/sync-studio/script-convert';
 import {
-  bracketedUnits, extractAdLibWords, clearLineWords, deleteLine, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, lineAtTime, lineText,
+  bracketedUnits, extractAdLibWords, extractAdLibWordsInLines, matchingAdLibWords, clearLineWords, deleteLine, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, lineAtTime, lineText,
   canBeDuet, extractAllBracketed, joinWordGroup, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, snapWordEdge, previousEnd, nextStart, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
@@ -479,9 +479,20 @@ export default function SyncStudioScreen() {
     }} />
     <AdLibPicker index={adLibPicker} project={project} onClose={() => setAdLibPicker(null)}
       onConfirm={(index, picked) => {
-        apply((p) => extractAdLibWords(p, index, picked));
         setAdLibPicker(null);
-        setNotice('Moved to an ad-lib below the line. Timing kept.');
+        // The same words in the lines with exactly this text: ask whether to move them there too.
+        const others = matchingAdLibWords(project, index, picked);
+        const words = picked.slice().sort((x, y) => x - y).map((i) => project.lines[index].words[i]?.text.trim()).join(' ');
+        const only = () => { apply((p) => extractAdLibWords(p, index, picked)); setNotice('Moved to an ad-lib below the line. Timing kept.'); };
+        if (!others.length) { only(); return; }
+        Alert.alert('Make these ad-libs in the matching lines too?',
+          `“${words}”. This line appears ${others.length} more ${others.length === 1 ? 'time' : 'times'}.`,
+          [{ text: 'Only this line', onPress: only },
+            { text: `All ${others.length + 1} lines`, onPress: () => {
+              apply((p) => extractAdLibWordsInLines(p, [{ line: index, units: picked }, ...others]));
+              setNotice(`Moved to ad-libs in ${others.length + 1} lines. Timing kept.`);
+            } }],
+          { cancelable: false });
       }}
       onAllBracketed={() => {
         const result = extractAllBracketed(project);

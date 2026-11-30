@@ -937,6 +937,35 @@ export function extractAdLibWords(project: StudioProject, index: number, picked:
   return touch(project, lines);
 }
 
+/**
+ * The same ad-lib words in the other main lines with exactly this line's
+ * text: for each, the units to move. A line split into syllables the same way
+ * gets the same units; one split differently gets the whole words picked here.
+ */
+export function matchingAdLibWords(project: StudioProject, index: number, picked: number[]) {
+  const source = at(project, index);
+  if (!source || source.background || source.instrumental) return [];
+  const chosen = new Set(picked);
+  const groups = wordGroups(source);
+  const pickedGroups = groups.flatMap((group, g) => {
+    for (let u = group.from; u <= group.to; u++) if (chosen.has(u)) return [g];
+    return [];
+  });
+  return matchingLines(project, index).flatMap((line) => {
+    const row = project.lines[line];
+    if (sameSplits(row, source)) return [{ line, units: [...chosen].sort((a, b) => a - b) }];
+    const theirs = wordGroups(row);
+    if (theirs.length !== groups.length) return [];
+    const units = pickedGroups.flatMap((g) => Array.from({ length: theirs[g].to - theirs[g].from + 1 }, (_, k) => theirs[g].from + k));
+    return units.length && units.length < row.words.length ? [{ line, units }] : [];
+  });
+}
+
+/** extractAdLibWords on several lines at once, bottom up so the new ad-lib rows do not move the lines still to do. */
+export function extractAdLibWordsInLines(project: StudioProject, entries: { line: number; units: number[] }[]) {
+  return entries.slice().sort((a, b) => b.line - a.line).reduce((next, entry) => extractAdLibWords(next, entry.line, entry.units), project);
+}
+
 /** The words a picker starts with: every bracketed part of the line. */
 export const bracketedUnits = (lineValue: StudioLine) =>
   bracketGroups(lineValue).flatMap((group) => Array.from({ length: group.to - group.from + 1 }, (_, k) => group.from + k));
