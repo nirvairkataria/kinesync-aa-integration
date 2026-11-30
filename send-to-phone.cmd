@@ -30,6 +30,9 @@ if errorlevel 1 (
   echo Copying to the phone failed.
   goto end
 )
+rem Tell the phone's media index about the new file, so Downloads and Recent in My Files list it straight away.
+"%ADB%" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/KineSync-Android.apk >nul 2>&1
+"%ADB%" shell content call --method scan_file --uri content://media --arg /sdcard/Download/KineSync-Android.apk >nul 2>&1
 echo.
 echo On the phone: Download\KineSync-Android.apk. Open UnknownAuto and pick it.
 :end
