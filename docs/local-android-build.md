@@ -61,6 +61,14 @@ Options, from a terminal in the repository:
   that its signature matches KineSync Dev's). Android refuses it over a copy
   signed with another key. Every build also leaves a copy of the APK in your
   Downloads folder, ready to move to the phone for UnknownAuto.
+
+Shortcuts in the repository folder (this fork), for the regular APK:
+
+- `build-and-send-to-phone.cmd`: the full build, then the APK goes to the
+  phone's Download folder over USB, ready for UnknownAuto.
+- `build.cmd`: the full build only, with the copy in this PC's Downloads.
+- `send-to-phone.cmd`: sends the last APK built to the phone's Download
+  folder, for when the phone is plugged in after the build.
 - `scripts\build-android-dev.cmd -Keystore D:\path\test.keystore` uses a key
   somewhere else.
 
