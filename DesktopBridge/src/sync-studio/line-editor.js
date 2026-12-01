@@ -16,7 +16,8 @@
  * Keys in the dialog (when not typing): Adjust words: ← → word, Q / W start
  * earlier / later, A / S end earlier / later (0.10 s, Shift 0.25 s), Z start
  * to the previous word's end, X end to the next word's start (Shift: to the
- * other kind, main line or ad-libs), Space Hear it, L link, V select several.
+ * other kind, main line or ad-libs), Space Hear it, L link, V select several,
+ * Page Up / Page Down the previous or next line.
  * Adjust timing: Q W A S and Space the same. Split syllables: ← → Enter.
  */
 (() => {
@@ -97,6 +98,20 @@
       return units.length ? units : [0];
     };
 
+    /** The line before or after this one the view can show: one with words for Adjust words, any for Adjust timing. */
+    const stepTarget = (by, words) => {
+      const lines = project()?.lines ?? [];
+      for (let i = view.index + by; i >= 0 && i < lines.length; i += by) {
+        if (!words || (!lines[i].instrumental && lines[i].words.length)) return i;
+      }
+      return -1;
+    };
+    /** Previous line / Next line, under Hear it (Page Up / Page Down): the same view on the line before or after. */
+    const lineSteps = (words) => `<div class="snap-row">
+        ${button("step-line", "↑ Previous line", { cls: "button grow", disabled: stepTarget(-1, words) < 0, data: 'data-by="-1"', title: "Page Up" })}
+        ${button("step-line", "Next line ↓", { cls: "button grow", disabled: stepTarget(1, words) < 0, data: 'data-by="1"', title: "Page Down" })}
+      </div>`;
+
     /** Hear it, its offset button (with the offset when one is set), and the panel it opens. */
     const hearRow = (action, disabled) => {
       const s = settings();
@@ -174,6 +189,7 @@
         ${line.instrumental ? "" : timeField("line-end", "Ends", end)}
         <p class="muted small">${wordSynced ? "This line is word-synced: a new start moves the whole line, keeping its word rhythm." : "Nudge a time, or type one (like 2:08.00) and press Enter."}</p>
         ${hearRow("hear-line", start == null)}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>
+        ${lineSteps(false)}
         ${toast ? `<p class="dialog-toast">${escape(toast)}</p>` : ""}`;
     };
 
@@ -214,6 +230,7 @@
         <div class="pills">${pills}</div>
         ${body}
         ${hearRow("hear-word", !timed.length)}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>
+        ${lineSteps(true)}
         ${toast ? `<p class="dialog-toast">${escape(toast)}</p>` : ""}`;
     };
 
@@ -474,6 +491,7 @@
         apply((p) => units.reduce((next, unit) => K.snapWordEdge(next, index, unit, edge, kind), p));
       },
       offset: () => { offsetOpen = !offsetOpen; render(); },
+      "step-line": (target) => stepLine(Number(target.dataset.by)),
       relearn: () => updateSettings({ hearEndLearnedMs: 0, hearEndSamples: 0 }),
       "other-menu": () => {
         const current = view.menuStage || controller.getState().stage;
@@ -626,12 +644,26 @@
           " ": () => actions[words ? "hear-word" : "hear-line"](),
           l: () => { if (words) { linked = !linked; render(); } },
           v: () => { if (words) actions.several(); },
+          pageup: () => stepLine(-1),
+          pagedown: () => stepLine(1),
           arrowleft: () => { if (words) moveWord(-1); },
           arrowright: () => { if (words) moveWord(1); },
         }[key];
         if (handled) { event.preventDefault(); handled(); }
       }
     });
+    /** Previous / Next line in Adjust words or Adjust timing: the same view on that line (a spelling being typed is saved first). */
+    const stepLine = (by) => {
+      if (view?.name !== "words" && view?.name !== "timing") return;
+      const next = stepTarget(by, view.name === "words");
+      if (next < 0) return;
+      const input = document.getElementById("word-text");
+      if (input) saveSpelling(input.value);
+      view = { ...view, index: next, unit: 0, units: [0], several: false };
+      controller.moveCursor(next);
+      render();
+    };
+
     /** ← → in Adjust words: the word before or after (a spelling being typed is saved first). */
     const moveWord = (by) => {
       const line = row();

@@ -441,7 +441,8 @@ export default function SyncStudioScreen() {
       onClear={(index) => { apply((p) => clearLineWords(p, index)); goTo(index, true); setStage('words'); }} />
     <LeadInModal open={leadInOpen} value={settings.leadInMs} onClose={() => setLeadInOpen(false)}
       onChange={(leadInMs) => studio.updateSettings({ leadInMs })} />
-    <WordTimingModal index={wordTimer} project={project} apply={apply} onHear={hear} settings={settings} onSettings={studio.updateSettings} onClose={() => setWordTimer(null)} />
+    <WordTimingModal index={wordTimer} project={project} apply={apply} onHear={hear} settings={settings} onSettings={studio.updateSettings} onClose={() => setWordTimer(null)}
+      onStep={(index) => { setWordTimer(index); moveCursor(index); }} />
     <SyllableModal index={syllables} project={project} apply={apply} onClose={() => setSyllables(null)}
       onSplitSimilar={(index) => { setSyllables(null); openSimilar(index, 'splits'); }}
       language={settings.syllableLanguage} onLanguage={(syllableLanguage) => studio.updateSettings({ syllableLanguage })}
@@ -456,7 +457,8 @@ export default function SyncStudioScreen() {
             setNotice(words ? `Split ${words} ${words === 1 ? 'word' : 'words'} into syllables. Fix any in the Syllables menu.` : `No ${name} words to split.`);
           } }]);
       }} />
-    <LineTimingModal index={lineTimer} project={project} apply={apply} onHear={hear} settings={settings} onSettings={studio.updateSettings} onClose={() => setLineTimer(null)} />
+    <LineTimingModal index={lineTimer} project={project} apply={apply} onHear={hear} settings={settings} onSettings={studio.updateSettings} onClose={() => setLineTimer(null)}
+      onStep={(index) => { setLineTimer(index); moveCursor(index); }} />
     <ExportFormatSheet visible={exportOpen} onClose={() => setExportOpen(false)}
       onExport={(format) => { setExportOpen(false); run(() => exportLyrics(format)); }} />
     <ScriptModal request={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
@@ -836,8 +838,10 @@ function SpellingField({ value, onChange, onDraft }: { value: string; onChange: 
 }
 
 /** Hold a line → "Adjust word timings": pick a word, then nudge or type its start and end. */
-function WordTimingModal({ index, project, apply, onHear, settings, onSettings, onClose }: {
+function WordTimingModal({ index, project, apply, onHear, settings, onSettings, onClose, onStep }: {
   settings: SyncStudioSettings; onSettings: (patch: Partial<SyncStudioSettings>) => void;
+  /** Previous / Next line: open this sheet on another line without closing it. */
+  onStep: (index: number) => void;
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
   /** Play a range; true when no Hear it offset is set (the sheet then says the preview can differ). */
   onHear: (start: number, end: number) => boolean;
@@ -983,6 +987,12 @@ function WordTimingModal({ index, project, apply, onHear, settings, onSettings, 
           }}>
           <Button style={[styles.primary, styles.flex]} onPress={done}><Text style={styles.primaryText}>Done</Text></Button>
         </HearRow>
+        <LineSteps project={project} index={index} words onStep={(next) => {
+          // A spelling still being typed is saved first.
+          const pending = draft.current;
+          if (pending) saveSpelling(pending.unit, pending.text);
+          onStep(next);
+        }} />
         {toast ? <Text style={styles.sheetToast}>{toast}</Text> : null}
       </View>
     </KeyboardAvoidingView>
@@ -1110,8 +1120,9 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
 }
 
 /** Lines stage → "Adjust timing": type or nudge the line's start and end, and hear just that line. */
-function LineTimingModal({ index, project, apply, onHear, settings, onSettings, onClose }: {
+function LineTimingModal({ index, project, apply, onHear, settings, onSettings, onClose, onStep }: {
   settings: SyncStudioSettings; onSettings: (patch: Partial<SyncStudioSettings>) => void;
+  onStep: (index: number) => void;
   index: number | null; project: StudioProject; apply: (edit: (p: StudioProject) => StudioProject) => unknown; onClose: () => void;
   onHear: (start: number, end: number) => boolean;
 }) {
@@ -1140,6 +1151,7 @@ function LineTimingModal({ index, project, apply, onHear, settings, onSettings, 
           }}>
           <Button style={[styles.primary, styles.flex]} onPress={onClose}><Text style={styles.primaryText}>Done</Text></Button>
         </HearRow>
+        <LineSteps project={project} index={index} onStep={onStep} />
         {toast ? <Text style={styles.sheetToast}>{toast}</Text> : null}
       </View>
     </KeyboardAvoidingView>
@@ -1427,6 +1439,29 @@ function HearEndControls({ settings, onSettings }: {
 }
 
 const formatOffset = (value: number) => `${value > 0 ? '+' : ''}${value} ms`;
+
+/** The line before or after `index` that the sheet can show: one with words for Adjust words, any for Adjust timing. */
+function stepLine(project: StudioProject, index: number, by: -1 | 1, words: boolean) {
+  for (let i = index + by; i >= 0 && i < project.lines.length; i += by) {
+    const row = project.lines[i];
+    if (!words || (!row.instrumental && row.words.length)) return i;
+  }
+  return -1;
+}
+
+/** Previous line / Next line, under Hear it: move the sheet to the line before or after without closing it. */
+function LineSteps({ project, index, words = false, onStep }: { project: StudioProject; index: number; words?: boolean; onStep: (index: number) => void }) {
+  const previous = stepLine(project, index, -1, words);
+  const next = stepLine(project, index, 1, words);
+  return <View style={styles.row}>
+    <Button style={[styles.secondary, styles.flex, previous < 0 && styles.disabled]} disabled={previous < 0} onPress={() => onStep(previous)}>
+      <Ionicons name="chevron-up" size={18} color={Design.text} /><Text style={styles.buttonText}>Previous line</Text>
+    </Button>
+    <Button style={[styles.secondary, styles.flex, next < 0 && styles.disabled]} disabled={next < 0} onPress={() => onStep(next)}>
+      <Text style={styles.buttonText}>Next line</Text><Ionicons name="chevron-down" size={18} color={Design.text} />
+    </Button>
+  </View>;
+}
 
 /** Hear it, and the button that shows the offset panel (with the offset when one is set). */
 function HearRow({ disabled, onHear, panelOpen, onTogglePanel, settings, children }: {

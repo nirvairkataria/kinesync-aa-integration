@@ -49,7 +49,9 @@ and **H** where the singing pauses. **Words** times each word or syllable:
 In Adjust words: **← →** the word before or after, **Q W** the start 0.10 s
 earlier or later and **A S** the end (Shift: 0.25 s), **Z** "Commit to
 Previous" and **X** "Commit to Next" (Shift: to the other kind, main line or
-ad-libs), **Space** Hear it, **L** link and **V** select several words. In
+ad-libs), **Space** Hear it, **L** link, **V** select several words, and **Page Up /
+Page Down** (or the Previous line and Next line buttons) the line before or
+after without closing it. In
 Adjust timing, **Q W A S** and **Space** do the same for the line.
 
 Click a line to play the song from just before it (the Lead-in). As the song

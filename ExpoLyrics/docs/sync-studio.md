@@ -131,7 +131,8 @@ script, so pick the language whose rules fit best and expect some fixing.
 Words you already split are never changed, synced words keep their timing,
 and Undo takes a guess back. Hold a row and choose "Adjust words" to fix single
 words: tap a word, correct its spelling (timing kept), nudge its start or end
-by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). The commit
+by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). "Previous line" and "Next line" under Hear it move the sheet to the line
+before or after without closing it (Adjust timing has them too). The commit
 nudges under each time snap an edge to its neighbour: "← Commit to Previous"
 starts the word where the word or syllable before it ends, and "→ Commit to
 Next" ends it where the next one starts (for the

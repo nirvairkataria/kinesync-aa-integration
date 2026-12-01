@@ -336,6 +336,7 @@ textarea { resize: vertical; min-height: 120px; line-height: 1.45; }
 .dialog-head h2 { flex: 1; margin: 0; }
 .snap-row { display: flex; gap: 6px; }
 .chip.grow { flex: 1; height: 34px; }
+.button.grow { flex: 1; }
 .chip.pressed, .button.pressed { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .chip.danger { background: rgba(255, 90, 110, 0.18); border-color: rgba(255, 90, 110, 0.4); color: #ff93a4; }
 .button.danger { color: #ff93a4; }

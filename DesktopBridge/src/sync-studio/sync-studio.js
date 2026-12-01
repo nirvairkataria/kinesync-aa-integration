@@ -970,6 +970,7 @@
       ["← →", "Previous or next word"], ["Q W", "Start 0.10 s earlier or later (Shift: 0.25 s)"], ["A S", "End 0.10 s earlier or later (Shift: 0.25 s)"],
       ["Z", "Commit to previous: the start to where the word before ends"], ["X", "Commit to next: the end to where the word after starts"],
       ["Shift+Z X", "The same, to the other kind (main line or ad-libs)"], ["Space", "Hear it"], ["L", "Link start and end"], ["V", "Select several words"],
+      ["PageUp PageDown", "Previous or next line (also in Adjust timing)"],
     ]],
     ["Adjust timing and Split syllables", [
       ["Q W A S", "Adjust timing: start and end, as above"], ["Space", "Adjust timing: Hear it"], ["← → Enter", "Split syllables: move the cursor, split"],
