@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { acceptLine, convertible, convertWords, needsRetry, type ScriptTarget } from '@/lib/hindi-script';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { lineVoices, respellLine, songTarget, syllableWords } from '@/lib/script-display/lyric-words';
-import { setScriptDisplayStatus, useBilingualMode } from '@/lib/script-display/setting';
+import { setScriptDisplayStatus, useBilingualMode, type BilingualMode } from '@/lib/script-display/setting';
 import type { LyricLine } from '@/types/bridge';
 
 /**
@@ -83,67 +83,93 @@ export function displayLyrics(lyrics: LyricLine[], target: ScriptTarget): LyricL
   return changed ? out : lyrics;
 }
 
+/** Called whenever answers are loaded or arrive, so whatever shows the lyrics (phone, car) redraws. */
+const answerListeners = new Set<() => void>();
+export function onScriptAnswers(listener: () => void) {
+  answerListeners.add(listener);
+  return () => { answerListeners.delete(listener); };
+}
+const announce = () => answerListeners.forEach((listener) => listener());
+
+/**
+ * Ask Gemini for the lines of `lyrics` not converted yet for `mode`, and say
+ * how it goes under the setting. Shared by the phone's lyrics and the car
+ * screen; a voice already being asked about is not asked twice.
+ */
+export async function convertScript(lyrics: LyricLine[], mode: BilingualMode, track: { title?: string; artist?: string } | null | undefined,
+  isCancelled: () => boolean = () => false) {
+  const target = songTarget(lyrics, mode);
+  if (mode === 'original') { setScriptDisplayStatus(''); return; }
+  if (!target) {
+    setScriptDisplayStatus(!lyrics.length ? '' : mode === 'mixed'
+      ? 'This song has no Hindi (in Devanagari or Hinglish), so it shows as it is.'
+      : 'This song has no Hindi in Devanagari, so it shows as it is.');
+    return;
+  }
+  await loadCache();
+  if (isCancelled()) return;
+  announce();
+  const wanted = missing(lyrics, target);
+  if (!wanted.size) { if (!pending.size) setScriptDisplayStatus('This song is converted.'); return; }
+  const key = await geminiKey();
+  if (isCancelled()) return;
+  if (!key) { setScriptDisplayStatus('Needs a Gemini API key on this phone: Settings > Gemini API Key (the one used for translations).'); return; }
+  const keys = Array.from(wanted.keys());
+  const lines = Array.from(wanted.values());
+  keys.forEach((entry) => pending.add(entry));
+  setScriptDisplayStatus(`Converting ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} with Gemini…`);
+  try {
+    const context = { title: track?.title, artist: track?.artist };
+    const answers = await convertWords(lines, target, key, context);
+    const accepted = lines.map((words, i) => acceptLine(words, answers[i], target));
+    // Lines that came back missing or still unconverted are asked once more,
+    // a few at a time and with the stronger model first.
+    const retry = accepted.flatMap((words, i) => (needsRetry(words, target) ? [i] : []));
+    if (retry.length && !isCancelled()) {
+      setScriptDisplayStatus(`Checking ${retry.length} ${retry.length === 1 ? 'line' : 'lines'} again…`);
+      const second = await convertWords(retry.map((i) => lines[i]), target, key, context, { careful: true }).catch(() => []);
+      retry.forEach((i, n) => {
+        const again = acceptLine(lines[i], second[n], target);
+        if (again && (!accepted[i] || !needsRetry(again, target))) accepted[i] = again;
+      });
+    }
+    let left = 0;
+    keys.forEach((entry, i) => {
+      const still = needsRetry(accepted[i], target);
+      if (still) { left++; unsaved.add(entry); } else unsaved.delete(entry);
+      cache.set(entry, accepted[i] ?? lines[i]);
+    });
+    saveCache();
+    setScriptDisplayStatus(left ? `Converted. ${left} ${left === 1 ? 'line' : 'lines'} could not be converted yet and will be tried again next time.` : 'This song is converted.');
+    // Saved answers are shared: every view redraws with them, even if this one was left.
+    announce();
+  } catch (error) {
+    // The original stays, and it is tried again next time.
+    setScriptDisplayStatus(`Could not convert: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    keys.forEach((entry) => pending.delete(entry));
+  }
+}
+
+/** The lyrics as the setting shows them right now, from the answers known so far (no request). */
+export function scriptDisplayNow(lyrics: LyricLine[], mode: BilingualMode): LyricLine[] {
+  const target = songTarget(lyrics, mode);
+  return target ? displayLyrics(lyrics, target) : lyrics;
+}
+
 export function useScriptDisplay(lyrics: LyricLine[], track?: { title?: string; artist?: string } | null): LyricLine[] {
   const mode = useBilingualMode();
   const target = useMemo(() => songTarget(lyrics, mode), [lyrics, mode]);
   const relevant = target != null;
   // Bumped when answers arrive, to redraw with them.
   const [version, setVersion] = useState(0);
+  useEffect(() => onScriptAnswers(() => setVersion((value) => value + 1)), []);
 
   useEffect(() => {
-    if (mode === 'original') { setScriptDisplayStatus(''); return; }
-    if (!target) {
-      setScriptDisplayStatus(!lyrics.length ? '' : mode === 'mixed'
-        ? 'This song has no Hindi (in Devanagari or Hinglish), so it shows as it is.'
-        : 'This song has no Hindi in Devanagari, so it shows as it is.');
-      return;
-    }
     let cancelled = false;
-    void (async () => {
-      await loadCache();
-      if (cancelled) return;
-      setVersion((value) => value + 1);
-      const wanted = missing(lyrics, target);
-      if (!wanted.size) { if (!pending.size) setScriptDisplayStatus('This song is converted.'); return; }
-      const key = await geminiKey();
-      if (cancelled) return;
-      if (!key) { setScriptDisplayStatus('Needs a Gemini API key on this phone: Settings > Gemini API Key (the one used for translations).'); return; }
-      const keys = Array.from(wanted.keys());
-      const lines = Array.from(wanted.values());
-      keys.forEach((entry) => pending.add(entry));
-      setScriptDisplayStatus(`Converting ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} with Gemini…`);
-      try {
-        const context = { title: track?.title, artist: track?.artist };
-        const answers = await convertWords(lines, target, key, context);
-        const accepted = lines.map((words, i) => acceptLine(words, answers[i], target));
-        // Lines that came back missing or still unconverted are asked once more,
-        // a few at a time and with the stronger model first.
-        const retry = accepted.flatMap((words, i) => (needsRetry(words, target) ? [i] : []));
-        if (retry.length && !cancelled) {
-          setScriptDisplayStatus(`Checking ${retry.length} ${retry.length === 1 ? 'line' : 'lines'} again…`);
-          const second = await convertWords(retry.map((i) => lines[i]), target, key, context, { careful: true }).catch(() => []);
-          retry.forEach((i, n) => {
-            const again = acceptLine(lines[i], second[n], target);
-            if (again && (!accepted[i] || !needsRetry(again, target))) accepted[i] = again;
-          });
-        }
-        let left = 0;
-        keys.forEach((entry, i) => {
-          const still = needsRetry(accepted[i], target);
-          if (still) { left++; unsaved.add(entry); } else unsaved.delete(entry);
-          cache.set(entry, accepted[i] ?? lines[i]);
-        });
-        saveCache();
-        setScriptDisplayStatus(left ? `Converted. ${left} ${left === 1 ? 'line' : 'lines'} could not be converted yet and will be tried again next time.` : 'This song is converted.');
-        if (!cancelled) setVersion((value) => value + 1);
-      } catch (error) {
-        // The original stays, and it is tried again next time.
-        setScriptDisplayStatus(`Could not convert: ${error instanceof Error ? error.message : String(error)}`);
-      } finally {
-        keys.forEach((entry) => pending.delete(entry));
-      }
-    })();
+    void convertScript(lyrics, mode, track, () => cancelled);
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lyrics, mode, target, track?.title, track?.artist]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps

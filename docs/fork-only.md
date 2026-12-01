@@ -15,8 +15,9 @@ These may stay in this fork. Each is self-contained so it can be left out.
 - **Local build shortcuts** (`build.cmd`, `build-and-send-to-phone.cmd`,
   `send-to-phone.cmd` in the repository root, and the copy to Downloads in
   `scripts/build-android-dev.ps1`): see `docs/local-android-build.md`.
-- **Bilingual songs display setting** (Original, Mixed, Romanized):
-  `ExpoLyrics/lib/script-display/`, one `useScriptDisplay` call in
+- **Bilingual songs display setting** (Original, Mixed, Romanized), on the
+  phone and the Android Auto screen (`publishLyrics` in
+  `ExpoLyrics/lib/android-auto.ts`): `ExpoLyrics/lib/script-display/`, one `useScriptDisplay` call in
   `ExpoLyrics/components/lyrics/lyrics-packet-transition.tsx`, the "Bilingual
   songs" section in `ExpoLyrics/components/lyrics/settings-menu.tsx`, and
   `ExpoLyrics/scripts/check-script-display.mjs`. See

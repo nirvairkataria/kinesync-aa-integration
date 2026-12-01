@@ -152,7 +152,12 @@ assert.match(kotlin('CarRustLyrics.kt'), /val nextScale = max\(MIN_SCALE, screen
 assert.match(kotlin('CarRustLyrics.kt'), /prepare\(width, height, canvas\.height, split\)/);
 assert.match(kotlin('CarRustLyrics.kt'), /if \(split\) SPLIT_TEXT_SHARE else 1f/, 'split screen text a little smaller');
 // The car holds lrc.red lines as the phone does (lib/line-hold), and follows the setting.
-assert.match(read('lib/android-auto.ts'), /holdLrcRedLinesEnabled\(\) \? holdLinesUntilNext\(stored\.lyrics, stored\.lyricsSource\) : stored\.lyrics/);
+assert.match(read('lib/android-auto.ts'), /holdLrcRedLinesEnabled\(\) \? holdLinesUntilNext\(scripted, stored\.lyricsSource\) : scripted/);
+// "Bilingual songs" (Mixed / Romanized) on the car too: the answers known so far, Gemini asked for the rest, redrawn when they come.
+assert.match(read('lib/android-auto.ts'), /const scripted = scriptDisplayNow\(stored\.lyrics, mode\);/);
+assert.match(read('lib/android-auto.ts'), /void convertScript\(stored\.lyrics, mode, stored\.currentTrack\);/);
+assert.match(read('lib/android-auto.ts'), /onBilingualModeChange\(/);
+assert.match(read('lib/android-auto.ts'), /onScriptAnswers\(/);
 assert.match(read('lib/android-auto.ts'), /onHoldLrcRedLinesChange\(\(\) => publishLyrics\(\)\)/);
 // Even frames: motion for the frame's planned time on a steady grid, and Rust's
 // finished frame shown before the next is started (always one frame behind).

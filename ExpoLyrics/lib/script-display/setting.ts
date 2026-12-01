@@ -29,6 +29,16 @@ export function setBilingualMode(next: BilingualMode) {
   listeners.forEach((listener) => listener(mode));
 }
 
+/** The chosen mode right now, for code outside React (the car screen). Call loadBilingualMode first. */
+export const getBilingualMode = () => mode;
+/** Reads the saved mode; resolves once it is known. */
+export const loadBilingualMode = () => load();
+/** Called whenever the mode changes; returns the way to stop. */
+export function onBilingualModeChange(listener: (value: BilingualMode) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 /** The chosen mode, saved across launches. */
 export function useBilingualMode(): BilingualMode {
   const [value, setValue] = useState(mode);

@@ -13,6 +13,8 @@ import { installBackupTimers } from '@/lib/android-auto-timers';
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
 import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
 import { holdLrcRedLinesEnabled, onHoldLrcRedLinesChange } from '@/lib/line-hold/setting';
+import { getBilingualMode, loadBilingualMode, onBilingualModeChange } from '@/lib/script-display/setting';
+import { convertScript, onScriptAnswers, scriptDisplayNow } from '@/lib/script-display/use-script-display';
 import { usePlaybackStore } from '@/store/playback-store';
 
 type TransportEvent = {
@@ -129,6 +131,10 @@ function handleTransport(event: TransportEvent) {
   }
 }
 
+/** The words a car shows, to tell whether converted text changed. */
+const scriptKey = (lyrics: ReturnType<typeof usePlaybackStore.getState>['lyrics']) =>
+  lyrics.map((line) => [...(line.syllables ?? []), ...(line.backgroundSyllables ?? [])].map((syllable) => syllable.text).join('')).join('\n');
+
 let rustGeneration = 0;
 /** The Rust renderer's track packet for the car (lib/rust-lyrics-preparation.ts), or '' when it cannot be made. */
 function carRustPacket(state: ReturnType<typeof usePlaybackStore.getState>, trackId: string) {
@@ -162,10 +168,23 @@ export function startAndroidAutoSync() {
     const snapshot = makeAndroidAutoPlayback(usePlaybackStore.getState(), now());
     module.updatePlayback(JSON.stringify(snapshot));
   };
+  /** The converted text last sent to the car. */
+  let publishedScript = '';
+  /** The lyrics the car last asked to have converted, so each song is asked about once. */
+  let converting: unknown = null;
   const publishLyrics = () => {
     const stored = usePlaybackStore.getState();
+    // "Bilingual songs" (lib/script-display), as the phone shows them: the answers
+    // known so far now, and the rest asked of Gemini (the car redraws when they come).
+    const mode = getBilingualMode();
+    if (isAndroidAutoConnected() && mode !== 'original' && converting !== stored.lyrics) {
+      converting = stored.lyrics;
+      void convertScript(stored.lyrics, mode, stored.currentTrack);
+    }
+    const scripted = scriptDisplayNow(stored.lyrics, mode);
+    publishedScript = scriptKey(scripted);
     // "Hold lrc.red lines" (lib/line-hold), as the phone shows them.
-    const shown = holdLrcRedLinesEnabled() ? holdLinesUntilNext(stored.lyrics, stored.lyricsSource) : stored.lyrics;
+    const shown = holdLrcRedLinesEnabled() ? holdLinesUntilNext(scripted, stored.lyricsSource) : scripted;
     const state = shown === stored.lyrics ? stored : { ...stored, lyrics: shown };
     const lyrics = makeAndroidAutoLyrics(state);
     // While a car is connected the car draws the lines with the Rust renderer,
@@ -204,11 +223,20 @@ export function startAndroidAutoSync() {
   });
   const transport = module.addListener('onTransportCommand', handleTransport);
   const stopHoldWatch = onHoldLrcRedLinesChange(() => publishLyrics());
+  const stopModeWatch = onBilingualModeChange(() => { converting = null; publishLyrics(); });
+  // New answers (from the phone's lyrics or the car's own request): redraw only when the car's text changes.
+  const stopAnswersWatch = onScriptAnswers(() => {
+    const stored = usePlaybackStore.getState();
+    if (scriptKey(scriptDisplayNow(stored.lyrics, getBilingualMode())) !== publishedScript) publishLyrics();
+  });
+  void loadBilingualMode().then(() => publishLyrics());
 
   return () => {
     unsubscribeStore();
     connection.remove();
     transport.remove();
     stopHoldWatch();
+    stopModeWatch();
+    stopAnswersWatch();
   };
 }
