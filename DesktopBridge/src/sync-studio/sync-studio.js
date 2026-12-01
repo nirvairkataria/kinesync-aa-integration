@@ -47,7 +47,12 @@
     settings = { ...settings, ...patch, wordMethod: "tap" };
     writeJson(SETTINGS_KEY, settings);
     render();
+    // The line editor shows the Hear it offset, and the Advanced tools the syllable language.
+    lineEditor?.refresh();
+    advancedPanel?.refresh();
   };
+  let lineEditor = null;
+  let advancedPanel = null;
 
   // ---- The song: Spotify through the bridge, or an audio file ----
 
@@ -155,6 +160,7 @@
   };
 
   const openProject = (next) => {
+    selection = [];
     const opened = withDraftId(next);
     controller.openProject(opened, { wasDraft: drafts.some((draft) => draft.id === opened.id) });
     pendingScroll = controller.getState().cursor;
@@ -266,18 +272,21 @@
   // ---- Picking several lines in the list, as on the phone ----
 
   /**
-   * "Mark several lines as duet…" and "Select multiple lines…" (copy timing):
-   * click lines to pick them, Shift+click to pick every line from the last one
-   * picked (a whole verse in two clicks). Esc cancels.
+   * Picking lines in the list, as on the phone: "Select lines" for the
+   * Advanced tools, and "Select multiple lines…" (copy timing). Click lines to
+   * pick them, Shift+click to pick every line from the last one picked (a
+   * whole verse in two clicks). Esc cancels.
    */
   let batch = null;
-  /** Duet: any main lyric line. Timing: word-synced lines with a match elsewhere. */
+  /** The lines selected for the Advanced tools. */
+  let selection = [];
+  /** Select: any line. Timing: word-synced lines with a match elsewhere. */
   function pickable(current) {
-    return new Set(current.lines.flatMap((line, i) => (batch.mode === "duet" ? K.canBeDuet(line)
+    return new Set(current.lines.flatMap((line, i) => (batch.mode === "select" ? true
       : !line.instrumental && K.isLineWordSynced(line) && K.matchingLines(current, i).length) ? [i] : []));
   }
   const startPicking = (mode, index) => {
-    batch = { mode, picked: [index], include: false, anchor: index };
+    batch = { mode, picked: mode === "select" ? [...selection] : [index], include: false, anchor: index ?? 0 };
     render();
   };
   const stopPicking = () => { batch = null; render(); };
@@ -299,13 +308,12 @@
     const count = batch.picked.length;
     const lines = (n) => `${n} ${n === 1 ? "line" : "lines"}`;
     $("batch-include-row").hidden = batch.mode !== "timing";
-    if (batch.mode === "duet") {
-      $("batch-title").textContent = `${lines(count)} picked`;
-      $("batch-hint").textContent = "Click lines to pick them; Shift+click picks every line from the last one picked. Ad-libs follow their line. Esc cancels.";
+    if (batch.mode === "select") {
+      $("batch-title").textContent = `${lines(count)} selected`;
+      $("batch-hint").textContent = "Click lines to select them; Shift+click selects every line from the last one. Done goes back to Advanced. Esc cancels.";
       $("batch-result").textContent = "";
-      $("batch-actions").innerHTML = `<button type="button" class="chip" data-batch="cancel">Cancel</button>
-        <button type="button" class="chip" data-batch="main" ${count ? "" : "disabled"}>Main singer</button>
-        <button type="button" class="chip accent" data-batch="duet" ${count ? "" : "disabled"}>Duet</button>`;
+      $("batch-actions").innerHTML = `<button type="button" class="chip" data-batch="cancel-select">Cancel</button>
+        <button type="button" class="chip accent" data-batch="done-select">Done</button>`;
       return;
     }
     const off = K.applyTimingFromLines(current, batch.picked);
@@ -368,8 +376,8 @@
         : "Press F when this line starts. H marks a pause after the line being sung.")
       : instrumental ? "Press F when the instrumental break starts." : tapHint(line, state.focus);
     $("legend").textContent = words
-      ? `F Start · G Commit · H End${settings.holdEnds ? " (or hold F / G)" : ""} · R restart line · E edit line · S syllables · ↑ ↓ lines · K play · ← → 2 s · P preview · Ctrl+Z undo`
-      : "F line starts · H pause · E edit line · ↑ ↓ lines · K play · ← → 2 s · Ctrl+C / X / V lines · Ctrl+Z undo";
+      ? `F Start · G Commit · H End${settings.holdEnds ? " (or hold F / G)" : ""} · R restart line · W adjust words · S syllables · A advanced · ↑ ↓ lines · K play · P preview · ? all keys`
+      : "F line starts · H pause · W adjust timing · E edit line · A advanced · ↑ ↓ lines · K play · Ctrl+C / X / V lines · ? all keys";
   };
 
   const renderMatch = () => {
@@ -725,9 +733,23 @@
     else if (!result?.canceled) say(result?.error || "Could not export.");
   });
 
-  $("set-last-commit").addEventListener("click", () => updateSettings({ lastCommitEnds: !settings.lastCommitEnds }));
-  $("set-hold").addEventListener("click", () => updateSettings({ holdEnds: !settings.holdEnds }));
-  $("set-rewind").addEventListener("click", () => updateSettings({ autoRewind: !settings.autoRewind }));
+  /** The three switches, with a message saying what the new setting does (as on the phone). */
+  const toggleLastCommit = () => {
+    updateSettings({ lastCommitEnds: !settings.lastCommitEnds });
+    say(settings.lastCommitEnds ? "Last G: End. Commit on a line's last word ends that word and the line. Commit again to start the next line."
+      : "Last G: Carry. Commit on a line's last word ends it and starts the next line's first word right away.");
+  };
+  const toggleHold = () => {
+    updateSettings({ holdEnds: !settings.holdEnds });
+    say(settings.holdEnds ? "Hold: End. Hold F or G while the word is sung. Letting go ends it." : "Hold: Off. F and G only start words. H ends the word.");
+  };
+  const toggleRewind = () => {
+    updateSettings({ autoRewind: !settings.autoRewind });
+    say(settings.autoRewind ? "Song will rewind 0.5 s after each line is synced." : "Song will keep playing after you sync a line.");
+  };
+  $("set-last-commit").addEventListener("click", toggleLastCommit);
+  $("set-hold").addEventListener("click", toggleHold);
+  $("set-rewind").addEventListener("click", toggleRewind);
   $("set-offset").addEventListener("change", (event) => {
     const value = Math.max(-1000, Math.min(1000, Math.round(Number(event.target.value) || 0)));
     updateSettings({ tapOffsetMs: value });
@@ -754,23 +776,69 @@
   $("use-spotify").addEventListener("click", closeAudioFile);
   $("rate").addEventListener("change", (event) => { if (local) audio.playbackRate = Number(event.target.value) || 1; });
 
+  /**
+   * "Hear it" (Adjust words, Adjust timing), as on the phone: the range with
+   * the Hear it offset, the pause timed for the moment the song reaches the
+   * end once it is really playing, and how far it ran on after the pause
+   * learned for "Stop earlier by" (Auto). True when no offset is on.
+   */
+  let hearTimer = 0;
+  let settleTimer = 0;
+  const hear = (start, end) => {
+    const range = K.hearRange(settings, start, end);
+    clearTimeout(hearTimer);
+    clearTimeout(settleTimer);
+    player.seek(range.start);
+    player.play();
+    const giveUpAt = Date.now() + Math.max(0, range.end - range.start) + 5000;
+    const rate = () => (local ? audio.playbackRate || 1 : 1);
+    const pauseNow = (measure) => {
+      const sentAt = player.position();
+      if (player.isPlaying()) player.toggle();
+      if (!measure) return;
+      settleTimer = setTimeout(() => {
+        if (player.isPlaying()) return;
+        const learned = K.learnHearEnd(settings, player.position() - sentAt);
+        if (learned) updateSettings(learned);
+      }, 700);
+    };
+    const tick = () => {
+      const position = player.position();
+      if (Date.now() >= giveUpAt) { pauseNow(false); return; }
+      if (!player.isPlaying() || position < range.start - 50) { hearTimer = setTimeout(tick, 10); return; }
+      const left = (range.end - position) / rate();
+      if (left <= 4) { pauseNow(true); return; }
+      hearTimer = setTimeout(tick, left);
+    };
+    hearTimer = setTimeout(tick, 10);
+    return !settings.hearOffsetEnabled;
+  };
+
   // The line editor, as on the phone: right-click a line or its ⋯, Edit line, or E.
-  const lineEditor = window.KineSyncStudioLineEditor.create({
-    K, history, controller, player, say, escape,
+  lineEditor = window.KineSyncStudioLineEditor.create({
+    K, history, controller, player, say, escape, hear,
     settings: () => settings,
     updateSettings: (patch) => updateSettings(patch),
     onPickLines: startPicking,
   });
+  // The Advanced tools (A).
+  advancedPanel = window.KineSyncStudioAdvanced.create({
+    K, history, player, say, escape,
+    settings: () => settings,
+    selection: () => selection.filter((i) => i < (project()?.lines.length ?? 0)),
+    setSelection: (next) => { selection = next; render(); },
+    onSelectLines: () => startPicking("select", selection.at(-1) ?? 0),
+    onJump: (index) => { controller.goTo(index, true); pendingScroll = index; },
+  });
+  $("advanced").addEventListener("click", () => advancedPanel.open());
   $("batch-pad").addEventListener("click", (event) => {
     const action = event.target.closest("[data-batch]")?.dataset.batch;
     if (!action || !batch) return;
     const picked = batch.picked;
     if (action === "cancel") stopPicking();
-    else if (action === "duet" || action === "main") {
-      history.apply((p) => K.setDuet(p, picked, action === "duet"));
-      say(action === "duet" ? "Marked as duet: the other singer." : "Back to the main singer.");
-      stopPicking();
-    } else if (action === "apply-timing") {
+    else if (action === "cancel-select") { stopPicking(); advancedPanel.open(); }
+    else if (action === "done-select") { selection = picked; stopPicking(); advancedPanel.open(); }
+    else if (action === "apply-timing") {
       let applied = 0;
       const include = batch.include;
       history.apply((p) => { const out = K.applyTimingFromLines(p, picked, { includeSynced: include }); applied = out.applied; return out.project; });
@@ -876,8 +944,58 @@
   });
   $("set-offset").addEventListener("keydown", (event) => { if (event.key === "Enter") event.target.blur(); });
 
+  /** Every shortcut, for the ? sheet (and the legend under the keys). */
+  const SHORTCUTS = [
+    ["Syncing", [
+      ["F", "Start (Lines: the line starts)"], ["G", "Commit"], ["H", "End (Lines: the singing pauses)"],
+      ["Space", "Lines: the line starts. On a break: it starts"], ["R", "Sync the line again from its first word"],
+      ["↑ ↓", "Previous or next line"], ["N", "The next line to sync"], ["Home End", "First or last line"],
+      ["Esc", "Let go of a picked word, or leave the preview"],
+    ]],
+    ["The song", [
+      ["K", "Play or pause"], ["← →", "Back or forward 2 s (5 s with Shift)"], ["[ ]", "Lead-in 0.25 s shorter or longer"],
+    ]],
+    ["Editing", [
+      ["E", "Line menu of the highlighted line"], ["W", "Adjust words (Lines: Adjust timing)"], ["S", "Split syllables"],
+      ["M", "Mark the highlighted line to fix (or clear it)"], ["A", "Advanced"], ["1 2", "Lines or Words"],
+      ["Ctrl+C X V", "Lines: copy, cut, paste a line"], ["Ctrl+Z", "Undo (Shift or Ctrl+Y: redo)"],
+    ]],
+    ["Switches", [
+      ["L", "Last G: End or Carry"], ["O", "Hold: End or Off"], ["B", "Rewind after each line"],
+    ]],
+    ["Song", [
+      ["P", "Preview, and back"], ["Ctrl+S", "Save to vault"], ["?", "This list"],
+    ]],
+    ["Adjust words", [
+      ["← →", "Previous or next word"], ["Q W", "Start 0.10 s earlier or later (Shift: 0.25 s)"], ["A S", "End 0.10 s earlier or later (Shift: 0.25 s)"],
+      ["Z", "Commit to previous: the start to where the word before ends"], ["X", "Commit to next: the end to where the word after starts"],
+      ["Shift+Z X", "The same, to the other kind (main line or ad-libs)"], ["Space", "Hear it"], ["L", "Link start and end"], ["V", "Select several words"],
+    ]],
+    ["Adjust timing and Split syllables", [
+      ["Q W A S", "Adjust timing: start and end, as above"], ["Space", "Adjust timing: Hear it"], ["← → Enter", "Split syllables: move the cursor, split"],
+    ]],
+  ];
+  const shortcutsDialog = $("shortcuts-dialog");
+  $("shortcuts-body").innerHTML = `<h2>Keyboard shortcuts</h2>${SHORTCUTS.map(([group, keys]) => `<p class="group">${escape(group)}</p>
+    <dl class="shortcuts">${keys.map(([key, what]) => `<dt>${key.split(" ").map((part) => `<kbd>${escape(part)}</kbd>`).join(" ")}</dt><dd>${escape(what)}</dd>`).join("")}</dl>`).join("")}`;
+  const showShortcuts = () => { if (!shortcutsDialog.open) shortcutsDialog.showModal(); };
+  $("shortcuts").addEventListener("click", showShortcuts);
+  $("shortcuts-close").addEventListener("click", () => shortcutsDialog.close());
+  shortcutsDialog.addEventListener("click", (event) => { if (event.target === shortcutsDialog) shortcutsDialog.close(); });
+
+  /** Saving to the vault, from the button or Ctrl+S. */
+  const saveToVault = () => $("save").click();
+  /** Go to a line (and play from its lead-in), keeping it in view. */
+  const goToLine = (index) => {
+    const current = project();
+    if (!current || index < 0 || index >= current.lines.length) return;
+    controller.goTo(index);
+    pendingScroll = index;
+  };
+  const LEAD_IN_STEP = 250;
+
   document.addEventListener("keydown", (event) => {
-    if (!project() || leaveDialog.open || lineEditor.isOpen() || typing(event.target)) return;
+    if (!project() || leaveDialog.open || lineEditor.isOpen() || advancedPanel.isOpen() || shortcutsDialog.open || typing(event.target)) return;
     // Picking lines: only Esc (cancel) here; the tap keys wait.
     if (batch && !event.ctrlKey && !event.metaKey) {
       if (event.key === "Escape") { event.preventDefault(); stopPicking(); }
@@ -889,6 +1007,7 @@
     let handled = true;
     if (command && key === "z") { if (event.shiftKey) history.redo(); else history.undo(); }
     else if (command && key === "y") history.redo();
+    else if (command && key === "s") saveToVault();
     else if (command && state.stage === "lines" && state.mode === "edit" && !window.getSelection()?.toString() && ["c", "x", "v"].includes(key)) {
       if (key === "c") controller.copyLine(); else if (key === "x") controller.cutLine(); else controller.pasteLine();
     }
@@ -905,6 +1024,28 @@
     else if (key === "arrowleft" || key === "arrowright") player.seek(player.position() + (key === "arrowleft" ? -1 : 1) * (event.shiftKey ? 5000 : 2000));
     else if ((key === "arrowup" || key === "arrowdown") && state.mode === "edit") stepLine(key === "arrowup" ? -1 : 1);
     else if (key === "p") { if (state.mode === "preview") backToEdit(); else openPreview(); }
+    else if (key === "?" || (key === "/" && event.shiftKey)) showShortcuts();
+    else if (key === "a" && state.mode === "edit") advancedPanel.open();
+    else if (key === "w" && state.mode === "edit") lineEditor.open(state.cursor, state.stage === "words" && !project().lines[state.cursor]?.instrumental && project().lines[state.cursor]?.words.length ? "words" : "timing");
+    else if ((key === "1" || key === "2") && state.mode === "edit") $("stage").querySelector(`button[data-stage="${key === "1" ? "lines" : "words"}"]`)?.click();
+    else if (key === "l") toggleLastCommit();
+    else if (key === "o") toggleHold();
+    else if (key === "b") toggleRewind();
+    else if (key === "[" || key === "]") {
+      const leadInMs = Math.max(0, Math.min(2000, settings.leadInMs + (key === "[" ? -LEAD_IN_STEP : LEAD_IN_STEP)));
+      updateSettings({ leadInMs });
+      say(`Lead-in ${(leadInMs / 1000).toFixed(2)} s: a line you go to starts playing this long before it.`);
+    }
+    else if (key === "m" && state.mode === "edit") {
+      const line = project().lines[state.cursor];
+      if (line) { history.apply((p) => K.setFlagged(p, state.cursor, !line.flagged)); say(line.flagged ? "Fix mark cleared." : "Marked to fix."); }
+    }
+    else if (key === "n" && state.mode === "edit") {
+      const target = K.nextIndexToSync(project(), state.cursor, state.stage);
+      if (target >= 0) goToLine(target); else say("Every line is synced in this stage.");
+    }
+    else if (key === "home" && state.mode === "edit") goToLine(0);
+    else if (key === "end" && state.mode === "edit") goToLine(project().lines.length - 1);
     else if (key === "escape" && state.mode === "preview") backToEdit();
     else if (key === "escape" && state.focus != null) controller.dropFocus();
     else handled = false;

@@ -62,7 +62,9 @@
             <button type="button" data-stage="lines" aria-pressed="false">Lines</button>
             <button type="button" data-stage="words" aria-pressed="false">Words</button>
           </div>
+          <button type="button" class="chip" id="advanced" title="Edits for many lines at once (A)">Advanced</button>
           <button type="button" class="chip" id="preview" aria-pressed="false" title="Play your sync back (P)">Preview</button>
+          <button type="button" class="chip" id="shortcuts" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
           <button type="button" class="chip accent" id="save">Save to vault</button>
           <select class="chip" id="export" aria-label="Export">
             <option value="">Export…</option>
@@ -185,6 +187,17 @@
       <div id="line-dialog-body" tabindex="-1"></div>
     </dialog>
 
+    <!-- The Advanced tools (sync-studio/advanced-panel.js). -->
+    <dialog id="advanced-dialog" class="dialog advanced-dialog" aria-label="Advanced">
+      <div id="advanced-dialog-body" tabindex="-1"></div>
+    </dialog>
+
+    <!-- Every keyboard shortcut (? in the editor). -->
+    <dialog id="shortcuts-dialog" class="dialog shortcuts-dialog" aria-label="Keyboard shortcuts">
+      <div id="shortcuts-body"></div>
+      <div class="row"><button type="button" class="button primary" id="shortcuts-close">Done</button></div>
+    </dialog>
+
     <dialog id="leave-dialog" class="dialog">
       <h2>Keep your changes?</h2>
       <p class="muted">Keep leaves the song in Continue as it is now. Discard puts it back as it was when you opened it (or saved it to the vault).</p>
@@ -198,6 +211,7 @@
     <script src="lyrics-view/lyrics-shared.js"></script>
     <script src="sync-studio/sync-studio-shared.js"></script>
     <script src="sync-studio/line-editor.js"></script>
+    <script src="sync-studio/advanced-panel.js"></script>
     <script src="sync-studio/sync-studio.js"></script>
   </body>
 </html>

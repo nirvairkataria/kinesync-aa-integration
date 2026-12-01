@@ -142,14 +142,28 @@ test('the page runs the bundled app code and only its own scripts', () => {
     assert.ok(editor.includes(call), call);
   }
   assert.match(editor, /const apply = \(edit\) => history\.apply\(edit\);/, 'each edit is one undo step');
-  assert.match(view, /if \(!project\(\) \|\| leaveDialog\.open \|\| lineEditor\.isOpen\(\) \|\| typing\(event\.target\)\) return;/, 'typing in the editor never taps');
+  assert.match(view, /if \(!project\(\) \|\| leaveDialog\.open \|\| lineEditor\.isOpen\(\) \|\| advancedPanel\.isOpen\(\) \|\| shortcutsDialog\.open \|\| typing\(event\.target\)\) return;/, 'typing in the editor never taps');
   assert.match(view, /\$\("lines"\)\.addEventListener\("contextmenu"/, 'right-click a line to edit it');
-  // Picking several lines, as on the phone: duet, or copying timing from them.
-  assert.match(view, /K\.setDuet\(p, picked, action === "duet"\)/);
+  // Picking several lines, as on the phone: selecting them for Advanced, or copying timing from them.
+  assert.match(view, /else if \(action === "done-select"\) \{ selection = picked; stopPicking\(\); advancedPanel\.open\(\); \}/);
   assert.match(view, /K\.applyTimingFromLines\(p, picked, \{ includeSynced: include \}\)/);
   assert.match(view, /if \(picked\) pickLine\(Number\(picked\.dataset\.index\), event\.shiftKey\);/, 'Shift+click picks a run');
   assert.match(view, /if \(batch && !event\.ctrlKey && !event\.metaKey\) \{\s+if \(event\.key === "Escape"\)/, 'the tap keys wait while picking');
   assert.ok(page.includes('id="batch-pad"'));
+  // Everything from the phone's Sync Studio: Advanced (the app's own tools), commit nudges (main line or ad-libs),
+  // the Hear it offset with a timed stop that learns the player's delay, per-stage line menus, and the keys.
+  assert.ok(page.indexOf('src="sync-studio/advanced-panel.js"') > 0 && page.indexOf('src="sync-studio/advanced-panel.js"') < page.indexOf('src="sync-studio/sync-studio.js"'));
+  for (const id of ['advanced', 'advanced-dialog', 'advanced-dialog-body', 'shortcuts', 'shortcuts-dialog']) assert.ok(page.includes(`id="${id}"`), id);
+  const advanced = src('sync-studio/advanced-panel.js');
+  for (const call of ['A.editLyricsText', 'A.shiftLines', 'A.stretchTiming', 'A.findReplace', 'A.addBreaks', 'A.fixLastWords', 'A.checkSong',
+    'A.capitalizeLineStarts', 'A.removeTrailingPunctuation', 'A.joinSplitWords', 'A.splitSyllablesIn', 'A.combineLines', 'A.splitLineAt',
+    'A.spreadWordsEvenly', 'A.closeGaps', 'A.clearWordTiming', 'A.setAdLibs', 'A.deleteLines']) assert.ok(advanced.includes(call), call);
+  for (const call of ['K.snapWordEdge', 'K.hasAdLibsAround', 'K.shiftWordEdges', 'Word by word settings…', 'Remove splits in line', 'Remove splits in word']) assert.ok(editor.includes(call), call);
+  assert.doesNotMatch(editor, /Mark several lines as duet/, 'several lines at once are in Advanced');
+  assert.match(view, /const range = K\.hearRange\(settings, start, end\);/);
+  assert.match(view, /const learned = K\.learnHearEnd\(settings, player\.position\(\) - sentAt\);/);
+  for (const key of ['"a"', '"w"', '"l"', '"o"', '"b"', '"m"', '"n"', '"home"', '"end"']) assert.ok(view.includes(`key === ${key}`), key);
+  assert.match(view, /else if \(command && key === "s"\) saveToVault\(\);/);
 });
 
 test('the bridge opens Sync Studio, sends it playback, and takes only its own saves and exports', () => {

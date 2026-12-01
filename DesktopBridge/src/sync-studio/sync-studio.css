@@ -330,3 +330,41 @@ textarea { resize: vertical; min-height: 120px; line-height: 1.45; }
 .line-state.pick-mark { color: var(--accent); font-size: 1.1rem; }
 .batch-title { font-size: 1rem; text-align: center; }
 .batch-include { justify-content: center; }
+
+/* Adjust words: the head row, commit nudges (two halves on lines with ad-libs), and the Hear it offset. */
+.dialog-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dialog-head h2 { flex: 1; margin: 0; }
+.snap-row { display: flex; gap: 6px; }
+.chip.grow { flex: 1; height: 34px; }
+.chip.pressed, .button.pressed { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.chip.danger { background: rgba(255, 90, 110, 0.18); border-color: rgba(255, 90, 110, 0.4); color: #ff93a4; }
+.button.danger { color: #ff93a4; }
+.offset-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.offset-panel input[type="number"] { width: 90px; }
+.dialog-toast { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-strong); text-align: center; font-size: 0.9rem; }
+
+/* Advanced (advanced-panel.js). */
+.advanced-dialog { width: min(620px, 94vw); max-width: none; max-height: 88vh; }
+#advanced-dialog-body { display: flex; flex-direction: column; gap: 8px; outline: none; }
+.advanced-dialog .group { color: var(--muted); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin-top: 8px; }
+.selection-card { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.selection-card .spacer { flex: 1; }
+.advanced-dialog .result { color: var(--accent); font-size: 0.9rem; }
+.tool { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.tool.off { opacity: 0.45; }
+.tool > summary { cursor: pointer; list-style: none; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; }
+.tool > summary::-webkit-details-marker { display: none; }
+.tool-title { font-weight: 700; }
+.tool-body { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.tool-body .row { margin-top: 0; }
+.scroll-list { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+.list-item { display: flex; justify-content: space-between; gap: 10px; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; cursor: pointer; }
+.list-item:hover { background: var(--surface-strong); }
+.lyrics-text { width: 100%; min-height: 50vh; resize: vertical; font-family: var(--font-sans); font-size: 0.95rem; line-height: 1.5; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: rgba(3, 8, 15, 0.5); color: var(--text); }
+
+/* Keyboard shortcuts (?). */
+.shortcuts-dialog { width: min(620px, 94vw); max-width: none; max-height: 88vh; }
+.shortcuts-dialog .group { color: var(--muted); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin: 12px 0 4px; }
+.shortcuts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; align-items: baseline; }
+.shortcuts dd { margin: 0; color: var(--muted); font-size: 0.9rem; }
+kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-strong); font-family: var(--font-mono); font-size: 0.8rem; text-align: center; }

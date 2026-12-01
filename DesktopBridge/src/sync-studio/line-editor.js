@@ -8,9 +8,16 @@
  * project history; this file is only the desktop's dialog around them.
  *
  * sync-studio.js creates it with the session it edits:
- *   window.KineSyncStudioLineEditor.create({ K, history, controller, player, say, settings, updateSettings, escape, onPickLines })
+ *   window.KineSyncStudioLineEditor.create({ K, history, controller, player, say, settings, updateSettings, escape, onPickLines, hear })
  *
- * onPickLines(mode, index): pick several lines in the list ("duet" or "timing"), as the phone does.
+ * onPickLines(mode, index): pick several lines in the list ("timing"), as the phone does.
+ * hear(start, end): "Hear it", with the Hear it offset; true when no offset is on (a tip is shown).
+ *
+ * Keys in the dialog (when not typing): Adjust words: ← → word, Q / W start
+ * earlier / later, A / S end earlier / later (0.10 s, Shift 0.25 s), Z start
+ * to the previous word's end, X end to the next word's start (Shift: to the
+ * other kind, main line or ad-libs), Space Hear it, L link, V select several.
+ * Adjust timing: Q W A S and Space the same. Split syllables: ← → Enter.
  */
 (() => {
   const NUDGES = [-250, -100, 100, 250];
@@ -23,7 +30,9 @@
     return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
   };
 
-  function create({ K, history, controller, player, say, settings, updateSettings, escape, onPickLines = () => {} }) {
+  const HEAR_TIP = "Hear it can start or stop a little off against the sync. Adjust it with the ⚙ button next to Hear it.";
+
+  function create({ K, history, controller, player, say, settings, updateSettings, escape, onPickLines = () => {}, hear: hearRange = null }) {
     const dialog = document.getElementById("line-dialog");
     const body = document.getElementById("line-dialog-body");
     /** What is open: the view, the line, and the view's own place (picked word, syllable cursor). */
@@ -31,13 +40,25 @@
     /** "Words": link start and end, kept while the window is open (as on the phone). */
     let linked = false;
     let rangeTimer = 0;
+    /** A short message inside the dialog, gone after a few seconds. */
+    let toast = "";
+    let toastTimer = 0;
+    const showToast = (text) => {
+      clearTimeout(toastTimer);
+      toast = text;
+      render();
+      toastTimer = setTimeout(() => { toast = ""; render(); }, 3500);
+    };
+    /** The Hear it offset panel, opened with its button. */
+    let offsetOpen = false;
 
     const project = () => history.project();
     const row = () => (view ? project()?.lines[view.index] : null);
     const apply = (edit) => history.apply(edit);
 
-    /** "Hear it": play exactly a stretch of the song, then pause. */
+    /** "Hear it": play exactly a stretch of the song (with the Hear it offset), then pause. */
     const playRange = (start, end) => {
+      if (hearRange) { if (hearRange(start, end)) showToast(HEAR_TIP); return; }
       clearTimeout(rangeTimer);
       player.seek(start);
       player.play();
@@ -47,6 +68,48 @@
     const button = (action, label, { cls = "chip", disabled = false, title = "", data = "" } = {}) =>
       `<button type="button" class="${cls}" data-action="${action}" ${data} ${disabled ? "disabled" : ""} ${title ? `title="${escape(title)}"` : ""}>${label}</button>`;
     const item = (action, label, extra = "") => `<button type="button" class="menu-item${extra}" data-action="${action}">${label}</button>`;
+
+    /**
+     * The commit nudges under a word's time: one wide button, or for a main
+     * line with ad-libs (or an ad-lib) two halves, to the main line's words
+     * and to the ad-libs'.
+     */
+    const snapRow = (edge) => {
+      const index = view.index;
+      const units = selectedUnits();
+      const find = edge === "start" ? K.previousEnd : K.nextStart;
+      const can = (kind) => units.some((unit) => find(project(), index, unit, kind) != null);
+      const arrow = edge === "start" ? "←" : "→";
+      const keyHint = edge === "start" ? "Z" : "X";
+      if (K.hasAdLibsAround(project(), index)) {
+        const own = row().background ? "adlib" : "main";
+        const half = (kind) => button("snap", `${arrow} Commit to ${kind === "main" ? "Main" : "Ad-lib"}`, { cls: "chip grow", disabled: !can(kind),
+          data: `data-edge="${edge}" data-kind="${kind}"`, title: `${kind === own ? keyHint : `Shift+${keyHint}`}` });
+        return `<div class="snap-row">${half("main")}${half("adlib")}</div>`;
+      }
+      return `<div class="snap-row">${button("snap", `${arrow} Commit to ${edge === "start" ? "Previous" : "Next"}`, { cls: "chip grow", disabled: !can(undefined), data: `data-edge="${edge}"`, title: keyHint })}</div>`;
+    };
+    /** The picked words in Adjust words (one, or several with Select several). */
+    const selectedUnits = () => {
+      const line = row();
+      if (!line) return [];
+      const units = (view.units && view.units.length ? view.units : [view.unit ?? 0]).filter((i) => i < line.words.length);
+      return units.length ? units : [0];
+    };
+
+    /** Hear it, its offset button (with the offset when one is set), and the panel it opens. */
+    const hearRow = (action, disabled) => {
+      const s = settings();
+      const offset = s.hearOffsetEnabled && s.hearOffsetMs ? ` ${s.hearOffsetMs > 0 ? "+" : ""}${s.hearOffsetMs} ms` : "";
+      const panel = offsetOpen ? `<div class="offset-panel">
+          <label class="check"><input type="checkbox" id="hear-offset-on" ${s.hearOffsetEnabled ? "checked" : ""} /> Hear it offset</label>
+          ${s.hearOffsetEnabled ? `<label class="field">Moves by <input type="number" id="hear-offset-ms" step="10" min="-${K.HEAR_OFFSET_MAX_MS}" max="${K.HEAR_OFFSET_MAX_MS}" value="${s.hearOffsetMs}" /> ms</label>
+          <label class="check"><input type="checkbox" id="hear-end-auto" ${s.hearEndAuto ? "checked" : ""} /> Stop earlier by: Auto ${s.hearEndAuto ? (s.hearEndSamples ? `(${K.hearEndTrim(s)} ms learned from your last ${Math.min(s.hearEndSamples, K.HEAR_LEARN_WINDOW)} presses)` : "(learning…)") : ""}</label>
+          ${s.hearEndAuto ? (s.hearEndSamples ? button("relearn", "Relearn") : "") : `<label class="field">Stop earlier by <input type="number" id="hear-end-ms" step="10" min="0" max="${K.HEAR_OFFSET_MAX_MS}" value="${s.hearEndTrimMs}" /> ms</label>`}` : ""}
+          <p class="muted small">Press Hear it again to check. Moves by: negative plays from earlier, positive from later. Stop earlier by: for an end that runs on a little. Only Hear it changes, never the timing.</p>
+        </div>` : "";
+      return `${panel}<div class="row">${button(action, "▶ Hear it", { cls: "button", disabled, title: "Space" })}${button("offset", `⚙${offset}`, { cls: `button${offsetOpen ? " pressed" : ""}`, title: "Hear it offset" })}`;
+    };
 
     /** A time: nudges either side, and the time itself, which can be typed (like 1:23.45). */
     const timeField = (field, label, value) => `<div class="time-field">
@@ -62,25 +125,32 @@
 
     // ---- The views ----
 
-    const renderMenu = (line, index) => {
+    /**
+     * The line menu, for the stage it was opened in (as on the phone): Lines
+     * has text, duet, ad-lib, line timing and adding rows; Words has word
+     * timing, syllables, copying timing and redoing the words. "… settings…"
+     * shows the other stage's menu for the same line. Several lines at once
+     * (duet and more) are in Advanced.
+     */
+    const renderMenu = (line) => {
       const instrumental = Boolean(line.instrumental);
-      const stage = controller.getState().stage;
+      const lines = (view.menuStage || controller.getState().stage) === "lines";
       return `<h2>${title(line)}</h2>
         <div class="row-left">${button("shift", "Line −50 ms", { data: 'data-ms="-50"' })}${button("shift", "Line +50 ms", { data: 'data-ms="50"' })}</div>
         <div class="menu">
           ${item("edit-text", instrumental ? "Turn into a lyric line" : "Edit text")}
-          ${K.canBeDuet(line) ? item("duet", line.oppositeAligned ? "Back to the main singer" : "Duet: sung by the other singer") : ""}
-          ${K.canBeDuet(line) ? item("pick-duet", "Mark several lines as duet…") : ""}
+          ${lines && K.canBeDuet(line) ? item("duet", line.oppositeAligned ? "Back to the main singer" : "Duet: sung by the other singer") : ""}
           ${instrumental ? "" : item("adlib", line.background ? "Make it a main line" : "Make it an ad-lib (small, background)")}
-          ${stage === "lines" || instrumental || !line.words.length ? item("timing", "Adjust timing") : item("words", "Adjust words (timing, spelling)")}
-          ${!instrumental && line.words.length ? item("syllables", "Split syllables") : ""}
-          ${!instrumental && K.isLineWordSynced(line) ? item("similar-timing", "Apply timing to all similar lines") : ""}
+          ${lines || instrumental || !line.words.length ? item("timing", "Adjust timing") : item("words", "Adjust words (timing, spelling)")}
+          ${!lines && !instrumental && line.words.length ? item("syllables", "Split syllables") : ""}
+          ${!lines && !instrumental && K.isLineWordSynced(line) ? item("similar-timing", "Apply timing to all similar lines") : ""}
           ${!instrumental && !line.background && line.words.length > 1 ? item("pick-adlib", "Turn some words into an ad-lib") : ""}
-          ${item("add-line", "Add a line below")}
-          ${item("add-adlib", "Add an ad-lib below")}
-          ${item("add-instrumental", "Add an instrumental break below")}
+          ${lines ? item("add-line", "Add a line below") : ""}
+          ${lines ? item("add-adlib", "Add an ad-lib below") : ""}
+          ${lines ? item("add-instrumental", "Add an instrumental break below") : ""}
           ${line.flagged ? item("unflag", "Clear the fix mark") : ""}
-          ${instrumental ? "" : item("redo-words", "Redo this line's words")}
+          ${lines || instrumental ? "" : item("redo-words", "Redo this line's words")}
+          ${item("other-menu", lines ? "Word by word settings…" : "Line by line settings…")}
           ${item("delete", "Delete line", " danger")}
         </div>
         <div class="row">${button("close", "Done", { cls: "button primary" })}</div>`;
@@ -103,27 +173,48 @@
         ${timeField("line-start", "Starts", start)}
         ${line.instrumental ? "" : timeField("line-end", "Ends", end)}
         <p class="muted small">${wordSynced ? "This line is word-synced: a new start moves the whole line, keeping its word rhythm." : "Nudge a time, or type one (like 2:08.00) and press Enter."}</p>
-        <div class="row">${button("hear-line", "▶ Hear it", { cls: "button", disabled: start == null })}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>`;
+        ${hearRow("hear-line", start == null)}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>
+        ${toast ? `<p class="dialog-toast">${escape(toast)}</p>` : ""}`;
     };
 
     const renderWords = (line) => {
-      const picked = Math.min(view.unit ?? 0, line.words.length - 1);
+      const units = selectedUnits();
+      const several = Boolean(view.several);
+      const picked = units[0];
       const word = line.words[picked];
       const pills = K.wordGroups(line).map((group) => `<span class="word-pill">${line.words.slice(group.from, group.to + 1).map((entry, k) => {
         const i = group.from + k;
-        return `${k > 0 ? '<span class="sep">·</span>' : ""}<button type="button" class="pick${i === picked ? " picked" : ""}${entry.start == null ? " untimed" : ""}" data-action="pick-unit" data-unit="${i}">${escape(entry.text.trim())}</button>`;
+        return `${k > 0 ? '<span class="sep">·</span>' : ""}<button type="button" class="pick${units.includes(i) ? " picked" : ""}${entry.start == null ? " untimed" : ""}" data-action="pick-unit" data-unit="${i}">${escape(entry.text.trim())}</button>`;
       }).join("")}</span>`).join("");
-      return `<h2>Adjust words</h2>
+      const head = `<div class="dialog-head"><h2>Adjust words</h2>
+          ${button("several", several ? "Selecting several" : "Select several", { cls: `chip${several ? " pressed" : ""}`, title: "V" })}
+          <label class="check"><input type="checkbox" id="word-linked" ${linked ? "checked" : ""} /> Link (L)</label></div>`;
+      // Hear exactly the picked words: an open end runs to the next word's start, or the line's end.
+      const timed = units.filter((i) => line.words[i].start != null);
+      let body;
+      if (units.length > 1) {
+        const steps = NUDGES.map((ms) => ms);
+        body = linked
+          ? `<span class="time-label">${units.length} words selected: move them together (Q W)</span>
+             <div class="time-row">${steps.map((ms) => button("shift-words", `${nudgeLabel(ms)} s`, { data: `data-ms="${ms}"` })).join("")}</div>`
+          : ["start", "end"].map((edge) => `<span class="time-label">${units.length} words: ${edge === "start" ? "starts (Q W)" : "ends (A S)"}</span>
+             <div class="time-row">${steps.map((ms) => button("shift-edges", `${nudgeLabel(ms)} s`, { data: `data-edge="${edge}" data-ms="${ms}"` })).join("")}</div>
+             ${snapRow(edge)}`).join("");
+      } else {
+        body = `<div class="time-field">
+            <span class="time-label">Word</span>
+            <input type="text" id="word-text" class="wide" value="${escape(word.text.trim())}" aria-label="Word spelling" />
+          </div>
+          ${timeField("word-start", "Starts (Q W)", word.start)}
+          ${snapRow("start")}
+          ${timeField("word-end", "Ends (A S)", word.end)}
+          ${snapRow("end")}`;
+      }
+      return `${head}
         <div class="pills">${pills}</div>
-        <div class="time-field">
-          <span class="time-label">Word</span>
-          <input type="text" id="word-text" class="wide" value="${escape(word.text.trim())}" aria-label="Word spelling" />
-        </div>
-        ${timeField("word-start", "Starts", word.start)}
-        ${timeField("word-end", "Ends", word.end)}
-        <label class="check"><input type="checkbox" id="word-linked" ${linked ? "checked" : ""} /> Link start and end (the word keeps its length)</label>
-        <p class="muted small">Type a time (like 1:23.45) and press Enter. Fixing the spelling keeps the timing.</p>
-        <div class="row">${button("hear-word", "▶ Hear it", { cls: "button", disabled: word.start == null })}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>`;
+        ${body}
+        ${hearRow("hear-word", !timed.length)}${button("back", "Back", { cls: "button" })}${button("close", "Done", { cls: "button primary" })}</div>
+        ${toast ? `<p class="dialog-toast">${escape(toast)}</p>` : ""}`;
     };
 
     const renderSyllables = (line) => {
@@ -143,7 +234,9 @@
       }).join("");
       const letterHtml = letters.map((letter, k) => `${k > 0 ? `<span class="gap${splits.has(k) ? " split" : ""}${canSplit && at === k ? " caret" : ""}">${splits.has(k) ? "·" : ""}</span>` : ""}<button type="button" class="letter" data-action="caret" data-at="${Math.min(letters.length - 1, k + 1)}">${escape(letter)}</button>`).join("");
       const languages = K.SYLLABLE_LANGUAGES.map((entry) => `<option value="${escape(entry.id)}"${entry.id === settings().syllableLanguage ? " selected" : ""}>${escape(entry.label)}</option>`).join("");
-      return `<h2>Split syllables</h2>
+      const lineSplit = groups.some((entry) => entry.to > entry.from);
+      return `<div class="dialog-head"><h2>Split syllables</h2>
+          ${button("join-line", "Remove splits in line", { cls: "chip danger", disabled: !lineSplit })}</div>
         <div class="pills">${words}</div>
         <div class="letters">${letterHtml}</div>
         <div class="row-center">
@@ -151,7 +244,7 @@
           ${button("toggle-split", splits.has(at) ? "Remove split" : "Split here", { cls: "button primary", disabled: !canSplit, title: "Enter" })}
           ${button("caret-right", "›", { cls: "button", disabled: !canSplit, title: "Move right (→)" })}
         </div>
-        <div class="row-left">${button("join-word", `Remove all splits${group.to > group.from ? ` (${group.to - group.from})` : ""}`, { disabled: group.to === group.from })}</div>
+        <div class="row-left">${button("join-word", `Remove splits in word${group.to > group.from ? ` (${group.to - group.from})` : ""}`, { disabled: group.to === group.from })}</div>
         <p class="muted small">Click a letter (or use ← →) to put the cursor after it, then split. Each part is synced on its own and still exported as one word. A synced word keeps its time, shared between the parts.</p>
         <div class="row-left">
           <label class="field">Guess in <select id="syllable-guess-language">${languages}</select></label>
@@ -238,7 +331,9 @@
       if (name === "syllables") {
         const first = K.wordGroups(line).findIndex((group) => group.to > group.from || K.characters(line.words[group.from].text).length > 1);
         view = { name, index, group: Math.max(0, first), caret: 1 };
-      } else view = { name, index, unit: 0 };
+      } else view = { name, index, unit: 0, units: [0], several: false };
+      offsetOpen = false;
+      toast = "";
       if (!dialog.open) dialog.showModal();
       render();
       if (name === "text") document.getElementById("line-text")?.focus();
@@ -272,7 +367,7 @@
       if (field === "line-start") apply((p) => K.setLineTiming(p, index, { start: value }));
       else if (field === "line-end") apply((p) => K.setLineTiming(p, index, { end: value }));
       else {
-        const unit = view.unit ?? 0;
+        const unit = selectedUnits()[0];
         const word = line.words[unit];
         const edge = field === "word-start" ? "start" : "end";
         // Linked: a new start or end moves the whole word by the difference.
@@ -285,13 +380,13 @@
       if (!line) return null;
       if (field === "line-start") return K.rowStart(line);
       if (field === "line-end") return line.end ?? line.words.at(-1)?.end ?? null;
-      const word = line.words[view.unit ?? 0];
+      const word = line.words[selectedUnits()[0]];
       return field === "word-start" ? word.start : word.end;
     };
 
     const saveSpelling = (text) => {
       const line = row();
-      const unit = view?.unit ?? 0;
+      const unit = view ? selectedUnits()[0] : 0;
       const word = line?.words[unit];
       const clean = String(text || "").replace(/\s+/g, " ").trim();
       if (!word || !clean || clean === word.text.trim()) return;
@@ -325,7 +420,7 @@
       duet: () => apply((p) => K.setDuet(p, [view.index], !row().oppositeAligned)),
       adlib: () => apply((p) => K.setBackground(p, view.index, !row().background)),
       timing: () => show("timing"),
-      words: () => show("words", { unit: 0 }),
+      words: () => show("words", { unit: 0, units: [0], several: false }),
       syllables: () => open(view.index, "syllables"),
       "add-line": () => show("text", { insert: "line" }),
       "add-adlib": () => show("text", { insert: "adlib" }),
@@ -345,17 +440,50 @@
       },
       "hear-word": () => {
         const line = row();
-        const unit = view.unit ?? 0;
-        const word = line.words[unit];
-        if (word.start == null) return;
-        // An open end runs to the next word's start, or the line's end.
-        playRange(word.start, Math.max(word.start + 100, word.end ?? line.words[unit + 1]?.start ?? line.end ?? word.start + 1000));
+        const units = selectedUnits().filter((i) => line.words[i].start != null);
+        if (!units.length) return;
+        // Exactly the picked words: an open end runs to the next word's start, or the line's end.
+        const endOf = (i) => line.words[i].end ?? line.words[i + 1]?.start ?? line.end ?? line.words[i].start + 1000;
+        const start = Math.min(...units.map((i) => line.words[i].start));
+        playRange(start, Math.max(start + 100, ...units.map(endOf)));
       },
       "pick-unit": (target) => {
         // Picking another word saves a spelling still being typed.
         const input = document.getElementById("word-text");
         if (input) saveSpelling(input.value);
-        view.unit = Number(target.dataset.unit);
+        const i = Number(target.dataset.unit);
+        if (view.several) {
+          const units = selectedUnits();
+          view.units = units.includes(i) ? (units.length > 1 ? units.filter((x) => x !== i) : units) : [...units, i].sort((a, b) => a - b);
+        } else view.units = [i];
+        view.unit = view.units[0];
+        render();
+      },
+      several: () => {
+        view.several = !view.several;
+        if (!view.several) view.units = [selectedUnits()[0]];
+        render();
+      },
+      "shift-words": (target) => { const units = selectedUnits(); apply((p) => K.shiftWords(p, view.index, units, Number(target.dataset.ms))); },
+      "shift-edges": (target) => { const units = selectedUnits(); apply((p) => K.shiftWordEdges(p, view.index, units, Number(target.dataset.ms), target.dataset.edge)); },
+      snap: (target) => {
+        const index = view.index;
+        const units = selectedUnits();
+        const edge = target.dataset.edge;
+        const kind = target.dataset.kind || undefined;
+        apply((p) => units.reduce((next, unit) => K.snapWordEdge(next, index, unit, edge, kind), p));
+      },
+      offset: () => { offsetOpen = !offsetOpen; render(); },
+      relearn: () => updateSettings({ hearEndLearnedMs: 0, hearEndSamples: 0 }),
+      "other-menu": () => {
+        const current = view.menuStage || controller.getState().stage;
+        show("menu", { menuStage: current === "lines" ? "words" : "lines" });
+      },
+      "join-line": () => {
+        const index = view.index;
+        const groups = K.wordGroups(row()).filter((group) => group.to > group.from);
+        apply((p) => groups.slice().reverse().reduce((next, group) => K.joinWordGroup(next, index, group), p));
+        view.caret = 1;
         render();
       },
       "pick-group": (target) => {
@@ -379,7 +507,6 @@
         view.caret = 1;
         render();
       },
-      "pick-duet": () => { const index = view.index; close(); onPickLines("duet", index); },
       "pick-timing": () => { const index = view.index; close(); onPickLines("timing", index); },
       "pick-adlib": () => show("adlib-pick", { picked: K.bracketedUnits(row()) }),
       "pick-adlib-word": (target) => {
@@ -437,7 +564,15 @@
     });
     body.addEventListener("change", (event) => {
       const target = event.target;
-      if (target.id === "word-linked") linked = target.checked;
+      if (target.id === "word-linked") { linked = target.checked; render(); }
+      else if (target.id === "hear-offset-on") updateSettings({ hearOffsetEnabled: target.checked });
+      else if (target.id === "hear-end-auto") updateSettings({ hearEndAuto: target.checked });
+      else if (target.id === "hear-offset-ms" || target.id === "hear-end-ms") {
+        const max = K.HEAR_OFFSET_MAX_MS;
+        const value = Math.round(Number(target.value) || 0);
+        if (target.id === "hear-offset-ms") updateSettings({ hearOffsetMs: Math.max(-max, Math.min(max, value)) });
+        else updateSettings({ hearEndTrimMs: Math.max(0, Math.min(max, value)) });
+      }
       else if (target.id === "similar-include") { view.include = target.checked; render(); }
       else if (target.id === "syllable-guess-language") updateSettings({ syllableLanguage: target.value });
       else if (target.id === "word-text") saveSpelling(target.value);
@@ -451,14 +586,64 @@
       const target = event.target;
       if (event.key === "Enter" && target.id === "line-text") { event.preventDefault(); saveText(); return; }
       if (event.key === "Enter" && (target.id === "word-text" || target.classList?.contains("time-input"))) { event.preventDefault(); target.blur(); return; }
-      if (target.tagName === "INPUT" || target.tagName === "SELECT") return;
+      if ((target.tagName === "INPUT" && target.type !== "checkbox") || target.tagName === "SELECT") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       // The syllable cursor by keyboard.
       if (view?.name === "syllables") {
         if (event.key === "ArrowLeft") { event.preventDefault(); actions["caret-left"](); }
         else if (event.key === "ArrowRight") { event.preventDefault(); actions["caret-right"](); }
         else if (event.key === "Enter") { event.preventDefault(); actions["toggle-split"](); }
+        return;
+      }
+      if (view?.name === "words" || view?.name === "timing") {
+        const key = event.key.toLowerCase();
+        const step = event.shiftKey ? 250 : 100;
+        const words = view.name === "words";
+        const several = words && selectedUnits().length > 1;
+        const nudge = (edge, ms) => {
+          if (several) {
+            const units = selectedUnits();
+            if (linked) apply((p) => K.shiftWords(p, view.index, units, ms));
+            else apply((p) => K.shiftWordEdges(p, view.index, units, ms, edge));
+            return;
+          }
+          const field = words ? `word-${edge}` : `line-${edge}`;
+          const value = currentTime(field);
+          if (value != null) setTime(field, Math.max(0, value + ms));
+        };
+        const snap = (edge) => {
+          if (!words) return;
+          const own = row().background ? "adlib" : "main";
+          const kind = K.hasAdLibsAround(project(), view.index) ? (event.shiftKey ? (own === "main" ? "adlib" : "main") : own) : undefined;
+          const index = view.index;
+          const units = selectedUnits();
+          apply((p) => units.reduce((next, unit) => K.snapWordEdge(next, index, unit, edge, kind), p));
+        };
+        const handled = {
+          q: () => nudge("start", -step), w: () => nudge("start", step),
+          a: () => nudge("end", -step), s: () => nudge("end", step),
+          z: () => snap("start"), x: () => snap("end"),
+          " ": () => actions[words ? "hear-word" : "hear-line"](),
+          l: () => { if (words) { linked = !linked; render(); } },
+          v: () => { if (words) actions.several(); },
+          arrowleft: () => { if (words) moveWord(-1); },
+          arrowright: () => { if (words) moveWord(1); },
+        }[key];
+        if (handled) { event.preventDefault(); handled(); }
       }
     });
+    /** ← → in Adjust words: the word before or after (a spelling being typed is saved first). */
+    const moveWord = (by) => {
+      const line = row();
+      const input = document.getElementById("word-text");
+      if (input) saveSpelling(input.value);
+      const next = Math.max(0, Math.min(line.words.length - 1, selectedUnits()[0] + by));
+      view.units = [next];
+      view.unit = next;
+      view.several = false;
+      render();
+    };
+
     // Closing with Esc or a click outside: a spelling being typed is saved.
     dialog.addEventListener("close", () => { view = null; });
     dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
@@ -467,7 +652,7 @@
       if (input && view?.name === "words") saveSpelling(input.value);
     });
 
-    return { open, close, isOpen: () => dialog.open };
+    return { open, close, isOpen: () => dialog.open, refresh: render };
   }
 
   window.KineSyncStudioLineEditor = { create, formatTime };

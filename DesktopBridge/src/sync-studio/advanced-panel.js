@@ -1,0 +1,335 @@
+"use strict";
+
+/*
+ * Sync Studio's Advanced tools, as on the phone (the Advanced button there):
+ * quick edits across many lines. Every tool is the app's own pure function
+ * (lib/sync-studio/advanced.ts, window.KineSyncStudio.advanced), applied as
+ * one undo step; this file is only the desktop's dialog around them.
+ *
+ * sync-studio.js creates it:
+ *   window.KineSyncStudioAdvanced.create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump })
+ *
+ * selection(): the lines selected in the list for these tools (indices).
+ * onSelectLines(): close and pick lines in the list (Done comes back here).
+ * onJump(index): close and go to a line.
+ *
+ * Hindi / English script is the phone's only (it asks Gemini with the
+ * phone's key).
+ */
+(() => {
+  const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  /** m:ss.cc, as the phone shows and reads times. */
+  const clock = (ms) => {
+    const total = Math.max(0, ms) / 1000;
+    const minutes = Math.floor(total / 60);
+    return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
+  };
+
+  function create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump }) {
+    const A = K.advanced;
+    const dialog = document.getElementById("advanced-dialog");
+    const body = document.getElementById("advanced-dialog-body");
+    /** The open tool, the last result, and what is typed in the tools (kept across redraws). */
+    let tool = null;
+    let result = "";
+    const fields = { shift: "0.5", stretch: ["", "", "", ""], find: "", replace: "", matchCase: false, wholeWord: true, onlySelected: true,
+      breaks: "8", comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
+
+    const project = () => history.project();
+    const done = (message) => { result = message; render(); };
+    const apply = (edit) => history.apply(edit);
+    const button = (action, label, { cls = "button", disabled = false, data = "" } = {}) =>
+      `<button type="button" class="${cls}" data-action="${action}" ${data} ${disabled ? "disabled" : ""}>${label}</button>`;
+    const check = (id, label, checked) => `<label class="check"><input type="checkbox" data-field="${id}" ${checked ? "checked" : ""} /> ${escape(label)}</label>`;
+
+    const section = (id, title, hint, content, enabled = true) => `<details class="tool${enabled ? "" : " off"}" data-tool="${id}" ${tool === id && enabled ? "open" : ""}>
+      <summary><span class="tool-title">${escape(title)}</span><span class="muted small">${escape(hint)}</span></summary>
+      ${enabled ? `<div class="tool-body">${content}</div>` : ""}
+    </details>`;
+
+    const scope = () => { const picked = selection(); return picked.length ? picked : null; };
+
+    // ---- The tools' bodies ----
+
+    const unsplitBody = (current) => {
+      const words = A.splitWordsInSong(current);
+      if (!words.length) return '<p class="muted small">No words are split into syllables.</p>';
+      const word = fields.unsplitKey ? words.find((entry) => entry.key === fields.unsplitKey) : null;
+      if (!word) {
+        return `<p class="muted small">${plural(words.length, "word")} split into syllables. Click one.</p>
+          <div class="scroll-list">${words.map((entry) => `<button type="button" class="list-item" data-action="unsplit-word" data-key="${escape(entry.key)}">
+            <span>${escape(entry.shown)}</span><span class="muted small">${plural(entry.places.length, "line")} ›</span></button>`).join("")}</div>`;
+      }
+      const id = (place) => `${place.line}:${place.from}`;
+      const picked = word.places.filter((place) => !fields.unticked.has(id(place)));
+      return `${button("unsplit-back", "‹ All words", { cls: "chip" })}
+        <p class="muted small">“${escape(word.shown)}” is split in these lines. Untick the ones where the split should stay.</p>
+        <div class="scroll-list">${word.places.map((place) => `<label class="check"><input type="checkbox" data-place="${id(place)}" ${fields.unticked.has(id(place)) ? "" : "checked"} />
+          ${escape(K.lineText(current.lines[place.line]) || "")}</label>`).join("")}</div>
+        ${button("unsplit-apply", `Remove syllables${picked.length ? ` (${plural(picked.length, "line")})` : ""}`, { cls: "button primary", disabled: !picked.length })}`;
+    };
+
+    const splitBody = (current, index) => {
+      const line = index != null ? current.lines[index] : null;
+      if (!line || line.instrumental || line.words.length < 2) return '<p class="muted small">This line has nothing to split.</p>';
+      return `<p class="muted small">Click the word the new line starts with.</p>
+        <div class="pills">${line.words.map((word, i) => `<button type="button" class="pick${fields.splitWord === i ? " picked" : ""}" data-action="split-word" data-word="${i}" ${i === 0 ? "disabled" : ""}>${escape(word.text.trim())}</button>`).join("")}</div>
+        ${check("capitalize", "Capitalise the new line’s first word", fields.capitalize)}
+        ${button("split", "Split here", { cls: "button primary", disabled: fields.splitWord == null })}`;
+    };
+
+    const checkBody = (current) => {
+      const issues = A.checkSong(current);
+      if (!issues.length) return "<p>Nothing to look at: every line is synced and in order.</p>";
+      return `<p class="muted small">${issues.length} to look at. Click one to go to its line.</p>
+        <div class="scroll-list">${issues.slice(0, 80).map((issue) => `<button type="button" class="list-item" data-action="jump" data-index="${issue.index}">
+          <span>${escape(current.lines[issue.index] ? K.lineText(current.lines[issue.index]) || "♪" : "")}</span><span class="muted small">${escape(issue.message)}</span></button>`).join("")}</div>
+        ${issues.length > 80 ? `<p class="muted small">And ${issues.length - 80} more.</p>` : ""}`;
+    };
+
+    const timeInput = (i, label) => `<div class="time-row"><span class="time-label">${label}</span>
+      <input type="text" class="time-input" data-stretch="${i}" value="${escape(fields.stretch[i])}" placeholder="1:23.45" />
+      ${button("now", "Now", { cls: "chip", data: `data-stretch="${i}"` })}</div>`;
+
+    function render() {
+      if (!dialog.open) return;
+      const current = project();
+      if (!current) { close(); return; }
+      if (fields.editing != null) {
+        body.innerHTML = `<h2>Edit lyrics as text</h2>
+          <p class="muted small">A line per row. “(…)” is an ad-lib, “♪” an instrumental break. Unchanged lines keep their timing.</p>
+          <textarea id="advanced-text" class="lyrics-text" spellcheck="false">${escape(fields.editing)}</textarea>
+          <div class="row">${button("edit-cancel", "Cancel")}${button("edit-save", "Save lyrics", { cls: "button primary" })}</div>`;
+        return;
+      }
+      const picked = selection();
+      const sc = scope();
+      const scopeLabel = sc ? plural(sc.length, "selected line") : "the whole song";
+      const instant = A.instantLastWordLines(current, sc).length;
+      body.innerHTML = `<div class="dialog-head"><h2>Advanced</h2>${button("close", "Done (Esc)", { cls: "button primary" })}</div>
+        <div class="selection-card">
+          <span>${picked.length ? `☑ ${plural(picked.length, "line")} selected` : "☐ No lines selected"}</span>
+          <span class="spacer"></span>
+          ${picked.length ? button("clear-selection", "Clear", { cls: "chip" }) : ""}
+          ${button("select-lines", picked.length ? "Change" : "Select lines", { cls: "chip accent" })}
+        </div>
+        ${result ? `<p class="result">${escape(result)}</p>` : ""}
+        <p class="group">Whole song</p>
+        ${section("edit", "Edit lyrics as text", "Add, remove or change lines anywhere. Unchanged lines keep their timing.",
+          button("edit-open", "Open the lyrics", { cls: "button primary" }))}
+        ${section("shift", "Shift timing", `Move ${scopeLabel} earlier or later.`,
+          `<input type="text" class="wide" data-field="shift" value="${escape(fields.shift)}" placeholder="0.5 (seconds), 250ms" />
+           <div class="row">${button("shift-earlier", "← Earlier")}${button("shift-later", "Later →")}</div>`)}
+        ${section("stretch", "Stretch between two points", "When lyrics drift because the recording is a little faster or slower.",
+          `<p class="muted small">Play to a line and press Now to use its time. What is at the first time moves to the second.</p>
+           ${timeInput(0, "Point 1 is at")}${timeInput(1, "should be at")}${timeInput(2, "Point 2 is at")}${timeInput(3, "should be at")}
+           ${button("stretch", "Stretch", { cls: "button primary" })}`)}
+        ${section("find", "Find and replace", `In ${scopeLabel}. Timing stays.`,
+          `<input type="text" class="wide" data-field="find" value="${escape(fields.find)}" placeholder="Find" />
+           <input type="text" class="wide" data-field="replace" value="${escape(fields.replace)}" placeholder="Replace with" />
+           ${check("wholeWord", "Whole words only", fields.wholeWord)}${check("matchCase", "Match capitals", fields.matchCase)}
+           ${sc ? check("onlySelected", "Only the selected lines", fields.onlySelected) : ""}
+           ${button("replace", "Replace all", { cls: "button primary" })}`)}
+        ${section("breaks", "Add instrumental breaks", "Wherever lines are far apart and there is no break yet.",
+          `<div class="time-row"><span class="time-label">Gaps of at least</span><input type="text" data-field="breaks" value="${escape(fields.breaks)}" /> seconds</div>
+           ${button("breaks", "Add breaks", { cls: "button primary" })}`)}
+        ${section("lastwords", "Fix instant last words", `lrc.red syncs light a line's last word (or syllables) at once. Gives them a natural length from each line's own pace, in ${scopeLabel}.`,
+          `<p class="muted small">${instant ? `${plural(instant, "line")} with an instant last word.` : "No instant last words found."}</p>
+           ${button("lastwords", "Fix last words", { cls: "button primary", disabled: !instant })}`)}
+        ${section("check", "Check the song", "Overlapping lines, words out of order, very short or long words, unsynced lines.", checkBody(current))}
+        ${section("tidy", "Tidy capitals and punctuation", `In ${scopeLabel}. Timing stays.`,
+          `<div class="row">${button("capitalize", "Capitalise first words")}${button("punctuation", "Remove end , and .")}</div>`)}
+        ${section("unsplit", "Remove syllables from words", "Pick a word split into syllables, then the lines where it should be whole again.", unsplitBody(current))}
+        ${section("syllables", "Split syllables", `Guess syllables in ${scopeLabel} (the Syllables language). Words you split already stay.`,
+          button("syllables", "Split syllables", { cls: "button primary" }))}
+        <p class="group">Selected lines</p>
+        ${!sc ? '<p class="muted small">Select lines first (top of this window): click lines in the list, Shift+click to select every line up to it.</p>' : ""}
+        ${section("combine", "Combine into one line", "Every word keeps its timing.",
+          `<p class="muted small">The later lines’ first words lose their capital (not “I”).</p>
+           ${check("comma", "Add “,” where the lines meet", fields.comma)}${button("combine", "Combine", { cls: "button primary" })}`, picked.length >= 2)}
+        ${section("split", "Split a line at a word", "Select one line, then pick the word the new line starts with.", splitBody(current, picked[0]), picked.length === 1)}
+        ${section("spread", "Spread words over the line", "A first word sync for line-synced lines, by word length, to fine-tune after.",
+          button("spread", "Spread words", { cls: "button primary" }), Boolean(sc))}
+        ${section("gaps", "Close gaps", "Each line ends when the next one starts (not before a break).",
+          button("gaps", "Close gaps", { cls: "button primary" }), Boolean(sc))}
+        ${section("bulk", "More for selected lines", "Clear word timing, ad-libs, duet, delete.",
+          `${button("clear-words", "Clear word timing")}
+           <div class="row">${button("adlibs", "Make ad-libs")}${button("mains", "Make main lines")}</div>
+           <div class="row">${button("duet", "Duet: other singer", { disabled: !picked.some((i) => K.canBeDuet(current.lines[i])) })}${button("main-singer", "Main singer", { disabled: !picked.some((i) => K.canBeDuet(current.lines[i])) })}</div>
+           ${button("delete", "Delete lines", { cls: "button danger" })}`, Boolean(sc))}`;
+    }
+
+    // ---- What the buttons do ----
+
+    const actions = {
+      close,
+      "select-lines": () => { close(); onSelectLines(); },
+      "clear-selection": () => { setSelection([]); render(); },
+      "edit-open": () => { fields.editing = A.projectAsText(project()); render(); document.getElementById("advanced-text")?.focus(); },
+      "edit-cancel": () => { fields.editing = null; render(); },
+      "edit-save": () => {
+        const text = document.getElementById("advanced-text")?.value ?? "";
+        const out = A.editLyricsText(project(), text);
+        apply((p) => A.editLyricsText(p, text).project);
+        fields.editing = null;
+        setSelection([]);
+        done(`Lyrics updated: ${out.kept} kept, ${out.changed} changed, ${out.added} added, ${out.removed} removed.${out.changed ? " Changed lines with new words are marked to fix." : ""}`);
+      },
+      "shift-earlier": () => shiftBy(-1),
+      "shift-later": () => shiftBy(1),
+      now: (target) => { fields.stretch[Number(target.dataset.stretch)] = clock(player.position()); render(); },
+      stretch: () => {
+        const times = fields.stretch.map((value) => K.parseTimeInput(value));
+        if (times.some((value) => value == null)) { done("Fill in all four times (like 1:23.45)."); return; }
+        const out = A.stretchTiming(project(), ...times);
+        if (!out) { done("The second point must come after the first, before and after."); return; }
+        apply((p) => A.stretchTiming(p, ...times) ?? p);
+        done(`Stretched: ${fields.stretch[0]} → ${fields.stretch[1]}, ${fields.stretch[2]} → ${fields.stretch[3]}, everything between in proportion.`);
+      },
+      replace: () => {
+        const find = fields.find;
+        if (!find.trim()) return;
+        const run = (p) => A.findReplace(p, find, fields.replace, { matchCase: fields.matchCase, wholeWord: fields.wholeWord, indices: scope() && fields.onlySelected ? scope() : null });
+        const out = run(project());
+        if (!out.replaced) { done(`“${find}” was not found.`); return; }
+        apply((p) => run(p).project);
+        done(`Replaced ${plural(out.replaced, "time")} in ${plural(out.lines, "line")}.${out.retimed ? ` ${plural(out.retimed, "line")} got a different word count and ${out.retimed === 1 ? "is" : "are"} marked to fix.` : ""}`);
+      },
+      breaks: () => {
+        const gap = A.parseSignedTime(fields.breaks);
+        if (gap == null || gap < 3000) { done("At least 3 seconds (KineSync shows shorter gaps without a break)."); return; }
+        const out = A.addBreaks(project(), gap);
+        apply((p) => A.addBreaks(p, gap).project);
+        if (out.added) setSelection([]);
+        done(out.added ? `Added ${plural(out.added, "break")}.` : `No gaps of ${gap / 1000} s or more without a break.`);
+      },
+      lastwords: () => {
+        const sc = scope();
+        const out = A.fixLastWords(project(), sc);
+        apply((p) => A.fixLastWords(p, sc).project);
+        done(`Gave the last word of ${plural(out.fixed, "line")} a natural length. Undo takes it back.`);
+      },
+      jump: (target) => { close(); onJump(Number(target.dataset.index)); },
+      capitalize: () => {
+        const sc = scope();
+        const out = A.capitalizeLineStarts(project(), sc);
+        apply((p) => A.capitalizeLineStarts(p, sc).project);
+        done(out.changed ? `Capitalised ${plural(out.changed, "line")}.` : "Every line already starts with a capital.");
+      },
+      punctuation: () => {
+        const sc = scope();
+        const out = A.removeTrailingPunctuation(project(), sc);
+        apply((p) => A.removeTrailingPunctuation(p, sc).project);
+        done(out.changed ? `Removed the end comma or full stop from ${plural(out.changed, "line")}.` : "No lines end in a comma or full stop.");
+      },
+      "unsplit-word": (target) => { fields.unsplitKey = target.dataset.key; fields.unticked = new Set(); render(); },
+      "unsplit-back": () => { fields.unsplitKey = null; render(); },
+      "unsplit-apply": () => {
+        const word = A.splitWordsInSong(project()).find((entry) => entry.key === fields.unsplitKey);
+        if (!word) return;
+        const places = word.places.filter((place) => !fields.unticked.has(`${place.line}:${place.from}`));
+        apply((p) => A.joinSplitWords(p, places).project);
+        fields.unsplitKey = null;
+        done(`“${word.shown.replace(/·/g, "")}” is whole again in ${plural(places.length, "line")}. Timing kept.`);
+      },
+      syllables: () => {
+        const sc = scope();
+        const language = settings().syllableLanguage;
+        const out = A.splitSyllablesIn(project(), sc, language);
+        apply((p) => A.splitSyllablesIn(p, sc, language).project);
+        done(out.words ? `Split ${plural(out.words, "word")} into syllables.` : "No words to split.");
+      },
+      combine: () => {
+        const picked = selection();
+        const out = A.combineLines(project(), picked, { comma: fields.comma });
+        if (!out.combined) { done(out.reason); return; }
+        apply((p) => A.combineLines(p, picked, { comma: fields.comma }).project);
+        setSelection([]);
+        done(`Combined ${plural(out.combined, "line")} into one.`);
+      },
+      "split-word": (target) => { fields.splitWord = Number(target.dataset.word); render(); },
+      split: () => {
+        const index = selection()[0];
+        const word = fields.splitWord;
+        if (index == null || word == null) return;
+        apply((p) => A.splitLineAt(p, index, word, { capitalize: fields.capitalize }));
+        fields.splitWord = null;
+        setSelection([]);
+        done("Split into two lines. Timing kept.");
+      },
+      spread: () => {
+        const picked = selection();
+        const out = A.spreadWordsEvenly(project(), picked);
+        apply((p) => A.spreadWordsEvenly(p, picked).project);
+        done(`${out.spread ? `Spread the words of ${plural(out.spread, "line")}.` : "Nothing to spread."}${out.skipped ? ` ${plural(out.skipped, "line")} skipped: already word-synced or no start yet.` : ""}`);
+      },
+      gaps: () => {
+        const picked = selection();
+        const out = A.closeGaps(project(), picked);
+        apply((p) => A.closeGaps(p, picked).project);
+        done(out.closed ? `Closed the gap after ${plural(out.closed, "line")}.` : "No gaps to close.");
+      },
+      "clear-words": () => { const picked = selection(); apply((p) => A.clearWordTiming(p, picked)); done(`Cleared the word timing of ${plural(picked.length, "line")}. Sync them again in Words.`); },
+      adlibs: () => { const picked = selection(); apply((p) => A.setAdLibs(p, picked, true)); done(`${plural(picked.length, "line")} made ad-libs.`); },
+      mains: () => { const picked = selection(); apply((p) => A.setAdLibs(p, picked, false)); done(`${plural(picked.length, "line")} made main lines.`); },
+      duet: () => { const picked = selection(); apply((p) => K.setDuet(p, picked, true)); done("Marked as duet: the other singer."); },
+      "main-singer": () => { const picked = selection(); apply((p) => K.setDuet(p, picked, false)); done("Back to the main singer."); },
+      delete: () => {
+        const picked = selection();
+        if (!window.confirm(`Delete ${plural(picked.length, "line")}? Undo brings them back.`)) return;
+        apply((p) => A.deleteLines(p, picked));
+        setSelection([]);
+        done(`Deleted ${plural(picked.length, "line")}.`);
+      },
+    };
+    const shiftBy = (sign) => {
+      const amount = A.parseSignedTime(fields.shift);
+      if (amount == null || amount === 0) { done("Type how much to move, like 0.5 or 250ms."); return; }
+      const delta = sign * Math.abs(amount);
+      const sc = scope();
+      apply((p) => A.shiftLines(p, sc, delta));
+      done(`Moved ${sc ? plural(sc.length, "selected line") : "the whole song"} ${Math.abs(delta) / 1000} s ${delta < 0 ? "earlier" : "later"}.`);
+    };
+
+    body.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-action]");
+      if (!target || target.disabled) return;
+      actions[target.dataset.action]?.(target);
+    });
+    body.addEventListener("toggle", (event) => {
+      const details = event.target.closest?.("details[data-tool]");
+      if (!details) return;
+      if (details.open) tool = details.dataset.tool;
+      else if (tool === details.dataset.tool) tool = null;
+    }, true);
+    body.addEventListener("input", (event) => {
+      const target = event.target;
+      if (target.dataset.field && target.type !== "checkbox") fields[target.dataset.field] = target.value;
+      if (target.dataset.stretch != null && target.classList.contains("time-input")) fields.stretch[Number(target.dataset.stretch)] = target.value;
+    });
+    body.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target.type === "checkbox" && target.dataset.field) fields[target.dataset.field] = target.checked;
+      else if (target.type === "checkbox" && target.dataset.place) {
+        if (target.checked) fields.unticked.delete(target.dataset.place); else fields.unticked.add(target.dataset.place);
+        render();
+      }
+    });
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
+    dialog.addEventListener("cancel", (event) => {
+      // Esc in the text editor goes back to the tools first.
+      if (fields.editing != null) { event.preventDefault(); fields.editing = null; render(); }
+    });
+    history.subscribe(() => { if (dialog.open && fields.editing == null) render(); });
+
+    function open() {
+      result = "";
+      if (!dialog.open) dialog.showModal();
+      render();
+    }
+    function close() { if (dialog.open) dialog.close(); }
+    return { open, close, isOpen: () => dialog.open, refresh: render };
+  }
+
+  window.KineSyncStudioAdvanced = { create };
+})();

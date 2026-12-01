@@ -52279,14 +52279,14 @@
     const target = project.lines[index];
     const word = target?.words[unitIndex];
     if (!target || !word) return project;
-    const letters = characters(word.text);
-    if (at2 <= 0 || at2 >= letters.length) return project;
+    const letters2 = characters(word.text);
+    if (at2 <= 0 || at2 >= letters2.length) return project;
     const trailing = /\s*$/.exec(word.text)?.[0] ?? "";
     let middle = null;
-    if (word.start != null && word.end != null) middle = clampTime(word.start + (word.end - word.start) * at2 / letters.length);
-    const first = { text: letters.slice(0, at2).join(""), start: word.start, end: middle, joinNext: true };
+    if (word.start != null && word.end != null) middle = clampTime(word.start + (word.end - word.start) * at2 / letters2.length);
+    const first = { text: letters2.slice(0, at2).join(""), start: word.start, end: middle, joinNext: true };
     const second = {
-      text: letters.slice(at2).join("") + trailing,
+      text: letters2.slice(at2).join("") + trailing,
       start: middle,
       end: middle != null ? word.end : null,
       ...word.joinNext ? { joinNext: true } : {}
@@ -53523,6 +53523,36 @@
     };
   }
 
+  // lib/sync-studio/advanced.ts
+  var advanced_exports = {};
+  __export(advanced_exports, {
+    INSTANT_MS: () => INSTANT_MS,
+    addBreaks: () => addBreaks,
+    capitalizeLineStarts: () => capitalizeLineStarts,
+    checkSong: () => checkSong,
+    clearWordTiming: () => clearWordTiming,
+    closeGaps: () => closeGaps,
+    combineLines: () => combineLines,
+    deleteLines: () => deleteLines,
+    editLyricsText: () => editLyricsText,
+    findReplace: () => findReplace,
+    fixLastWords: () => fixLastWords,
+    instantLastWordLines: () => instantLastWordLines,
+    joinSplitWords: () => joinSplitWords,
+    parseSignedTime: () => parseSignedTime,
+    projectAsText: () => projectAsText,
+    removeTrailingPunctuation: () => removeTrailingPunctuation,
+    rowAsText: () => rowAsText,
+    rowEnd: () => rowEnd,
+    setAdLibs: () => setAdLibs,
+    shiftLines: () => shiftLines,
+    splitLineAt: () => splitLineAt,
+    splitSyllablesIn: () => splitSyllablesIn,
+    splitWordsInSong: () => splitWordsInSong,
+    spreadWordsEvenly: () => spreadWordsEvenly,
+    stretchTiming: () => stretchTiming
+  });
+
   // lib/sync-studio/syllables.ts
   var import_en_us = __toESM(require_en_us2());
 
@@ -53982,37 +54012,37 @@
   };
   var HYPHEN = /^[-\u2010]$/u;
   function guessBreaks(text, language = "en") {
-    const letters = characters(text);
+    const letters2 = characters(text);
     const isLetter = (unit) => SCRIPT[language].test(unit);
-    const lead = letters.findIndex(isLetter);
+    const lead = letters2.findIndex(isLetter);
     if (lead < 0) return [];
-    let end = letters.length;
-    while (end > lead && !isLetter(letters[end - 1])) end -= 1;
-    const core = letters.slice(lead, end);
-    if (!core.every((unit) => isLetter(unit) || /^['’\-\u2010]$/u.test(unit))) return [];
-    if (letters.slice(0, lead).some((unit) => new RegExp("\\p{L}", "u").test(unit)) || letters.slice(end).some((unit) => new RegExp("\\p{L}", "u").test(unit))) return [];
-    const pieceStarts = core.flatMap((unit, i) => i > 0 && HYPHEN.test(core[i - 1]) && i < core.length ? [i] : []);
+    let end = letters2.length;
+    while (end > lead && !isLetter(letters2[end - 1])) end -= 1;
+    const core2 = letters2.slice(lead, end);
+    if (!core2.every((unit) => isLetter(unit) || /^['’\-\u2010]$/u.test(unit))) return [];
+    if (letters2.slice(0, lead).some((unit) => new RegExp("\\p{L}", "u").test(unit)) || letters2.slice(end).some((unit) => new RegExp("\\p{L}", "u").test(unit))) return [];
+    const pieceStarts = core2.flatMap((unit, i) => i > 0 && HYPHEN.test(core2[i - 1]) && i < core2.length ? [i] : []);
     if (pieceStarts.length) {
-      const bounds = [0, ...pieceStarts, core.length];
+      const bounds = [0, ...pieceStarts, core2.length];
       const breaks2 = [];
       for (let k = 0; k < bounds.length - 1; k++) {
         if (k > 0) breaks2.push(bounds[k]);
-        const piece = core.slice(bounds[k], bounds[k + 1]).join("");
+        const piece = core2.slice(bounds[k], bounds[k + 1]).join("");
         breaks2.push(...guessBreaks(piece, language).map((at2) => at2 + bounds[k]));
       }
       return [...new Set(breaks2)].sort((x, y) => x - y).map((at2) => at2 + lead);
     }
     let breaks;
-    if (language === "hi") breaks = hindiBreaks(core.join(""));
-    else if (language === "pa") breaks = punjabiBreaks(core.join(""));
-    else if (language === "ko") breaks = core.map((_unit, i) => i).filter((i) => i > 0);
+    if (language === "hi") breaks = hindiBreaks(core2.join(""));
+    else if (language === "pa") breaks = punjabiBreaks(core2.join(""));
+    else if (language === "ko") breaks = core2.map((_unit, i) => i).filter((i) => i > 0);
     else if (language === "en") {
-      const word = /^[a-z]+/i.exec(core.join(""))?.[0] ?? "";
+      const word = /^[a-z]+/i.exec(core2.join(""))?.[0] ?? "";
       breaks = englishBreaks(word);
     } else {
-      const word = core.join("");
+      const word = core2.join("");
       const boundaries = /* @__PURE__ */ new Map();
-      core.reduce((offset, unit, i) => {
+      core2.reduce((offset, unit, i) => {
         boundaries.set(offset, i);
         return offset + unit.length;
       }, 0);
@@ -54045,6 +54075,452 @@
     return { project: next, words };
   }
 
+  // lib/sync-studio/advanced.ts
+  var round = (value) => Math.max(0, Math.round(value));
+  var sorted = (indices) => Array.from(new Set(indices)).sort((a, b) => a - b);
+  var isLyric = (row) => Boolean(row && !row.instrumental && row.words.length);
+  var lastWordEnd = (row) => row.words.at(-1)?.end ?? null;
+  var rowEnd = (row) => row.end ?? lastWordEnd(row);
+  function core(word) {
+    const match = /^(.*?)(\s*)$/s.exec(word.text);
+    return { text: match[1], space: match[2] };
+  }
+  var withCore = (word, text) => ({ ...word, text: text + core(word).space });
+  function nextLead(project, index) {
+    for (let i = index + 1; i < project.lines.length; i++) if (!project.lines[i].background) return i;
+    return -1;
+  }
+  var rowAsText = (row) => row.instrumental ? "\u266A" : row.background ? `(${lineText(row)})` : lineText(row);
+  var projectAsText = (project) => project.lines.map(rowAsText).join("\n");
+  function rowFromText(text) {
+    if (isInstrumentalText(text)) return newInstrumentalRow();
+    const parsed = parseAdLibText(text);
+    const words = splitWords(parsed.text);
+    return words.length ? newStudioLine(words, { background: parsed.background }) : null;
+  }
+  function editLyricsText(project, text) {
+    const before = project.lines;
+    const after = String(text || "").split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
+    const old = before.map(rowAsText);
+    const n = old.length;
+    const m = after.length;
+    const table = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i2 = n - 1; i2 >= 0; i2--) for (let j2 = m - 1; j2 >= 0; j2--) {
+      table[i2][j2] = old[i2] === after[j2] ? table[i2 + 1][j2 + 1] + 1 : Math.max(table[i2 + 1][j2], table[i2][j2 + 1]);
+    }
+    const lines = [];
+    let kept = 0, changed = 0, added = 0, removed = 0;
+    let pendingOld = [];
+    let pendingNew = [];
+    const flush = () => {
+      pendingNew.forEach((value, k) => {
+        const row = rowFromText(value);
+        if (!row) return;
+        const was = pendingOld[k];
+        if (was && !was.instrumental && !row.instrumental) {
+          const sameCount = was.words.length === row.words.length;
+          const words = sameCount ? row.words.map((word, w) => ({ ...word, start: was.words[w].start, end: was.words[w].end })) : row.words;
+          lines.push({
+            ...row,
+            id: was.id,
+            start: was.start,
+            end: was.end,
+            words,
+            oppositeAligned: was.oppositeAligned,
+            ...sameCount ? {} : { flagged: true }
+          });
+          changed++;
+        } else if (was && was.instrumental && row.instrumental) {
+          lines.push(was);
+          kept++;
+        } else {
+          lines.push(row);
+          added++;
+        }
+      });
+      removed += Math.max(0, pendingOld.length - pendingNew.length);
+      pendingOld = [];
+      pendingNew = [];
+    };
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && old[i] === after[j]) {
+        flush();
+        lines.push(before[i]);
+        kept++;
+        i++;
+        j++;
+      } else if (j < m && (i >= n || table[i][j + 1] >= table[i + 1][j])) {
+        pendingNew.push(after[j++]);
+      } else {
+        pendingOld.push(before[i++]);
+      }
+    }
+    flush();
+    return { project: withLines(project, lines), kept, changed, added, removed };
+  }
+  function parseSignedTime(text) {
+    const value = String(text || "").trim().replace(/\s+/g, "");
+    const sign = value.startsWith("-") || value.startsWith("\u2212") ? -1 : 1;
+    const body = value.replace(/^[+\-−]/, "");
+    if (!body) return null;
+    if (/^\d+(?:\.\d+)?ms$/i.test(body)) return sign * Math.round(Number(body.slice(0, -2)));
+    const clock = /^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/i.exec(body);
+    if (!clock) return null;
+    const ms = (Number(clock[1] || 0) * 60 + Number(clock[2])) * 1e3;
+    return Number.isFinite(ms) ? sign * Math.round(ms) : null;
+  }
+  function shiftLines(project, indices, deltaMs) {
+    const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
+    return targets.reduce((next, index) => shiftLine(next, index, deltaMs), project);
+  }
+  function stretchTiming(project, fromA, toA, fromB, toB) {
+    if (![fromA, toA, fromB, toB].every(Number.isFinite) || fromB <= fromA || toB <= toA) return null;
+    const ratio = (toB - toA) / (fromB - fromA);
+    const map = (t) => t == null ? null : round(t <= fromA ? t + (toA - fromA) : t >= fromB ? t + (toB - fromB) : toA + (t - fromA) * ratio);
+    return withLines(project, project.lines.map((row) => ({
+      ...row,
+      start: map(row.start),
+      end: map(row.end),
+      words: row.words.map((word) => ({ ...word, start: map(word.start), end: map(word.end) }))
+    })));
+  }
+  function closeGaps(project, indices) {
+    let closed = 0;
+    const lines = project.lines.slice();
+    for (const index of sorted(indices)) {
+      const row = lines[index];
+      if (!isLyric(row) || row.background) continue;
+      const next = nextLead(project, index);
+      const following = next >= 0 ? lines[next] : null;
+      if (!following || following.instrumental) continue;
+      const end = rowEnd(row);
+      const start = rowStart(following);
+      if (end == null || start == null || start <= end) continue;
+      lines[index] = { ...row, end: start };
+      closed++;
+    }
+    return { project: closed ? withLines(project, lines) : project, closed };
+  }
+  function addBreaks(project, minGapMs) {
+    const gap = Math.max(INSTRUMENTAL_GAP_MS, Math.round(minGapMs));
+    const lines = [];
+    let added = 0;
+    let lastLyricEnd = null;
+    for (const row of project.lines) {
+      if (!row.background) {
+        if (row.instrumental) lastLyricEnd = null;
+        else {
+          const start = rowStart(row);
+          if (lastLyricEnd != null && start != null && start - lastLyricEnd >= gap) {
+            lines.push(newInstrumentalRow({ start: lastLyricEnd }));
+            added++;
+          }
+          lastLyricEnd = rowEnd(row) ?? lastLyricEnd;
+        }
+      }
+      lines.push(row);
+    }
+    return { project: added ? withLines(project, lines) : project, added };
+  }
+  function spreadWordsEvenly(project, indices) {
+    let spread = 0, skipped = 0;
+    const lines = project.lines.slice();
+    for (const index of sorted(indices)) {
+      const row = lines[index];
+      if (!isLyric(row)) continue;
+      if (row.words.some((word) => word.start != null) || row.start == null) {
+        skipped++;
+        continue;
+      }
+      const next = nextLead(project, index);
+      const end = row.end ?? (next >= 0 ? rowStart(lines[next]) : null) ?? row.start + row.words.length * 450;
+      const total = Math.max(end - row.start, row.words.length * MIN_WORD_MS);
+      const weights = row.words.map((word) => Math.max(1, core(word).text.replace(/[^\p{L}\p{N}]/gu, "").length));
+      const sum = weights.reduce((a, b) => a + b, 0);
+      let at2 = row.start;
+      const words = row.words.map((word, w) => {
+        const length = w === row.words.length - 1 ? row.start + total - at2 : Math.max(MIN_WORD_MS, Math.round(total * weights[w] / sum));
+        const timed = { ...word, start: at2, end: at2 + length };
+        at2 += length;
+        return timed;
+      });
+      lines[index] = { ...row, words, end: row.start + total };
+      spread++;
+    }
+    return { project: spread ? withLines(project, lines) : project, spread, skipped };
+  }
+  var keepsCapital = (word) => /^I(?:['’](?:m|ll|d|ve|s))?\b/.test(word) || new RegExp("\\p{Lu}{2,}", "u").test(word) && word === word.toUpperCase();
+  function combineLines(project, indices, { comma = false } = {}) {
+    const picked = sorted(indices);
+    const rows = picked.map((index) => project.lines[index]);
+    if (picked.length < 2) return { project, combined: 0, reason: "Pick at least two lines." };
+    if (!rows.every(isLyric)) return { project, combined: 0, reason: "Breaks cannot be combined." };
+    if (new Set(rows.map((row) => row.background)).size > 1) return { project, combined: 0, reason: "Pick only main lines, or only ad-libs." };
+    const words = [];
+    rows.forEach((row, r) => {
+      const own2 = row.words.map((word) => ({ ...word }));
+      if (r > 0) {
+        const last = words[words.length - 1];
+        const { text } = core(last);
+        const withComma = comma && !/[,.!?;:…\-—]$/.test(text) ? `${text},` : text;
+        const { joinNext: _joined, ...rest } = last;
+        words[words.length - 1] = { ...rest, text: `${withComma} ` };
+        const first2 = core(own2[0]).text;
+        if (!keepsCapital(first2)) own2[0] = withCore(own2[0], first2.replace(new RegExp("\\p{Lu}", "u"), (letter) => letter.toLowerCase()));
+      }
+      words.push(...own2);
+    });
+    const first = rows[0];
+    const lastRow = rows[rows.length - 1];
+    const starts = rows.map((row) => row.start).filter((value) => value != null);
+    const merged = {
+      ...first,
+      words,
+      start: starts.length ? Math.min(...starts) : first.start,
+      end: rowEnd(lastRow) ?? first.end,
+      flagged: rows.some((row) => row.flagged) || void 0,
+      translatedText: rows.map((row) => row.translatedText).filter(Boolean).join(" ") || void 0
+    };
+    const drop = new Set(picked.slice(1));
+    const lines = project.lines.flatMap((row, i) => i === picked[0] ? [merged] : drop.has(i) ? [] : [row]);
+    return { project: withLines(project, lines), combined: picked.length, reason: "" };
+  }
+  function splitLineAt(project, index, wordIndex, { capitalize = true } = {}) {
+    const row = project.lines[index];
+    if (!isLyric(row) || wordIndex <= 0 || wordIndex >= row.words.length) return project;
+    const head = row.words.slice(0, wordIndex).map((word) => ({ ...word }));
+    const tail = row.words.slice(wordIndex).map((word) => ({ ...word }));
+    const { joinNext: _joined, ...last } = head[head.length - 1];
+    head[head.length - 1] = { ...last, text: last.text.trimEnd() };
+    if (capitalize) tail[0] = withCore(tail[0], core(tail[0]).text.replace(new RegExp("\\p{L}", "u"), (letter) => letter.toUpperCase()));
+    const tailStart = tail[0].start ?? null;
+    const firstPart = { ...row, words: head, end: lastWordEnd({ ...row, words: head }) ?? tailStart ?? null };
+    const secondPart = newStudioLine(tail, {
+      start: tailStart,
+      end: row.end,
+      background: row.background,
+      ...row.oppositeAligned ? { oppositeAligned: true } : {},
+      ...row.flagged ? { flagged: true } : {}
+    });
+    const lines = project.lines.slice();
+    lines.splice(index, 1, firstPart, secondPart);
+    return withLines(project, lines);
+  }
+  function deleteLines(project, indices) {
+    const drop = new Set(indices);
+    return drop.size ? withLines(project, project.lines.filter((_, i) => !drop.has(i))) : project;
+  }
+  function clearWordTiming(project, indices) {
+    return sorted(indices).reduce((next, index) => isLyric(next.lines[index]) ? clearLineWords(next, index) : next, project);
+  }
+  function setAdLibs(project, indices, adLib) {
+    return sorted(indices).reduce((next, index) => isLyric(next.lines[index]) ? setBackground(next, index, adLib) : next, project);
+  }
+  function splitSyllablesIn(project, indices, language) {
+    const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
+    let words = 0;
+    const out = targets.reduce((next, index) => {
+      const result = guessLineSyllables(next, index, language);
+      words += result.words;
+      return result.project;
+    }, project);
+    return { project: out, words };
+  }
+  var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  var isWordChar = (char) => Boolean(char && /[\p{L}\p{N}'’]/u.test(char));
+  function replaceIn(text, find, replace, matchCase, wholeWord) {
+    let count = 0;
+    const pattern = new RegExp(escapeRegExp(find), matchCase ? "g" : "gi");
+    const out = text.replace(pattern, (match, offset) => {
+      if (wholeWord && (isWordChar(text[offset - 1]) || isWordChar(text[offset + match.length]))) return match;
+      count++;
+      return replace;
+    });
+    return { text: out, count };
+  }
+  function findReplace(project, find, replace, { indices = null, matchCase = false, wholeWord = true } = {}) {
+    const needle = String(find || "");
+    if (!needle.trim()) return { project, replaced: 0, lines: 0, retimed: 0 };
+    const targets = new Set(indices ?? project.lines.map((_, i) => i));
+    let replaced = 0, changedLines = 0, retimed = 0;
+    const lines = project.lines.map((row, index) => {
+      if (!targets.has(index) || !isLyric(row)) return row;
+      if (!/\s/.test(needle)) {
+        let count = 0;
+        const words = row.words.map((word) => {
+          const result2 = replaceIn(core(word).text, needle, replace, matchCase, wholeWord);
+          count += result2.count;
+          return result2.count ? withCore(word, result2.text) : word;
+        }).filter((word) => word.text.trim());
+        if (!count || !words.length) return row;
+        replaced += count;
+        changedLines++;
+        return { ...row, words };
+      }
+      const result = replaceIn(lineText(row), needle, replace, matchCase, wholeWord);
+      if (!result.count) return row;
+      const fresh = splitWords(result.text);
+      if (!fresh.length) return row;
+      replaced += result.count;
+      changedLines++;
+      if (fresh.length === row.words.length) {
+        return { ...row, words: fresh.map((word, w) => ({ ...word, start: row.words[w].start, end: row.words[w].end })) };
+      }
+      if (row.words.some((word) => word.start != null)) retimed++;
+      return { ...row, words: fresh, flagged: row.words.some((word) => word.start != null) || row.flagged };
+    });
+    return { project: changedLines ? withLines(project, lines) : project, replaced, lines: changedLines, retimed };
+  }
+  function capitalizeLineStarts(project, indices = null) {
+    const targets = new Set(indices ?? project.lines.map((_, i) => i));
+    let changed = 0;
+    const lines = project.lines.map((row, index) => {
+      if (!targets.has(index) || !isLyric(row)) return row;
+      const first = core(row.words[0]).text;
+      const next = first.replace(new RegExp("\\p{L}", "u"), (letter) => letter.toUpperCase());
+      if (next === first) return row;
+      changed++;
+      return { ...row, words: [withCore(row.words[0], next), ...row.words.slice(1)] };
+    });
+    return { project: changed ? withLines(project, lines) : project, changed };
+  }
+  function removeTrailingPunctuation(project, indices = null) {
+    const targets = new Set(indices ?? project.lines.map((_, i) => i));
+    let changed = 0;
+    const lines = project.lines.map((row, index) => {
+      if (!targets.has(index) || !isLyric(row)) return row;
+      const lastIndex = row.words.length - 1;
+      const last = core(row.words[lastIndex]).text;
+      if (/\.\.\.$|…$/.test(last)) return row;
+      const next = last.replace(/[,.]+$/, "");
+      if (next === last || !next) return row;
+      changed++;
+      const words = row.words.slice();
+      words[lastIndex] = withCore(words[lastIndex], next);
+      return { ...row, words };
+    });
+    return { project: changed ? withLines(project, lines) : project, changed };
+  }
+  function checkSong(project) {
+    const issues = [];
+    let previous = null;
+    project.lines.forEach((row, index) => {
+      if (row.instrumental) {
+        previous = null;
+        return;
+      }
+      if (!row.words.length) return;
+      const start = rowStart(row);
+      if (start == null) {
+        issues.push({ index, kind: "unsynced", message: "Not synced yet." });
+        return;
+      }
+      if (!row.background && previous?.end != null && start < previous.end - 20) {
+        issues.push({ index, kind: "overlap", message: `Starts ${((previous.end - start) / 1e3).toFixed(2)} s before the line above ends.` });
+      }
+      row.words.forEach((word, w) => {
+        const label = `\u201C${core(word).text}\u201D`;
+        const before = row.words[w - 1];
+        if (word.start != null && before?.start != null && word.start < before.start) {
+          issues.push({ index, kind: "order", message: `${label} starts before the word before it.` });
+        }
+        if (word.start != null && word.end != null) {
+          if (word.end - word.start < MIN_WORD_MS) issues.push({ index, kind: "short", message: `${label} is very short (${word.end - word.start} ms).` });
+          else if (word.end - word.start > 6e3) issues.push({ index, kind: "long", message: `${label} lasts ${((word.end - word.start) / 1e3).toFixed(1)} s.` });
+        }
+      });
+      if (!row.background) previous = { index, end: rowEnd(row) };
+    });
+    return issues;
+  }
+  var INSTANT_MS = 120;
+  var NATURAL_MIN_MS = 180;
+  var NATURAL_MAX_MS = 1500;
+  var NEXT_LINE_GAP_MS = 50;
+  var FALLBACK_MS_PER_LETTER = 90;
+  var letters = (word) => Math.max(1, Array.from(word.text.replace(/[^\p{L}\p{N}]/gu, "")).length);
+  var median = (values) => {
+    if (!values.length) return null;
+    const list = values.slice().sort((a, b) => a - b);
+    const mid = Math.floor(list.length / 2);
+    return list.length % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2;
+  };
+  var paceOf = (words) => median(words.flatMap((word) => word.start != null && word.end != null && word.end - word.start >= INSTANT_MS ? [(word.end - word.start) / letters(word)] : []));
+  function instantRun(row) {
+    if (!isLyric(row)) return -1;
+    let from = -1;
+    for (let i = row.words.length - 1; i >= 0; i--) {
+      const word = row.words[i];
+      if (word.start == null || word.end == null || word.end - word.start >= INSTANT_MS) break;
+      from = i;
+    }
+    return from;
+  }
+  function instantLastWordLines(project, indices = null) {
+    return (indices ? sorted(indices) : project.lines.map((_, i) => i)).filter((i) => instantRun(project.lines[i]) >= 0);
+  }
+  function fixLastWords(project, indices = null) {
+    const songPace = paceOf(project.lines.flatMap((row) => row.words)) ?? FALLBACK_MS_PER_LETTER;
+    const lines = project.lines.slice();
+    let fixed = 0;
+    for (const index of instantLastWordLines(project, indices)) {
+      const row = lines[index];
+      const from = instantRun(row);
+      const pace = paceOf(row.words.slice(0, from)) ?? songPace;
+      let limit = Infinity;
+      for (let i = index + 1; i < lines.length; i++) {
+        if (!!lines[i].background !== !!row.background) continue;
+        const start = rowStart(lines[i]);
+        if (start != null) {
+          limit = start - NEXT_LINE_GAP_MS;
+          break;
+        }
+      }
+      const run = row.words.slice(from);
+      const wanted = run.map((word) => Math.min(NATURAL_MAX_MS, Math.max(NATURAL_MIN_MS, letters(word) * pace)));
+      const together = run.some((word, k) => k > 0 && word.start - run[k - 1].start < MIN_WORD_MS);
+      const first = run[0].start;
+      const room = Math.max(MIN_WORD_MS * run.length, limit - first);
+      const total = wanted.reduce((sum, value) => sum + value, 0);
+      const scale = together && total > room ? room / total : 1;
+      let cursor = first;
+      const words = row.words.slice();
+      run.forEach((word, k) => {
+        const start = together ? round(cursor) : word.start;
+        const nextStart2 = !together && k < run.length - 1 ? run[k + 1].start : limit;
+        const end2 = round(Math.max(start + MIN_WORD_MS, Math.min(start + wanted[k] * scale, nextStart2)));
+        words[from + k] = { ...word, start, end: end2 };
+        cursor = end2;
+      });
+      const end = words.at(-1).end;
+      lines[index] = { ...row, words, end: Math.max(end, row.end ?? end) };
+      fixed++;
+    }
+    return { project: fixed ? withLines(project, lines) : project, fixed };
+  }
+  var wordKey = (text) => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+  function splitWordsInSong(project) {
+    const found = /* @__PURE__ */ new Map();
+    project.lines.forEach((row, line2) => {
+      if (!isLyric(row)) return;
+      for (const group of wordGroups(row)) {
+        if (group.to === group.from) continue;
+        const units = row.words.slice(group.from, group.to + 1).map((word) => word.text.trim());
+        const key = wordKey(units.join(""));
+        if (!key) continue;
+        const entry = found.get(key) ?? { key, shown: units.map((unit) => unit.replace(/[^\p{L}\p{N}']/gu, "")).join("\xB7").toLocaleLowerCase(), places: [] };
+        entry.places.push({ line: line2, from: group.from, to: group.to });
+        found.set(key, entry);
+      }
+    });
+    return [...found.values()].sort((a, b) => b.places.length - a.places.length || a.shown.localeCompare(b.shown));
+  }
+  function joinSplitWords(project, places) {
+    const order = places.slice().sort((a, b) => b.line - a.line || b.from - a.from);
+    return { project: order.reduce((next, place) => joinWordGroup(next, place.line, place), project), joined: order.length };
+  }
+
   // lib/sync-studio/settings.ts
   var HEAR_OFFSET_MAX_MS = 1e3;
   var DEFAULT_SYNC_STUDIO_SETTINGS = { tapOffsetMs: 0, leadInMs: 1e3, wordMethod: "tap", autoRewind: true, syllableLanguage: "en", lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0, hearEndTrimMs: 0, hearEndAuto: true, hearEndLearnedMs: 0, hearEndSamples: 0 };
@@ -54064,6 +54540,23 @@
     settings.hearEndLearnedMs = Math.min(HEAR_OFFSET_MAX_MS, Math.max(0, Math.round(Number(settings.hearEndLearnedMs) || 0)));
     settings.hearEndSamples = Math.max(0, Math.floor(Number(settings.hearEndSamples) || 0));
     return settings;
+  }
+  var HEAR_MIN_MS = 50;
+  function hearRange(settings, startMs, endMs) {
+    const offset = settings.hearOffsetEnabled ? settings.hearOffsetMs : 0;
+    const trim = settings.hearOffsetEnabled ? hearEndTrim(settings) : 0;
+    const start = Math.max(0, startMs + offset);
+    return { start, end: Math.max(start + HEAR_MIN_MS, endMs + offset - trim) };
+  }
+  var hearEndTrim = (settings) => settings.hearEndAuto && settings.hearEndSamples > 0 ? settings.hearEndLearnedMs : settings.hearEndTrimMs;
+  var HEAR_LEARN_WINDOW = 8;
+  function learnHearEnd(settings, lateMs) {
+    if (!Number.isFinite(lateMs) || lateMs < -50 || lateMs > 1500) return null;
+    const sample = Math.max(0, lateMs);
+    const samples = settings.hearEndSamples + 1;
+    const weight = 1 / Math.min(samples, HEAR_LEARN_WINDOW);
+    const learned = settings.hearEndSamples ? settings.hearEndLearnedMs + (sample - settings.hearEndLearnedMs) * weight : sample;
+    return { hearEndLearnedMs: Math.min(HEAR_OFFSET_MAX_MS, Math.round(learned)), hearEndSamples: samples };
   }
 
   // lib/active-lyric-line.ts
@@ -54147,14 +54640,14 @@
     const enhanced = timing !== "line";
     const entries = [];
     let order = 0;
-    const sorted = [...lyrics || []].sort((a, b) => a.lineStartTime - b.lineStartTime);
-    sorted.forEach((line2, index) => {
+    const sorted2 = [...lyrics || []].sort((a, b) => a.lineStartTime - b.lineStartTime);
+    sorted2.forEach((line2, index) => {
       const syllables = line2.syllables || [];
       const text = voiceText(syllables, timing);
       if (text) {
         const end = Math.max(line2.lineEndTime || 0, lastEnd(syllables, line2.lineEndTime));
         entries.push({ time: line2.lineStartTime, order: order++, text: enhanced ? `${text} <${lrcTime(end)}>` : text });
-        const next = sorted[index + 1];
+        const next = sorted2[index + 1];
         if (!enhanced && (!next || next.lineStartTime - end >= CLEAR_GAP_MS)) entries.push({ time: end, order: order++, text: "" });
       }
       if (adLibs === "lines") {
@@ -54184,6 +54677,8 @@
   // scripts/desktop-sync-studio-entry.ts
   globalThis.KineSyncStudio = {
     ...engine_exports,
+    // The Advanced tools (lib/sync-studio/advanced.ts), as K.advanced.
+    advanced: advanced_exports,
     createStudioHistory,
     MAX_HISTORY,
     createStudioController,
@@ -54192,6 +54687,11 @@
     songMatches,
     DEFAULT_SYNC_STUDIO_SETTINGS,
     normalizeSyncStudioSettings,
+    HEAR_LEARN_WINDOW,
+    HEAR_OFFSET_MAX_MS,
+    hearEndTrim,
+    hearRange,
+    learnHearEnd,
     guessLineSyllables,
     guessSongSyllables,
     SYLLABLE_LANGUAGES,
