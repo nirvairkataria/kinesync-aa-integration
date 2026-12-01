@@ -52004,6 +52004,7 @@
     extractAdLibWords: () => extractAdLibWords,
     extractAdLibWordsInLines: () => extractAdLibWordsInLines,
     extractAllBracketed: () => extractAllBracketed,
+    hasAdLibsAround: () => hasAdLibsAround,
     insertInstrumentalAfter: () => insertInstrumentalAfter,
     insertLineAfter: () => insertLineAfter,
     isInstrumentalText: () => isInstrumentalText,
@@ -52998,17 +52999,32 @@
   var newStudioLine = line;
   var newInstrumentalRow = instrumentalRow;
   var parseAdLibText = parseAdLib;
-  function snapWordEdge(project, index, wordIndex, edge) {
+  function snapWordEdge(project, index, wordIndex, edge, kind) {
     const target = at(project, index);
     const word = target?.words[wordIndex];
     if (!target || !word) return project;
-    const time = edge === "start" ? previousEnd(project, index, wordIndex) : nextStart(project, index, wordIndex);
+    const time = edge === "start" ? previousEnd(project, index, wordIndex, kind) : nextStart(project, index, wordIndex, kind);
     if (time == null) return project;
     return setWordTiming(project, index, wordIndex, edge === "start" ? { start: time } : { end: time });
   }
-  function previousEnd(project, index, wordIndex) {
+  var kindOf = (row) => row.background ? "adlib" : "main";
+  function timedWordsOf(project, kind) {
+    return project.lines.flatMap((row) => !row.instrumental && kindOf(row) === kind ? row.words.flatMap((word) => word.start != null ? [{ start: word.start, end: word.end }] : []) : []);
+  }
+  function hasAdLibsAround(project, index) {
+    const row = at(project, index);
+    return Boolean(row && !row.instrumental && (row.background || project.lines[index + 1]?.background));
+  }
+  function previousEnd(project, index, wordIndex, kind) {
     const target = at(project, index);
     if (!target) return null;
+    if (kind && kind !== kindOf(target)) {
+      const start = target.words[wordIndex]?.start;
+      if (start == null) return null;
+      let best = null;
+      for (const word of timedWordsOf(project, kind)) if (word.start < start && (!best || word.start > best.start)) best = word;
+      return best?.end ?? null;
+    }
     if (wordIndex > 0) {
       const before = target.words[wordIndex - 1];
       return before.end ?? null;
@@ -53020,9 +53036,17 @@
     }
     return null;
   }
-  function nextStart(project, index, wordIndex) {
+  function nextStart(project, index, wordIndex, kind) {
     const target = at(project, index);
     if (!target) return null;
+    if (kind && kind !== kindOf(target)) {
+      const own2 = target.words[wordIndex];
+      const from = own2?.start ?? own2?.end;
+      if (from == null) return null;
+      let best = null;
+      for (const word of timedWordsOf(project, kind)) if (word.start > from && (best == null || word.start < best)) best = word.start;
+      return best;
+    }
     if (wordIndex < target.words.length - 1) return target.words[wordIndex + 1].start ?? null;
     for (let i = index + 1; i < project.lines.length; i++) {
       const row = project.lines[i];

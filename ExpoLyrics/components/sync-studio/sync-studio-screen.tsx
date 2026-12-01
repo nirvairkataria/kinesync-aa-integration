@@ -20,7 +20,7 @@ import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { applyScript, convertScript, scriptLines, type ScriptTarget } from '@/lib/sync-studio/script-convert';
 import {
   bracketedUnits, extractAdLibWords, extractAdLibWordsInLines, matchingAdLibWords, clearLineWords, deleteLine, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, lineAtTime, lineText,
-  canBeDuet, extractAllBracketed, joinWordGroup, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, snapWordEdge, previousEnd, nextStart, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
+  canBeDuet, extractAllBracketed, joinWordGroup, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, snapWordEdge, previousEnd, nextStart, hasAdLibsAround, type SnapKind, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -775,7 +775,7 @@ const WORD_FINE_NUDGE_MS = 100;
  * after it).
  */
 function TimeField({ label, value, onChange, snap }: { label: string; value: number | null; onChange: (value: number | null) => void;
-  snap?: { edge: 'start' | 'end'; onPress?: () => void } }) {
+  snap?: { edge: 'start' | 'end'; onPress?: () => void; halves?: { main?: () => void; adlib?: () => void } } }) {
   const [typing, setTyping] = useState<string | null>(null);
   const commit = () => {
     if (typing == null) return;
@@ -797,15 +797,21 @@ function TimeField({ label, value, onChange, snap }: { label: string; value: num
           </Pressable>}
       <NudgeChips value={value} steps={[WORD_FINE_NUDGE_MS, WORD_NUDGE_MS]} onChange={onChange} />
     </View>
-    {snap ? <SnapChip edge={snap.edge} onPress={snap.onPress} wide /> : null}
+    {snap?.halves ? <View style={styles.timeRow}>
+      <SnapChip edge={snap.edge} kind="main" onPress={snap.halves.main} style={styles.flex} wide />
+      <SnapChip edge={snap.edge} kind="adlib" onPress={snap.halves.adlib} style={styles.flex} wide />
+    </View> : snap ? <SnapChip edge={snap.edge} onPress={snap.onPress} wide /> : null}
   </View>;
 }
 
 /** ← Commit to Previous (←C when narrow): the start to where the word before ends. → Commit to Next (C→): the end to where the word after starts. Off with nothing to snap to. */
-function SnapChip({ edge, onPress, style, wide }: { edge: 'start' | 'end'; onPress?: () => void; style?: StyleProp<ViewStyle>; wide?: boolean }) {
+function SnapChip({ edge, onPress, style, wide, kind }: { edge: 'start' | 'end'; onPress?: () => void; style?: StyleProp<ViewStyle>; wide?: boolean;
+  /** Halves for lines with ad-libs: snap to the main lines' words or the ad-libs'. */
+  kind?: SnapKind }) {
+  const to = kind === 'main' ? 'Main' : kind === 'adlib' ? 'Ad-lib' : edge === 'start' ? 'Previous' : 'Next';
   return <Button style={[styles.chip, styles.nudgeChip, style, !onPress && styles.disabled]} disabled={!onPress} onPress={onPress}
-    accessibilityLabel={edge === 'start' ? 'Start where the word before ends' : 'End where the word after starts'}>
-    <Text style={styles.chipText}>{wide ? (edge === 'start' ? '← Commit to Previous' : '→ Commit to Next') : (edge === 'start' ? '←C' : 'C→')}</Text>
+    accessibilityLabel={`${edge === 'start' ? 'Start where the word before ends' : 'End where the word after starts'}${kind ? `, in the ${kind === 'main' ? 'main line' : 'ad-libs'}` : ''}`}>
+    <Text style={styles.chipText}>{wide ? `${edge === 'start' ? '←' : '→'} Commit to ${to}` : (edge === 'start' ? '←C' : 'C→')}</Text>
   </Button>;
 }
 
@@ -895,6 +901,18 @@ function WordTimingModal({ index, project, apply, onHear, settings, onSettings, 
   // Hear exactly the picked words: an open end runs to the next word's start, or the line's end.
   const endOf = (i: number) => row.words[i].end ?? row.words[i + 1]?.start ?? row.end ?? (row.words[i].start ?? 0) + 1000;
   const latest = picked.filter((i) => row.words[i].start != null).map(endOf).sort((a, b) => b - a)[0] ?? null;
+  /**
+   * The commit nudges for the picked word. A main line with ad-libs, or an
+   * ad-lib, gets two halves: to the main line's words and to the ad-libs'.
+   */
+  const snapFor = (edge: 'start' | 'end') => {
+    const target = edge === 'start' ? previousEnd : nextStart;
+    const press = (kind?: SnapKind) => target(project, index, wordIndex, kind) != null
+      ? () => apply((p) => snapWordEdge(p, index, wordIndex, edge, kind)) : undefined;
+    return hasAdLibsAround(project, index)
+      ? { edge, halves: { main: press('main'), adlib: press('adlib') } }
+      : { edge, onPress: press() };
+  };
   return <GestureModal visible transparent animationType="fade" onRequestClose={done}>
     <KeyboardAvoidingView style={[styles.backdrop, styles.backdropTop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} onPress={done} accessibilityLabel="Close" />
@@ -952,10 +970,10 @@ function WordTimingModal({ index, project, apply, onHear, settings, onSettings, 
           {/* Linked: a new start or end moves the whole word by the difference. */}
           <TimeField key={`${wordIndex}-start`} label="Starts" value={word.start} onChange={(start) => apply((p) => linked && start != null && word.start != null
             ? shiftWords(p, index, [wordIndex], start - word.start) : setWordTiming(p, index, wordIndex, { start }))}
-            snap={{ edge: 'start', onPress: previousEnd(project, index, wordIndex) != null ? () => apply((p) => snapWordEdge(p, index, wordIndex, 'start')) : undefined }} />
+            snap={snapFor('start')} />
           <TimeField key={`${wordIndex}-end`} label="Ends" value={word.end} onChange={(end) => apply((p) => linked && end != null && word.end != null
             ? shiftWords(p, index, [wordIndex], end - word.end) : setWordTiming(p, index, wordIndex, { end }))}
-            snap={{ edge: 'end', onPress: nextStart(project, index, wordIndex) != null ? () => apply((p) => snapWordEdge(p, index, wordIndex, 'end')) : undefined }} />
+            snap={snapFor('end')} />
         </> : null}
         {offsetOpen ? <HearOffsetPanel settings={settings} onSettings={onSettings} /> : null}
         <HearRow disabled={earliest == null} settings={settings} panelOpen={offsetOpen} onTogglePanel={() => setOffsetOpen((open) => !open)}

@@ -1183,19 +1183,47 @@ export const parseAdLibText = parseAdLib;
  * with main lines, ad-libs with ad-libs). Nothing happens without a time to
  * snap to.
  */
-export function snapWordEdge(project: StudioProject, index: number, wordIndex: number, edge: 'start' | 'end') {
+export function snapWordEdge(project: StudioProject, index: number, wordIndex: number, edge: 'start' | 'end', kind?: SnapKind) {
   const target = at(project, index);
   const word = target?.words[wordIndex];
   if (!target || !word) return project;
-  const time = edge === 'start' ? previousEnd(project, index, wordIndex) : nextStart(project, index, wordIndex);
+  const time = edge === 'start' ? previousEnd(project, index, wordIndex, kind) : nextStart(project, index, wordIndex, kind);
   if (time == null) return project;
   return setWordTiming(project, index, wordIndex, edge === 'start' ? { start: time } : { end: time });
 }
 
+/**
+ * Which words a commit nudge snaps to: the main lines' or the ad-libs'. The
+ * line's own kind snaps along the lines of that kind (as without `kind`).
+ * The other kind goes by time: to the end of its word that started last
+ * before this word starts, or to the start of its first word starting after.
+ */
+export type SnapKind = 'main' | 'adlib';
+const kindOf = (row: StudioLine): SnapKind => (row.background ? 'adlib' : 'main');
+
+/** Words of one kind, with times, anywhere in the song. */
+function timedWordsOf(project: StudioProject, kind: SnapKind) {
+  return project.lines.flatMap((row) => !row.instrumental && kindOf(row) === kind
+    ? row.words.flatMap((word) => word.start != null ? [{ start: word.start, end: word.end }] : []) : []);
+}
+
+/** A main line followed by ad-libs, or an ad-lib: where snapping to either kind makes sense. */
+export function hasAdLibsAround(project: StudioProject, index: number) {
+  const row = at(project, index);
+  return Boolean(row && !row.instrumental && (row.background || project.lines[index + 1]?.background));
+}
+
 /** The time a word's start would snap to (the end before it), or null. */
-export function previousEnd(project: StudioProject, index: number, wordIndex: number): number | null {
+export function previousEnd(project: StudioProject, index: number, wordIndex: number, kind?: SnapKind): number | null {
   const target = at(project, index);
   if (!target) return null;
+  if (kind && kind !== kindOf(target)) {
+    const start = target.words[wordIndex]?.start;
+    if (start == null) return null;
+    let best: { start: number; end: number | null } | null = null;
+    for (const word of timedWordsOf(project, kind)) if (word.start < start && (!best || word.start > best.start)) best = word;
+    return best?.end ?? null;
+  }
   if (wordIndex > 0) { const before = target.words[wordIndex - 1]; return before.end ?? null; }
   for (let i = index - 1; i >= 0; i--) {
     const row = project.lines[i];
@@ -1206,9 +1234,17 @@ export function previousEnd(project: StudioProject, index: number, wordIndex: nu
 }
 
 /** The time a word's end would snap to (the start after it), or null. */
-export function nextStart(project: StudioProject, index: number, wordIndex: number): number | null {
+export function nextStart(project: StudioProject, index: number, wordIndex: number, kind?: SnapKind): number | null {
   const target = at(project, index);
   if (!target) return null;
+  if (kind && kind !== kindOf(target)) {
+    const own = target.words[wordIndex];
+    const from = own?.start ?? own?.end;
+    if (from == null) return null;
+    let best: number | null = null;
+    for (const word of timedWordsOf(project, kind)) if (word.start > from && (best == null || word.start < best)) best = word.start;
+    return best;
+  }
   if (wordIndex < target.words.length - 1) return target.words[wordIndex + 1].start ?? null;
   for (let i = index + 1; i < project.lines.length; i++) {
     const row = project.lines[i];

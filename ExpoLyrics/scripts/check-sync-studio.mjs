@@ -732,6 +732,24 @@ await import('./check-sync-studio-session.mjs');
   assert.equal(S.previousEnd(project, 0, 0), null);
   const untimed = { ...project, lines: [project.lines[0], { ...project.lines[1], words: words([['three ', null, null], ['four', 2900, 3200]]) }] };
   assert.equal(S.snapWordEdge(untimed, 1, 1, 'start'), untimed, 'no time to snap to');
+  // Lines with ad-libs: the commit nudges can snap to the main line's words or the ad-libs', by time across the two.
+  const mixed = { ...project, lines: [
+    { id: 'm', background: false, start: 1000, end: 3000, words: words([['Bet ', 1000, 1400], ['you ', 1500, 1800], ['won', 2500, 3000]]) },
+    { id: 'x', background: true, start: 1900, end: 2300, words: words([['won', 1950, 2300]]) },
+    { id: 'n', background: false, start: 4000, end: 4500, words: words([['next', 4000, 4500]]) },
+  ] };
+  assert.equal(S.hasAdLibsAround(mixed, 0), true);
+  assert.equal(S.hasAdLibsAround(mixed, 1), true);
+  assert.equal(S.hasAdLibsAround(mixed, 2), false);
+  // The ad-lib "won": to the main line, start where "you" ended, end where "won" (main) starts.
+  assert.equal(S.previousEnd(mixed, 1, 0, 'main'), 1800);
+  assert.equal(S.nextStart(mixed, 1, 0, 'main'), 2500);
+  assert.deepEqual([S.snapWordEdge(mixed, 1, 0, 'start', 'main').lines[1].words[0].start, S.snapWordEdge(mixed, 1, 0, 'end', 'main').lines[1].words[0].end], [1800, 2500]);
+  // The main "won": to the ad-libs, start where the ad-lib ended; its own kind still snaps along the main line.
+  assert.equal(S.previousEnd(mixed, 0, 2, 'adlib'), 2300);
+  assert.equal(S.previousEnd(mixed, 0, 2, 'main'), 1800);
+  assert.equal(S.nextStart(mixed, 0, 1, 'adlib'), 1950);
+  assert.equal(S.nextStart(mixed, 0, 2, 'adlib'), null, 'no ad-lib after it');
 }
 
 // Ad-libs picked word by word: words alternating with the main words still make one ad-lib line.

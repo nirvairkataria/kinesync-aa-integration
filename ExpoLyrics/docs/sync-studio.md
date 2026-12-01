@@ -135,7 +135,11 @@ by 0.25 s or 0.10 s, or tap a time to type an exact one (1:23.45). The commit
 nudges under each time snap an edge to its neighbour: "← Commit to Previous"
 starts the word where the word or syllable before it ends, and "→ Commit to
 Next" ends it where the next one starts (for the
-line's first or last word, the line before or after). A spelling fix is saved on Enter, on
+line's first or last word, the line before or after). On a main line with ad-libs,
+or an ad-lib, each is split in two: "Commit to Main" and "Commit to Ad-lib".
+The line's own kind snaps as above. The other kind goes by time: the start
+goes to the end of that kind's word that started last before it, and the end
+to the start of that kind's first word after it. A spelling fix is saved on Enter, on
 leaving the field, or with Done. If the same line appears elsewhere, you are
 asked whether to fix it in all of them. "Select
 several" picks more than one word of the line to move them together. The link
