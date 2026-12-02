@@ -8,7 +8,7 @@ import { GestureModal } from '@/components/ui/gesture-modal';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import {
-  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, extendLastWords, extendLineEnds, findReplace, fixLastWords, INSTANT_MS, instantLastUnits, instantLastWordLines, joinSplitWords, splitWordsInSong,
+  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, extendLastWords, extendLineEnds, findReplace, fixLastWords, INSTANT_MS, instantLastUnits, instantLastWordLines, lastWordRoom, pushNextLine, joinSplitWords, splitWordsInSong,
   type SplitWordPlace,
   parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
   stretchTiming,
@@ -376,6 +376,8 @@ function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (sho
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
+/** End −0.10 / +0.10 in the last words' list. */
+const STEP_MS = 100;
 
 /** A number of milliseconds with − and +, typed or stepped. */
 function MsField({ label, value, step, min, max, onChange }: { label: string; value: number; step: number; min: number; max: number; onChange: (value: number) => void }) {
@@ -412,6 +414,19 @@ function LastWordsTool({ project, scope, apply, done, onHear }: {
   const [listing, setListing] = useState<number[] | null>(null);
   const found = instantLastWordLines(project, scope, threshold);
   const none = !found.length;
+  /**
+   * End +0.10 on one word. With no room left before the next line, ask:
+   * start the next line later to make room, or let this word run over it.
+   */
+  const longer = (index: number) => {
+    const room = lastWordRoom(project, index);
+    if (room >= STEP_MS) { apply((p) => extendLastWords(p, [index], STEP_MS).project); return; }
+    Alert.alert('The next line starts right after this word',
+      'Make room by starting the next line later, or let this word run over the next line (both are lit for a moment).',
+      [{ text: 'Cancel', style: 'cancel' },
+        { text: 'Let it overlap', onPress: () => apply((p) => extendLastWords(p, [index], STEP_MS, { overlap: true }).project) },
+        { text: 'Move the next line later', onPress: () => apply((p) => extendLastWords(pushNextLine(p, index, STEP_MS - room), [index], STEP_MS).project) }]);
+  };
   return <View style={styles.stack}>
     <MsField label="Last words shorter than" value={threshold} step={50} min={50} max={2000} onChange={setThreshold} />
     <Text style={styles.hint}>{found.length ? `${plural(found.length, 'line')} found.` : 'None found. Raise the threshold to find more.'}</Text>
@@ -454,12 +469,10 @@ function LastWordsTool({ project, scope, apply, done, onHear }: {
         <View style={styles.row}>
           <Button style={styles.chip} onPress={() => onHear(start, Math.max(start + 100, end))} accessibilityLabel={`Hear ${word}`}>
             <Text style={styles.chipText}>▶ Hear it</Text></Button>
-          <Button style={styles.chip} onPress={() => apply((p) => setWordTiming(p, index, units.to, { end: Math.max(start + 60, end - 100) }))}>
+          <Button style={styles.chip} onPress={() => apply((p) => setWordTiming(p, index, units.to, { end: Math.max(start + 60, end - STEP_MS) }))}>
             <Text style={styles.chipText}>End −0.10</Text></Button>
-          <Button style={styles.chip} onPress={() => apply((p) => extendLastWords(p, [index], 100).project)}>
+          <Button style={styles.chip} onPress={() => longer(index)}>
             <Text style={styles.chipText}>End +0.10</Text></Button>
-          <Button style={styles.chip} onPress={() => apply((p) => fixLastWords(p, [index], Number.MAX_SAFE_INTEGER).project)}>
-            <Text style={styles.chipText}>Natural</Text></Button>
         </View>
       </View>;
     }) : null}

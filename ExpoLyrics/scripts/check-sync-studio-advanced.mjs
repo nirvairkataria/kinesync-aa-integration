@@ -216,6 +216,14 @@ const song = project([
   assert.deepEqual([held.project.lines[0].end, held.project.lines[1].end], [2350, 4800]);
   assert.deepEqual(times(held.project.lines[0]), times(tagged.lines[0]));
   assert.equal(A.extendLineEnds(tagged, [1], 5000).project.lines[1].end, 5000, 'up to where the next line starts');
+  // Out of room before the next line: let it overlap, or start the next line later.
+  assert.equal(A.lastWordRoom(tagged, 1), 4950 - 4300);
+  assert.equal(A.lastWordRoom(tagged, 2), Infinity, 'nothing after the last line');
+  assert.deepEqual(times(A.extendLastWords(tagged, [1], 2000, { overlap: true }).project.lines[1]).at(-1), ['gone', 3600, 6300]);
+  const pushed = A.pushNextLine(tagged, 1, 300);
+  assert.deepEqual(times(pushed.lines[2])[0], ['Next', 5300, 5400], 'its first word starts later, its end stays');
+  assert.equal(pushed.lines[2].start, 5300);
+  assert.equal(A.lastWordRoom(pushed, 1), 5250 - 4300);
 }
 
 // Remove syllables from words: every split word, the lines it is split in, and joining only the picked places.

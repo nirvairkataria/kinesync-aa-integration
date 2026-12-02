@@ -5,7 +5,7 @@
  * top stay thin. Word timings are kept wherever the words themselves are.
  */
 import {
-  clearLineWords, INSTRUMENTAL_GAP_MS, joinWordGroup, wordGroups, isInstrumentalText, lineText, MIN_WORD_MS, newInstrumentalRow, newStudioLine,
+  clearLineWords, INSTRUMENTAL_GAP_MS, joinWordGroup, nudgeFirstWord, wordGroups, isInstrumentalText, lineText, MIN_WORD_MS, newInstrumentalRow, newStudioLine,
   parseAdLibText, rowStart, setBackground, shiftLine, splitWords, withLines,
   type StudioLine, type StudioProject, type StudioWord,
 } from '@/lib/sync-studio/engine';
@@ -514,7 +514,7 @@ function nextLineLimit(lines: StudioLine[], index: number, gap = NEXT_LINE_GAP_M
  * tool found), keeping it before the next line starts. The line's end moves
  * along when the word now ends after it.
  */
-export function extendLastWords(project: StudioProject, indices: number[], ms: number) {
+export function extendLastWords(project: StudioProject, indices: number[], ms: number, { overlap = false }: { overlap?: boolean } = {}) {
   const lines = project.lines.slice();
   let changed = 0;
   for (const index of sorted(indices)) {
@@ -524,7 +524,8 @@ export function extendLastWords(project: StudioProject, indices: number[], ms: n
     const word = row.words[last];
     if (word.start == null) continue;
     const from = word.end ?? word.start;
-    const end = round(Math.max(word.start + MIN_WORD_MS, Math.min(from + ms, nextLineLimit(lines, index))));
+    // With `overlap`, the word may run on over the next line (a held note).
+    const end = round(Math.max(word.start + MIN_WORD_MS, Math.min(from + ms, overlap ? Infinity : nextLineLimit(lines, index))));
     if (end === word.end) continue;
     const words = row.words.slice();
     words[last] = { ...word, end };
@@ -532,6 +533,33 @@ export function extendLastWords(project: StudioProject, indices: number[], ms: n
     changed++;
   }
   return { project: changed ? withLines(project, lines) : project, changed };
+}
+
+/** How much later this line's last word can end before it reaches the next line of its kind (Infinity with none after it). */
+export function lastWordRoom(project: StudioProject, index: number) {
+  const row = project.lines[index];
+  const word = row && isLyric(row) ? row.words.at(-1) : undefined;
+  if (!word || word.start == null) return 0;
+  return Math.max(0, nextLineLimit(project.lines, index) - (word.end ?? word.start));
+}
+
+/**
+ * Start the next line of this line's kind `ms` later, to make room for this
+ * line's last word: its first word's start moves (its end stays, so it is
+ * never shorter than MIN_WORD_MS), or its start when it has no word timing.
+ */
+export function pushNextLine(project: StudioProject, index: number, ms: number) {
+  const row = project.lines[index];
+  if (!row) return project;
+  for (let i = index + 1; i < project.lines.length; i++) {
+    const next = project.lines[i];
+    if (!!next.background !== !!row.background || rowStart(next) == null) continue;
+    if (next.words[0]?.start != null) return nudgeFirstWord(project, i, ms);
+    const lines = project.lines.slice();
+    lines[i] = { ...next, start: round((next.start ?? 0) + ms) };
+    return withLines(project, lines);
+  }
+  return project;
 }
 
 /**

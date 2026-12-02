@@ -246,9 +246,11 @@ on the selection when there is one. Undo takes any of them back.
   after another), "Lengthen all last words" (a set amount more on each last
   word's end, never into the next line) or "Lengthen all lines" (a set amount
   more on each line's end, up to the next line's start, the words staying).
-  "Hear and adjust each" lists them, each with Hear it, its end 0.10 s
-  shorter or longer, and Natural. A line stays in the list while you adjust
-  it. Starts and the rest of the line stay. On the selection, or the whole
+  "Hear and adjust each" lists them, each with Hear it and its end 0.10 s
+  shorter or longer. A line stays in the list while you adjust it. When the
+  word already ends just before the next line, End +0.10 asks whether to
+  start the next line later (its first word's start moves, to make room) or
+  let the word run over the next line (both are lit for a moment). Starts and the rest of the line stay. On the selection, or the whole
   song.
 - Check the song: overlapping lines, words out of order, very short or very
   long words and unsynced lines. Tapping one goes to its line.

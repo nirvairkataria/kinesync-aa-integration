@@ -34,7 +34,7 @@
     let tool = null;
     let result = "";
     const fields = { shift: "0.5", stretch: ["", "", "", ""], find: "", replace: "", matchCase: false, wholeWord: true, onlySelected: true,
-      breaks: "8", threshold: "350", wordMore: "200", lineMore: "500", listing: null, comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
+      breaks: "8", threshold: "350", wordMore: "200", lineMore: "500", listing: null, asking: null, comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
 
     const project = () => history.project();
     const done = (message) => { result = message; render(); };
@@ -114,8 +114,11 @@
           <span class="muted small">${clock(start)} → ${clock(end)} (${seconds(end - start)})</span>
           <div class="row-left">${button("lw-hear", "▶ Hear it", { cls: "chip", data: `data-index="${index}"` })}
             ${button("lw-shorter", "End −0.10", { cls: "chip", data: `data-index="${index}"` })}
-            ${button("lw-longer", "End +0.10", { cls: "chip", data: `data-index="${index}"` })}
-            ${button("lw-natural", "Natural", { cls: "chip", data: `data-index="${index}"` })}</div></div>`;
+            ${button("lw-longer", "End +0.10", { cls: "chip", data: `data-index="${index}"` })}</div>
+          ${fields.asking === index ? `<p class="muted small">The next line starts right after this word. Make room by starting the next line later, or let this word run over it (both are lit for a moment).</p>
+            <div class="row-left">${button("lw-push", "Move the next line later", { cls: "chip accent", data: `data-index="${index}"` })}
+              ${button("lw-overlap", "Let it overlap", { cls: "chip", data: `data-index="${index}"` })}
+              ${button("lw-ask-cancel", "Cancel", { cls: "chip" })}</div>` : ""}</div>`;
       }).join("") : "";
       return `${msField("threshold", "Last words shorter than")}
         <p class="muted small">${found.length ? `${plural(found.length, "line")} found.` : "None found. Raise the threshold to find more."}</p>
@@ -284,8 +287,21 @@
         const end = row.words[units.to].end ?? start;
         apply((p) => K.setWordTiming(p, index, units.to, { end: Math.max(start + 60, end - 100) }));
       },
-      "lw-longer": (target) => { const index = Number(target.dataset.index); apply((p) => A.extendLastWords(p, [index], 100).project); },
-      "lw-natural": (target) => { const index = Number(target.dataset.index); apply((p) => A.fixLastWords(p, [index], Number.MAX_SAFE_INTEGER).project); },
+      // End +0.10 on one word; with no room left before the next line, ask (under it) what to do.
+      "lw-longer": (target) => {
+        const index = Number(target.dataset.index);
+        if (A.lastWordRoom(project(), index) >= 100) { fields.asking = null; apply((p) => A.extendLastWords(p, [index], 100).project); return; }
+        fields.asking = index;
+        render();
+      },
+      "lw-push": (target) => {
+        const index = Number(target.dataset.index);
+        const room = A.lastWordRoom(project(), index);
+        fields.asking = null;
+        apply((p) => A.extendLastWords(A.pushNextLine(p, index, 100 - room), [index], 100).project);
+      },
+      "lw-overlap": (target) => { const index = Number(target.dataset.index); fields.asking = null; apply((p) => A.extendLastWords(p, [index], 100, { overlap: true }).project); },
+      "lw-ask-cancel": () => { fields.asking = null; render(); },
       jump: (target) => { close(); onJump(Number(target.dataset.index)); },
       capitalize: () => {
         const sc = scope();

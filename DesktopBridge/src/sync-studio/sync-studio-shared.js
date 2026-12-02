@@ -53542,8 +53542,10 @@
     instantLastUnits: () => instantLastUnits,
     instantLastWordLines: () => instantLastWordLines,
     joinSplitWords: () => joinSplitWords,
+    lastWordRoom: () => lastWordRoom,
     parseSignedTime: () => parseSignedTime,
     projectAsText: () => projectAsText,
+    pushNextLine: () => pushNextLine,
     removeTrailingPunctuation: () => removeTrailingPunctuation,
     rowAsText: () => rowAsText,
     rowEnd: () => rowEnd,
@@ -54477,7 +54479,7 @@
     }
     return Infinity;
   }
-  function extendLastWords(project, indices, ms) {
+  function extendLastWords(project, indices, ms, { overlap = false } = {}) {
     const lines = project.lines.slice();
     let changed = 0;
     for (const index of sorted(indices)) {
@@ -54487,7 +54489,7 @@
       const word = row.words[last];
       if (word.start == null) continue;
       const from = word.end ?? word.start;
-      const end = round(Math.max(word.start + MIN_WORD_MS, Math.min(from + ms, nextLineLimit(lines, index))));
+      const end = round(Math.max(word.start + MIN_WORD_MS, Math.min(from + ms, overlap ? Infinity : nextLineLimit(lines, index))));
       if (end === word.end) continue;
       const words = row.words.slice();
       words[last] = { ...word, end };
@@ -54495,6 +54497,25 @@
       changed++;
     }
     return { project: changed ? withLines(project, lines) : project, changed };
+  }
+  function lastWordRoom(project, index) {
+    const row = project.lines[index];
+    const word = row && isLyric(row) ? row.words.at(-1) : void 0;
+    if (!word || word.start == null) return 0;
+    return Math.max(0, nextLineLimit(project.lines, index) - (word.end ?? word.start));
+  }
+  function pushNextLine(project, index, ms) {
+    const row = project.lines[index];
+    if (!row) return project;
+    for (let i = index + 1; i < project.lines.length; i++) {
+      const next = project.lines[i];
+      if (!!next.background !== !!row.background || rowStart(next) == null) continue;
+      if (next.words[0]?.start != null) return nudgeFirstWord(project, i, ms);
+      const lines = project.lines.slice();
+      lines[i] = { ...next, start: round((next.start ?? 0) + ms) };
+      return withLines(project, lines);
+    }
+    return project;
   }
   function extendLineEnds(project, indices, ms) {
     const lines = project.lines.slice();
