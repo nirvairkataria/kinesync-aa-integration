@@ -443,11 +443,14 @@ export function checkSong(project: StudioProject): SongIssue[] {
 
 
 /**
- * lrc.red syncs light a line's last word (or last syllables) instantly and
- * move on: its end is right at its start. A unit this short at the end of a
- * line counts as instant.
+ * lrc.red syncs light a line's last word (or last syllables) at once and
+ * move on: its end is the line's end tag, just after its start. A last word
+ * (or syllable of it) shorter than this counts as instant, unless another
+ * threshold is given (the Advanced tool lets you set it).
  */
-export const INSTANT_MS = 120;
+export const INSTANT_MS = 350;
+/** Units shorter than this are left out of a line's pace. */
+const PACE_MIN_MS = 120;
 /** A fixed last word lasts at least this long, and at most this long. */
 const NATURAL_MIN_MS = 180;
 const NATURAL_MAX_MS = 1500;
@@ -465,23 +468,89 @@ const median = (values: number[]) => {
 };
 /** Time per letter of the units that were really sung (not instant). */
 const paceOf = (words: StudioWord[]) => median(words.flatMap((word) =>
-  word.start != null && word.end != null && word.end - word.start >= INSTANT_MS ? [(word.end - word.start) / letters(word)] : []));
+  word.start != null && word.end != null && word.end - word.start >= PACE_MIN_MS ? [(word.end - word.start) / letters(word)] : []));
 
-/** Where a line's instant units start: the first of the run at its end, or -1 when its last unit is fine. */
-function instantRun(row: StudioLine) {
+/**
+ * Where a line's instant units start, or -1 when its last word is fine: the
+ * last unit when it is shorter than `threshold` (or has no end), and the
+ * syllables of the same word before it that are as short. Other short words
+ * before it ("in the") are ordinary words and stay.
+ */
+function instantRun(row: StudioLine, threshold = INSTANT_MS) {
   if (!isLyric(row)) return -1;
-  let from = -1;
-  for (let i = row.words.length - 1; i >= 0; i--) {
-    const word = row.words[i];
-    if (word.start == null || word.end == null || word.end - word.start >= INSTANT_MS) break;
-    from = i;
-  }
+  const short = (word: StudioWord) => word.start != null && (word.end == null || word.end - word.start < threshold);
+  const last = row.words.length - 1;
+  if (!short(row.words[last])) return -1;
+  let from = last;
+  while (from > 0 && row.words[from - 1].joinNext && short(row.words[from - 1])) from--;
   return from;
 }
 
-/** Lines (of `indices`, or the whole song) whose last word or syllables light up instantly. */
-export function instantLastWordLines(project: StudioProject, indices: number[] | null = null) {
-  return (indices ? sorted(indices) : project.lines.map((_, i) => i)).filter((i) => instantRun(project.lines[i]) >= 0);
+/** Lines (of `indices`, or the whole song) whose last word or syllables light up instantly (shorter than `threshold`). */
+export function instantLastWordLines(project: StudioProject, indices: number[] | null = null, threshold = INSTANT_MS) {
+  return (indices ? sorted(indices) : project.lines.map((_, i) => i)).filter((i) => instantRun(project.lines[i], threshold) >= 0);
+}
+
+/** The instant last units of a line (from, to), for the tool's list, or null. */
+export function instantLastUnits(project: StudioProject, index: number, threshold = INSTANT_MS) {
+  const row = project.lines[index];
+  const from = row ? instantRun(row, threshold) : -1;
+  return from < 0 ? null : { from, to: row.words.length - 1 };
+}
+
+/** Where a line can end: just before the next line of its kind (main lines and breaks, or ad-libs) starts. */
+function nextLineLimit(lines: StudioLine[], index: number, gap = NEXT_LINE_GAP_MS) {
+  const row = lines[index];
+  for (let i = index + 1; i < lines.length; i++) {
+    if (!!lines[i].background !== !!row.background) continue;
+    const start = rowStart(lines[i]);
+    if (start != null) return start - gap;
+  }
+  return Infinity;
+}
+
+/**
+ * Add `ms` to the end of each of these lines' last word (the instant ones the
+ * tool found), keeping it before the next line starts. The line's end moves
+ * along when the word now ends after it.
+ */
+export function extendLastWords(project: StudioProject, indices: number[], ms: number) {
+  const lines = project.lines.slice();
+  let changed = 0;
+  for (const index of sorted(indices)) {
+    const row = lines[index];
+    if (!isLyric(row)) continue;
+    const last = row.words.length - 1;
+    const word = row.words[last];
+    if (word.start == null) continue;
+    const from = word.end ?? word.start;
+    const end = round(Math.max(word.start + MIN_WORD_MS, Math.min(from + ms, nextLineLimit(lines, index))));
+    if (end === word.end) continue;
+    const words = row.words.slice();
+    words[last] = { ...word, end };
+    lines[index] = { ...row, words, end: Math.max(end, row.end ?? end) };
+    changed++;
+  }
+  return { project: changed ? withLines(project, lines) : project, changed };
+}
+
+/**
+ * Add `ms` to the end of each of these lines (the words stay), up to where the
+ * next line of its kind starts, so the line stays lit a little longer.
+ */
+export function extendLineEnds(project: StudioProject, indices: number[], ms: number) {
+  const lines = project.lines.slice();
+  let changed = 0;
+  for (const index of sorted(indices)) {
+    const row = lines[index];
+    const current = isLyric(row) ? rowEnd(row) : null;
+    if (current == null) continue;
+    const end = round(Math.max(current, Math.min(current + ms, nextLineLimit(lines, index, 0))));
+    if (end === row.end) continue;
+    lines[index] = { ...row, end };
+    changed++;
+  }
+  return { project: changed ? withLines(project, lines) : project, changed };
 }
 
 /**
@@ -491,25 +560,22 @@ export function instantLastWordLines(project: StudioProject, indices: number[] |
  * same kind starts. Starts stay where they are; syllables that all started at
  * once are laid out one after another. Only those last units change.
  */
-export function fixLastWords(project: StudioProject, indices: number[] | null = null) {
+export function fixLastWords(project: StudioProject, indices: number[] | null = null, threshold = INSTANT_MS) {
   const songPace = paceOf(project.lines.flatMap((row) => row.words)) ?? FALLBACK_MS_PER_LETTER;
   const lines = project.lines.slice();
   let fixed = 0;
-  for (const index of instantLastWordLines(project, indices)) {
+  for (const index of instantLastWordLines(project, indices, threshold)) {
     const row = lines[index];
-    const from = instantRun(row);
+    const from = instantRun(row, threshold);
     const pace = paceOf(row.words.slice(0, from)) ?? songPace;
     // The next line of the same kind (main lines with main lines and breaks, ad-libs with ad-libs).
-    let limit = Infinity;
-    for (let i = index + 1; i < lines.length; i++) {
-      if (!!lines[i].background !== !!row.background) continue;
-      const start = rowStart(lines[i]);
-      if (start != null) { limit = start - NEXT_LINE_GAP_MS; break; }
-    }
+    const limit = nextLineLimit(lines, index);
     const run = row.words.slice(from);
     const wanted = run.map((word) => Math.min(NATURAL_MAX_MS, Math.max(NATURAL_MIN_MS, letters(word) * pace)));
     // Syllables lit at the same moment have no starts of their own: lay them out in a row.
     const together = run.some((word, k) => k > 0 && word.start! - run[k - 1].start! < MIN_WORD_MS);
+    // Never shorter than it was (with a longer threshold, a last word may already be fairly long).
+    run.forEach((word, k) => { if (word.end != null) wanted[k] = Math.max(wanted[k], word.end - word.start!); });
     const first = run[0].start!;
     const room = Math.max(MIN_WORD_MS * run.length, limit - first);
     const total = wanted.reduce((sum, value) => sum + value, 0);

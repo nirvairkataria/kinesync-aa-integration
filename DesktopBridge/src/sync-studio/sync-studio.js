@@ -829,6 +829,7 @@
     setSelection: (next) => { selection = next; render(); },
     onSelectLines: () => startPicking("select", selection.at(-1) ?? 0),
     onJump: (index) => { controller.goTo(index, true); pendingScroll = index; },
+    hear,
   });
   $("advanced").addEventListener("click", () => advancedPanel.open());
   $("batch-pad").addEventListener("click", (event) => {

@@ -7,11 +7,12 @@
  * one undo step; this file is only the desktop's dialog around them.
  *
  * sync-studio.js creates it:
- *   window.KineSyncStudioAdvanced.create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump })
+ *   window.KineSyncStudioAdvanced.create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump, hear })
  *
  * selection(): the lines selected in the list for these tools (indices).
  * onSelectLines(): close and pick lines in the list (Done comes back here).
  * onJump(index): close and go to a line.
+ * hear(start, end): Hear it (with the Hear it offset), for the last words' list.
  *
  * Hindi / English script is the phone's only (it asks Gemini with the
  * phone's key).
@@ -25,7 +26,7 @@
     return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
   };
 
-  function create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump }) {
+  function create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump, hear = () => {} }) {
     const A = K.advanced;
     const dialog = document.getElementById("advanced-dialog");
     const body = document.getElementById("advanced-dialog-body");
@@ -33,7 +34,7 @@
     let tool = null;
     let result = "";
     const fields = { shift: "0.5", stretch: ["", "", "", ""], find: "", replace: "", matchCase: false, wholeWord: true, onlySelected: true,
-      breaks: "8", comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
+      breaks: "8", threshold: "350", wordMore: "200", lineMore: "500", listing: null, comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
 
     const project = () => history.project();
     const done = (message) => { result = message; render(); };
@@ -87,6 +88,48 @@
         ${issues.length > 80 ? `<p class="muted small">And ${issues.length - 80} more.</p>` : ""}`;
     };
 
+    /** A number of milliseconds typed in a tool, or `fallback`. */
+    const msValue = (text, fallback) => { const value = Math.round(Number(String(text).replace(/[^0-9-]/g, ""))); return Number.isFinite(value) && value > 0 ? value : fallback; };
+    const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
+    const msField = (field, label) => `<div class="time-row"><span class="time-label grow">${label}</span>
+      <input type="number" step="50" min="10" data-field="${field}" value="${escape(fields[field])}" /> ms</div>`;
+
+    /**
+     * "Fix instant last words": the last words (or syllables) shorter than a
+     * threshold, then a natural length for all, a set amount more on all their
+     * ends or on their lines' ends, or each one in a list to hear and nudge.
+     */
+    const lastWordsBody = (current, found) => {
+      const none = !found.length;
+      const list = fields.listing ? fields.listing.map((index) => {
+        const row = current.lines[index];
+        // The line's last word (and its syllables), however long it is now.
+        const units = row ? A.instantLastUnits(current, index, Number.MAX_SAFE_INTEGER) : null;
+        if (!units) return "";
+        const start = row.words[units.from].start ?? 0;
+        const end = row.words[units.to].end ?? start;
+        const before = row.words.slice(0, units.from).map((word) => word.text).join("").trim();
+        const word = row.words.slice(units.from).map((unit) => unit.text.trim()).join("·");
+        return `<div class="list-item column"><span>${escape(before)} <b class="last-word">${escape(word)}</b></span>
+          <span class="muted small">${clock(start)} → ${clock(end)} (${seconds(end - start)})</span>
+          <div class="row-left">${button("lw-hear", "▶ Hear it", { cls: "chip", data: `data-index="${index}"` })}
+            ${button("lw-shorter", "End −0.10", { cls: "chip", data: `data-index="${index}"` })}
+            ${button("lw-longer", "End +0.10", { cls: "chip", data: `data-index="${index}"` })}
+            ${button("lw-natural", "Natural", { cls: "chip", data: `data-index="${index}"` })}</div></div>`;
+      }).join("") : "";
+      return `${msField("threshold", "Last words shorter than")}
+        <p class="muted small">${found.length ? `${plural(found.length, "line")} found.` : "None found. Raise the threshold to find more."}</p>
+        ${button("lastwords", "Natural length for all", { cls: "button primary", disabled: none })}
+        ${msField("wordMore", "Add to their last words' ends")}
+        ${button("lw-words", "Lengthen all last words", { disabled: none })}
+        ${msField("lineMore", "Add to their lines' ends")}
+        ${button("lw-lines", "Lengthen all lines", { disabled: none })}
+        ${button("lw-list", fields.listing ? "Hide the list" : "Hear and adjust each", { disabled: none && !fields.listing })}
+        ${fields.listing ? `<div class="scroll-list">${list}</div>` : ""}`;
+    };
+    const found = () => A.instantLastWordLines(project(), scope(), msValue(fields.threshold, A.INSTANT_MS));
+    const lastUnits = (index) => A.instantLastUnits(project(), index, Number.MAX_SAFE_INTEGER);
+
     const timeInput = (i, label) => `<div class="time-row"><span class="time-label">${label}</span>
       <input type="text" class="time-input" data-stretch="${i}" value="${escape(fields.stretch[i])}" placeholder="1:23.45" />
       ${button("now", "Now", { cls: "chip", data: `data-stretch="${i}"` })}</div>`;
@@ -105,7 +148,7 @@
       const picked = selection();
       const sc = scope();
       const scopeLabel = sc ? plural(sc.length, "selected line") : "the whole song";
-      const instant = A.instantLastWordLines(current, sc).length;
+      const threshold = msValue(fields.threshold, A.INSTANT_MS);
       body.innerHTML = `<div class="dialog-head"><h2>Advanced</h2>${button("close", "Done (Esc)", { cls: "button primary" })}</div>
         <div class="selection-card">
           <span>${picked.length ? `☑ ${plural(picked.length, "line")} selected` : "☐ No lines selected"}</span>
@@ -133,9 +176,8 @@
         ${section("breaks", "Add instrumental breaks", "Wherever lines are far apart and there is no break yet.",
           `<div class="time-row"><span class="time-label">Gaps of at least</span><input type="text" data-field="breaks" value="${escape(fields.breaks)}" /> seconds</div>
            ${button("breaks", "Add breaks", { cls: "button primary" })}`)}
-        ${section("lastwords", "Fix instant last words", `lrc.red syncs light a line's last word (or syllables) at once. Gives them a natural length from each line's own pace, in ${scopeLabel}.`,
-          `<p class="muted small">${instant ? `${plural(instant, "line")} with an instant last word.` : "No instant last words found."}</p>
-           ${button("lastwords", "Fix last words", { cls: "button primary", disabled: !instant })}`)}
+        ${section("lastwords", "Fix instant last words", `lrc.red syncs light a line's last word (or syllables) at once and move on. Find them in ${scopeLabel}, then fix, lengthen or check each one.`,
+          lastWordsBody(current, A.instantLastWordLines(current, sc, threshold)))}
         ${section("check", "Check the song", "Overlapping lines, words out of order, very short or long words, unsynced lines.", checkBody(current))}
         ${section("tidy", "Tidy capitals and punctuation", `In ${scopeLabel}. Timing stays.`,
           `<div class="row">${button("capitalize", "Capitalise first words")}${button("punctuation", "Remove end , and .")}</div>`)}
@@ -204,11 +246,46 @@
         done(out.added ? `Added ${plural(out.added, "break")}.` : `No gaps of ${gap / 1000} s or more without a break.`);
       },
       lastwords: () => {
-        const sc = scope();
-        const out = A.fixLastWords(project(), sc);
-        apply((p) => A.fixLastWords(p, sc).project);
-        done(`Gave the last word of ${plural(out.fixed, "line")} a natural length. Undo takes it back.`);
+        const lines = found();
+        const threshold = msValue(fields.threshold, A.INSTANT_MS);
+        const out = A.fixLastWords(project(), lines, threshold);
+        apply((p) => A.fixLastWords(p, lines, threshold).project);
+        done(`Gave the last word of ${plural(out.fixed, "line")} a natural length (from each line's pace). Undo takes it back.`);
       },
+      "lw-words": () => {
+        const lines = found();
+        const ms = msValue(fields.wordMore, 200);
+        const out = A.extendLastWords(project(), lines, ms);
+        apply((p) => A.extendLastWords(p, lines, ms).project);
+        done(`Added up to ${seconds(ms)} to the last word of ${plural(out.changed, "line")} (never into the next line).`);
+      },
+      "lw-lines": () => {
+        const lines = found();
+        const ms = msValue(fields.lineMore, 500);
+        const out = A.extendLineEnds(project(), lines, ms);
+        apply((p) => A.extendLineEnds(p, lines, ms).project);
+        done(`Added up to ${seconds(ms)} to the end of ${plural(out.changed, "line")} (up to where the next line starts). The words stay.`);
+      },
+      "lw-list": () => { fields.listing = fields.listing ? null : found(); render(); },
+      "lw-hear": (target) => {
+        const index = Number(target.dataset.index);
+        const units = lastUnits(index);
+        const row = project().lines[index];
+        if (!units || !row) return;
+        const start = row.words[units.from].start ?? 0;
+        hear(start, Math.max(start + 100, row.words[units.to].end ?? start));
+      },
+      "lw-shorter": (target) => {
+        const index = Number(target.dataset.index);
+        const units = lastUnits(index);
+        const row = project().lines[index];
+        if (!units || !row) return;
+        const start = row.words[units.to].start ?? 0;
+        const end = row.words[units.to].end ?? start;
+        apply((p) => K.setWordTiming(p, index, units.to, { end: Math.max(start + 60, end - 100) }));
+      },
+      "lw-longer": (target) => { const index = Number(target.dataset.index); apply((p) => A.extendLastWords(p, [index], 100).project); },
+      "lw-natural": (target) => { const index = Number(target.dataset.index); apply((p) => A.fixLastWords(p, [index], Number.MAX_SAFE_INTEGER).project); },
       jump: (target) => { close(); onJump(Number(target.dataset.index)); },
       capitalize: () => {
         const sc = scope();
@@ -310,6 +387,7 @@
     body.addEventListener("change", (event) => {
       const target = event.target;
       if (target.type === "checkbox" && target.dataset.field) fields[target.dataset.field] = target.checked;
+      else if (target.dataset.field === "threshold") render();
       else if (target.type === "checkbox" && target.dataset.place) {
         if (target.checked) fields.unticked.delete(target.dataset.place); else fields.unticked.add(target.dataset.place);
         render();

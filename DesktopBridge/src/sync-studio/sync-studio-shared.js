@@ -53535,8 +53535,11 @@
     combineLines: () => combineLines,
     deleteLines: () => deleteLines,
     editLyricsText: () => editLyricsText,
+    extendLastWords: () => extendLastWords,
+    extendLineEnds: () => extendLineEnds,
     findReplace: () => findReplace,
     fixLastWords: () => fixLastWords,
+    instantLastUnits: () => instantLastUnits,
     instantLastWordLines: () => instantLastWordLines,
     joinSplitWords: () => joinSplitWords,
     parseSignedTime: () => parseSignedTime,
@@ -54434,7 +54437,8 @@
     });
     return issues;
   }
-  var INSTANT_MS = 120;
+  var INSTANT_MS = 350;
+  var PACE_MIN_MS = 120;
   var NATURAL_MIN_MS = 180;
   var NATURAL_MAX_MS = 1500;
   var NEXT_LINE_GAP_MS = 50;
@@ -54446,40 +54450,81 @@
     const mid = Math.floor(list.length / 2);
     return list.length % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2;
   };
-  var paceOf = (words) => median(words.flatMap((word) => word.start != null && word.end != null && word.end - word.start >= INSTANT_MS ? [(word.end - word.start) / letters(word)] : []));
-  function instantRun(row) {
+  var paceOf = (words) => median(words.flatMap((word) => word.start != null && word.end != null && word.end - word.start >= PACE_MIN_MS ? [(word.end - word.start) / letters(word)] : []));
+  function instantRun(row, threshold = INSTANT_MS) {
     if (!isLyric(row)) return -1;
-    let from = -1;
-    for (let i = row.words.length - 1; i >= 0; i--) {
-      const word = row.words[i];
-      if (word.start == null || word.end == null || word.end - word.start >= INSTANT_MS) break;
-      from = i;
-    }
+    const short = (word) => word.start != null && (word.end == null || word.end - word.start < threshold);
+    const last = row.words.length - 1;
+    if (!short(row.words[last])) return -1;
+    let from = last;
+    while (from > 0 && row.words[from - 1].joinNext && short(row.words[from - 1])) from--;
     return from;
   }
-  function instantLastWordLines(project, indices = null) {
-    return (indices ? sorted(indices) : project.lines.map((_, i) => i)).filter((i) => instantRun(project.lines[i]) >= 0);
+  function instantLastWordLines(project, indices = null, threshold = INSTANT_MS) {
+    return (indices ? sorted(indices) : project.lines.map((_, i) => i)).filter((i) => instantRun(project.lines[i], threshold) >= 0);
   }
-  function fixLastWords(project, indices = null) {
+  function instantLastUnits(project, index, threshold = INSTANT_MS) {
+    const row = project.lines[index];
+    const from = row ? instantRun(row, threshold) : -1;
+    return from < 0 ? null : { from, to: row.words.length - 1 };
+  }
+  function nextLineLimit(lines, index, gap = NEXT_LINE_GAP_MS) {
+    const row = lines[index];
+    for (let i = index + 1; i < lines.length; i++) {
+      if (!!lines[i].background !== !!row.background) continue;
+      const start = rowStart(lines[i]);
+      if (start != null) return start - gap;
+    }
+    return Infinity;
+  }
+  function extendLastWords(project, indices, ms) {
+    const lines = project.lines.slice();
+    let changed = 0;
+    for (const index of sorted(indices)) {
+      const row = lines[index];
+      if (!isLyric(row)) continue;
+      const last = row.words.length - 1;
+      const word = row.words[last];
+      if (word.start == null) continue;
+      const from = word.end ?? word.start;
+      const end = round(Math.max(word.start + MIN_WORD_MS, Math.min(from + ms, nextLineLimit(lines, index))));
+      if (end === word.end) continue;
+      const words = row.words.slice();
+      words[last] = { ...word, end };
+      lines[index] = { ...row, words, end: Math.max(end, row.end ?? end) };
+      changed++;
+    }
+    return { project: changed ? withLines(project, lines) : project, changed };
+  }
+  function extendLineEnds(project, indices, ms) {
+    const lines = project.lines.slice();
+    let changed = 0;
+    for (const index of sorted(indices)) {
+      const row = lines[index];
+      const current = isLyric(row) ? rowEnd(row) : null;
+      if (current == null) continue;
+      const end = round(Math.max(current, Math.min(current + ms, nextLineLimit(lines, index, 0))));
+      if (end === row.end) continue;
+      lines[index] = { ...row, end };
+      changed++;
+    }
+    return { project: changed ? withLines(project, lines) : project, changed };
+  }
+  function fixLastWords(project, indices = null, threshold = INSTANT_MS) {
     const songPace = paceOf(project.lines.flatMap((row) => row.words)) ?? FALLBACK_MS_PER_LETTER;
     const lines = project.lines.slice();
     let fixed = 0;
-    for (const index of instantLastWordLines(project, indices)) {
+    for (const index of instantLastWordLines(project, indices, threshold)) {
       const row = lines[index];
-      const from = instantRun(row);
+      const from = instantRun(row, threshold);
       const pace = paceOf(row.words.slice(0, from)) ?? songPace;
-      let limit = Infinity;
-      for (let i = index + 1; i < lines.length; i++) {
-        if (!!lines[i].background !== !!row.background) continue;
-        const start = rowStart(lines[i]);
-        if (start != null) {
-          limit = start - NEXT_LINE_GAP_MS;
-          break;
-        }
-      }
+      const limit = nextLineLimit(lines, index);
       const run = row.words.slice(from);
       const wanted = run.map((word) => Math.min(NATURAL_MAX_MS, Math.max(NATURAL_MIN_MS, letters(word) * pace)));
       const together = run.some((word, k) => k > 0 && word.start - run[k - 1].start < MIN_WORD_MS);
+      run.forEach((word, k) => {
+        if (word.end != null) wanted[k] = Math.max(wanted[k], word.end - word.start);
+      });
       const first = run[0].start;
       const room = Math.max(MIN_WORD_MS * run.length, limit - first);
       const total = wanted.reduce((sum, value) => sum + value, 0);

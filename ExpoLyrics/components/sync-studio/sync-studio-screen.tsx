@@ -464,7 +464,7 @@ export default function SyncStudioScreen() {
     <ScriptModal request={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
       onDone={(message) => { setScriptFor(null); setNotice(message); }} />
     <AdvancedPanel open={advancedOpen} project={project} selection={selection} position={position} syllableLanguage={settings.syllableLanguage}
-      apply={apply} onClose={() => setAdvancedOpen(false)} onNotice={setNotice}
+      apply={apply} onClose={() => setAdvancedOpen(false)} onNotice={setNotice} onHear={(start, end) => { hear(start, end); }}
       onSelectLines={() => { setAdvancedOpen(false); setBatch({ mode: 'select', picked: selection, include: false, anchor: selection.at(-1) ?? 0 }); }}
       onClearSelection={() => setSelection([])}
       onScript={(indices) => { setAdvancedOpen(false); setScriptFor({ indices }); }}

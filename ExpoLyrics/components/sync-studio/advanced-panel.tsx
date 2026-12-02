@@ -8,12 +8,12 @@ import { GestureModal } from '@/components/ui/gesture-modal';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import {
-  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, findReplace, fixLastWords, instantLastWordLines, joinSplitWords, splitWordsInSong,
+  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, extendLastWords, extendLineEnds, findReplace, fixLastWords, INSTANT_MS, instantLastUnits, instantLastWordLines, joinSplitWords, splitWordsInSong,
   type SplitWordPlace,
   parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
   stretchTiming,
 } from '@/lib/sync-studio/advanced';
-import { canBeDuet, lineText, parseTimeInput, setDuet, type StudioProject } from '@/lib/sync-studio/engine';
+import { canBeDuet, lineText, parseTimeInput, setDuet, setWordTiming, type StudioProject } from '@/lib/sync-studio/engine';
 import { syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 
 type Apply = (edit: (p: StudioProject) => StudioProject) => unknown;
@@ -35,6 +35,8 @@ type Props = {
   onScript: (indices: number[] | null) => void;
   /** Close and go to this row (from "Check the song"). */
   onJump: (index: number) => void;
+  /** Hear it (with the Hear it offset), for the last words' list. */
+  onHear: (start: number, end: number) => void;
 };
 
 const plural = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
@@ -49,7 +51,7 @@ const clock = (ms: number) => {
  * edits across the whole song or the lines picked in the list. Each tool says
  * what it changed; Undo takes any of them back.
  */
-export function AdvancedPanel({ open, project, selection, position, syllableLanguage, apply, onClose, onSelectLines, onClearSelection, onNotice, onScript, onJump }: Props) {
+export function AdvancedPanel({ open, project, selection, position, syllableLanguage, apply, onClose, onSelectLines, onClearSelection, onNotice, onScript, onJump, onHear }: Props) {
   const [tool, setTool] = useState<string | null>(null);
   const [result, setResult] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -142,18 +144,8 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             apply((p) => addBreaks(p, gap).project);
             done(out.added ? `Added ${plural(out.added, 'break')}.` : `No gaps of ${gap / 1000} s or more without a break.`, { restructured: out.added > 0 });
           }} />)}
-        {section('lastwords', 'hourglass-outline', 'Fix instant last words', `lrc.red syncs light a line's last word (or syllables) at once and move on. Gives them a natural length from each line's own pace, in ${scopeLabel}.`,
-          (() => {
-            const found = instantLastWordLines(project, scope);
-            return <View style={styles.stack}>
-              <Text style={styles.hint}>{found.length ? `${plural(found.length, 'line')} with an instant last word.` : 'No instant last words found.'}</Text>
-              <Button style={[styles.primary, !found.length && styles.disabled]} disabled={!found.length} onPress={() => {
-                const out = fixLastWords(project, scope);
-                apply((p) => fixLastWords(p, scope).project);
-                done(`Gave the last word of ${plural(out.fixed, 'line')} a natural length. Undo takes it back.`);
-              }}><Text style={styles.primaryText}>Fix last words</Text></Button>
-            </View>;
-          })())}
+        {section('lastwords', 'hourglass-outline', 'Fix instant last words', `lrc.red syncs light a line's last word (or syllables) at once and move on. Find them in ${scopeLabel}, then fix, lengthen or check each one.`,
+          <LastWordsTool project={project} scope={scope} apply={apply} done={done} onHear={onHear} />)}
         {section('check', 'medkit-outline', 'Check the song', 'Overlapping lines, words out of order, very short or long words, unsynced lines.',
           <CheckTool project={project} onJump={onJump} />)}
         {section('tidy', 'text-outline', 'Tidy capitals and punctuation', `In ${scopeLabel}. Timing stays.`, <View style={styles.row}>
@@ -383,6 +375,97 @@ function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (sho
   </View>;
 }
 
+const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
+
+/** A number of milliseconds with − and +, typed or stepped. */
+function MsField({ label, value, step, min, max, onChange }: { label: string; value: number; step: number; min: number; max: number; onChange: (value: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const commit = () => {
+    if (text == null) return;
+    const parsed = Number(text.replace(/[^0-9-]/g, ''));
+    setText(null);
+    if (text.trim() && Number.isFinite(parsed)) onChange(Math.min(max, Math.max(min, Math.round(parsed))));
+  };
+  return <View style={styles.timeRow}>
+    <Text style={[styles.hint, styles.flex]}>{label}</Text>
+    <Button style={styles.chip} onPress={() => onChange(Math.max(min, value - step))} accessibilityLabel={`${label}: less`}><Text style={styles.chipText}>−</Text></Button>
+    <TextInput style={[styles.input, styles.msInput]} value={text ?? String(value)} onFocus={() => setText(String(value))} onChangeText={setText}
+      onSubmitEditing={commit} onBlur={commit} keyboardType="numbers-and-punctuation" selectTextOnFocus accessibilityLabel={`${label}, in milliseconds`} />
+    <Text style={styles.hint}>ms</Text>
+    <Button style={styles.chip} onPress={() => onChange(Math.min(max, value + step))} accessibilityLabel={`${label}: more`}><Text style={styles.chipText}>+</Text></Button>
+  </View>;
+}
+
+/**
+ * "Fix instant last words": the last words (or syllables) shorter than a
+ * threshold you set, then a natural length for all of them, a fixed amount
+ * more on all their ends or on their lines' ends, or each one in a list to
+ * hear and nudge.
+ */
+function LastWordsTool({ project, scope, apply, done, onHear }: {
+  project: StudioProject; scope: number[] | null; apply: Apply; done: (message: string) => void; onHear: (start: number, end: number) => void;
+}) {
+  const [threshold, setThreshold] = useState(INSTANT_MS);
+  const [wordMore, setWordMore] = useState(200);
+  const [lineMore, setLineMore] = useState(500);
+  /** The lines in the list, kept while it is open, so a word you lengthen does not drop out of it. */
+  const [listing, setListing] = useState<number[] | null>(null);
+  const found = instantLastWordLines(project, scope, threshold);
+  const none = !found.length;
+  return <View style={styles.stack}>
+    <MsField label="Last words shorter than" value={threshold} step={50} min={50} max={2000} onChange={setThreshold} />
+    <Text style={styles.hint}>{found.length ? `${plural(found.length, 'line')} found.` : 'None found. Raise the threshold to find more.'}</Text>
+    <Button style={[styles.primary, none && styles.disabled]} disabled={none} onPress={() => {
+      const out = fixLastWords(project, found, threshold);
+      apply((p) => fixLastWords(p, found, threshold).project);
+      done(`Gave the last word of ${plural(out.fixed, 'line')} a natural length (from each line's pace). Undo takes it back.`);
+    }}><Text style={styles.primaryText}>Natural length for all</Text></Button>
+    <MsField label="Add to their last words' ends" value={wordMore} step={50} min={10} max={3000} onChange={setWordMore} />
+    <Button style={[styles.secondary, none && styles.disabled]} disabled={none} onPress={() => {
+      const out = extendLastWords(project, found, wordMore);
+      apply((p) => extendLastWords(p, found, wordMore).project);
+      done(`Added up to ${seconds(wordMore)} to the last word of ${plural(out.changed, 'line')} (never into the next line).`);
+    }}><Text style={styles.buttonText}>Lengthen all last words</Text></Button>
+    <MsField label="Add to their lines' ends" value={lineMore} step={50} min={10} max={5000} onChange={setLineMore} />
+    <Button style={[styles.secondary, none && styles.disabled]} disabled={none} onPress={() => {
+      const out = extendLineEnds(project, found, lineMore);
+      apply((p) => extendLineEnds(p, found, lineMore).project);
+      done(`Added up to ${seconds(lineMore)} to the end of ${plural(out.changed, 'line')} (up to where the next line starts). The words stay.`);
+    }}><Text style={styles.buttonText}>Lengthen all lines</Text></Button>
+    <Button style={[styles.secondary, none && !listing && styles.disabled]} disabled={none && !listing} onPress={() => setListing((open) => (open ? null : found))}
+      accessibilityState={{ expanded: Boolean(listing) }}>
+      <Ionicons name={listing ? 'chevron-up' : 'list-outline'} size={18} color={Design.text} />
+      <Text style={styles.buttonText}>{listing ? 'Hide the list' : 'Hear and adjust each'}</Text>
+    </Button>
+    {listing ? listing.map((index) => {
+      const row = project.lines[index];
+      // The line's last word (and its syllables), however long it is now.
+      const units = instantLastUnits(project, index, Number.MAX_SAFE_INTEGER);
+      if (!row || !units) return null;
+      const last = row.words[units.to];
+      const first = row.words[units.from];
+      const start = first.start ?? 0;
+      const end = last.end ?? start;
+      const before = row.words.slice(0, units.from).map((word) => word.text).join('').trim();
+      const word = row.words.slice(units.from).map((unit) => unit.text.trim()).join('·');
+      return <View key={row.id} style={styles.issue}>
+        <Text style={styles.issueLine} numberOfLines={2}>{before ? `${before} ` : ''}<Text style={styles.lastWord}>{word}</Text></Text>
+        <Text style={styles.hint}>{clock(start)} → {clock(end)} ({seconds(end - start)})</Text>
+        <View style={styles.row}>
+          <Button style={styles.chip} onPress={() => onHear(start, Math.max(start + 100, end))} accessibilityLabel={`Hear ${word}`}>
+            <Text style={styles.chipText}>▶ Hear it</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => setWordTiming(p, index, units.to, { end: Math.max(start + 60, end - 100) }))}>
+            <Text style={styles.chipText}>End −0.10</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => extendLastWords(p, [index], 100).project)}>
+            <Text style={styles.chipText}>End +0.10</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => fixLastWords(p, [index], Number.MAX_SAFE_INTEGER).project)}>
+            <Text style={styles.chipText}>Natural</Text></Button>
+        </View>
+      </View>;
+    }) : null}
+  </View>;
+}
+
 function CombineTool({ onCombine }: { onCombine: (comma: boolean) => void }) {
   const [comma, setComma] = useState(false);
   return <View style={styles.stack}>
@@ -427,6 +510,8 @@ const styles = StyleSheet.create({
   cardBody: { paddingHorizontal: 14, paddingBottom: 14, gap: 8 },
   hint: { color: Design.muted, fontSize: 12, lineHeight: 17 },
   wordList: { maxHeight: 300 },
+  msInput: { width: 72, textAlign: 'center', paddingVertical: 6 },
+  lastWord: { color: Design.accent, fontWeight: '800' },
   stack: { gap: 8 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   timeRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },

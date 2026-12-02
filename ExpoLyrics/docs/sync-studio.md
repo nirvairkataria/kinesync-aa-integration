@@ -237,11 +237,19 @@ on the selection when there is one. Undo takes any of them back.
   changes the line, keeping word timing when the word count stays the same.
 - Add instrumental breaks wherever lines are at least a chosen time apart.
 - Fix instant last words: lrc.red syncs light a line's last word (or last
-  syllables) at once and move straight on. This finds those lines and gives
-  the last word a natural length from the line's own pace (its other words'
-  time per letter, or the song's), between 0.18 and 1.5 s and ending before
-  the next line starts. Syllables lit together are laid out one after another.
-  Starts and the rest of the line stay. On the selection, or the whole song.
+  syllables) at once and move straight on, its end the line's end tag. This
+  finds the lines whose last word is shorter than a threshold you set (0.35 s
+  to start with; raise it to find more). Then, for all of them: "Natural
+  length for all" (from the line's own pace, its other words' time per
+  letter or the song's, between 0.18 and 1.5 s, never shorter than it was,
+  and before the next line starts, with syllables lit together laid out one
+  after another), "Lengthen all last words" (a set amount more on each last
+  word's end, never into the next line) or "Lengthen all lines" (a set amount
+  more on each line's end, up to the next line's start, the words staying).
+  "Hear and adjust each" lists them, each with Hear it, its end 0.10 s
+  shorter or longer, and Natural. A line stays in the list while you adjust
+  it. Starts and the rest of the line stay. On the selection, or the whole
+  song.
 - Check the song: overlapping lines, words out of order, very short or very
   long words and unsynced lines. Tapping one goes to its line.
 - Tidy capitals and punctuation: capitalise each line's first word, or remove

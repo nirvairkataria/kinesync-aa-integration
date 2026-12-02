@@ -191,6 +191,31 @@ const song = project([
   // Only the lines asked for, and nothing when no last word is instant.
   assert.equal(A.fixLastWords(lrc, [1]).project.lines[0], lrc.lines[0]);
   assert.equal(A.fixLastWords(song).fixed, 0);
+  // lrc.red's last word ends at the line's end tag, often 0.15 to 0.3 s after it starts: found with the default 0.35 s.
+  const tagged = project([
+    timed([['Hold', 1000, 1400], ['in', 1400, 1550], ['line', 1600, 1850]]),
+    timed([['Never', 3000, 3500], ['gone', 3600, 4300]]),
+    timed([['Next', 5000, 5400]]),
+  ]);
+  assert.deepEqual(A.instantLastWordLines(tagged), [0]);
+  assert.deepEqual(A.instantLastWordLines(tagged, null, 200), [], 'a smaller threshold finds fewer');
+  assert.deepEqual(A.instantLastWordLines(tagged, null, 800), [0, 1, 2], 'a bigger one more');
+  assert.deepEqual(A.instantLastUnits(tagged, 0), { from: 2, to: 2 }, 'only the last word, not the short "in" before it');
+  assert.equal(A.instantLastUnits(tagged, 1), null);
+  assert.deepEqual(times(A.fixLastWords(tagged).project.lines[0]).at(-1), ['line', 1600, 1950], 'four letters at the line\'s pace (87.5 ms a letter)');
+  // A longer threshold never shortens a word it fixes.
+  assert.deepEqual(times(A.fixLastWords(tagged, [1], 800).project.lines[1]).at(-1), ['gone', 3600, 4300]);
+  // Add to every found last word's end, up to just before the next line.
+  const longer = A.extendLastWords(tagged, [0, 1], 300);
+  assert.equal(longer.changed, 2);
+  assert.deepEqual(times(longer.project.lines[0]).at(-1), ['line', 1600, 2150]);
+  assert.equal(longer.project.lines[0].end, 2150, 'the line ends with it');
+  assert.deepEqual(times(A.extendLastWords(tagged, [1], 2000).project.lines[1]).at(-1), ['gone', 3600, 4950], 'not into the next line');
+  // Add to the lines' ends only (the words stay), up to the next line's start.
+  const held = A.extendLineEnds(tagged, [0, 1], 500);
+  assert.deepEqual([held.project.lines[0].end, held.project.lines[1].end], [2350, 4800]);
+  assert.deepEqual(times(held.project.lines[0]), times(tagged.lines[0]));
+  assert.equal(A.extendLineEnds(tagged, [1], 5000).project.lines[1].end, 5000, 'up to where the next line starts');
 }
 
 // Remove syllables from words: every split word, the lines it is split in, and joining only the picked places.

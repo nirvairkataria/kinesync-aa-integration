@@ -120,7 +120,7 @@ Each change is one undo step.
 **Advanced** (or **A**) has the phone's quick edits for many lines, the
 app's own tools: edit the lyrics as text (unchanged lines keep their timing),
 shift timing, stretch between two points, find and replace, add instrumental
-breaks, fix instant last words (lrc.red), check the song, tidy capitals and
+breaks, fix instant last words (lrc.red: a threshold you set, then a natural length, a set amount more on the last words or the lines, or each one to hear and nudge), check the song, tidy capitals and
 punctuation, remove syllables from a word in the lines you pick, and split
 syllables. For lines selected in the list (**Select lines**, then Done):
 combine, split at a word, spread words, close gaps, clear word timing,
