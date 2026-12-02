@@ -53543,6 +53543,8 @@
     instantLastWordLines: () => instantLastWordLines,
     joinSplitWords: () => joinSplitWords,
     lastWordRoom: () => lastWordRoom,
+    lineStartOf: () => lineStartOf,
+    nudgeLineEdge: () => nudgeLineEdge,
     parseSignedTime: () => parseSignedTime,
     projectAsText: () => projectAsText,
     pushNextLine: () => pushNextLine,
@@ -54473,11 +54475,19 @@
   function nextLineLimit(lines, index, gap = NEXT_LINE_GAP_MS) {
     const row = lines[index];
     for (let i = index + 1; i < lines.length; i++) {
-      if (!!lines[i].background !== !!row.background) continue;
+      if (!!lines[i].background !== !!row.background || lines[i].instrumental) continue;
       const start = rowStart(lines[i]);
       if (start != null) return start - gap;
     }
     return Infinity;
+  }
+  function carryBreak(lines, index, end) {
+    if (lines[index].background) return;
+    for (let i = index + 1; i < lines.length; i++) {
+      if (lines[i].background) continue;
+      if (lines[i].instrumental && lines[i].start != null && lines[i].start < end) lines[i] = { ...lines[i], start: end };
+      return;
+    }
   }
   function extendLastWords(project, indices, ms, { overlap = false } = {}) {
     const lines = project.lines.slice();
@@ -54494,6 +54504,7 @@
       const words = row.words.slice();
       words[last] = { ...word, end };
       lines[index] = { ...row, words, end: Math.max(end, row.end ?? end) };
+      carryBreak(lines, index, lines[index].end);
       changed++;
     }
     return { project: changed ? withLines(project, lines) : project, changed };
@@ -54504,12 +54515,36 @@
     if (!word || word.start == null) return 0;
     return Math.max(0, nextLineLimit(project.lines, index) - (word.end ?? word.start));
   }
+  var lineStartOf = (row) => row.start ?? rowStart(row);
+  function nudgeLineEdge(project, index, edge, ms) {
+    const row = project.lines[index];
+    if (!isLyric(row)) return project;
+    const firstWord = row.words.find((word) => word.start != null)?.start ?? null;
+    const lastWord = [...row.words].reverse().find((word) => word.end != null)?.end ?? null;
+    const lines = project.lines.slice();
+    if (edge === "start") {
+      const current = row.start ?? rowStart(row);
+      if (current == null) return project;
+      const start = round(Math.min(current + ms, firstWord ?? Infinity, (rowEnd(row) ?? Infinity) - MIN_WORD_MS));
+      if (start === row.start) return project;
+      lines[index] = { ...row, start };
+    } else {
+      const current = rowEnd(row);
+      if (current == null) return project;
+      const floor = Math.max(lastWord ?? -Infinity, (row.start ?? rowStart(row) ?? 0) + MIN_WORD_MS);
+      const end = round(Math.max(floor, Math.min(current + ms, Math.max(floor, nextLineLimit(lines, index, 0)))));
+      if (end === row.end) return project;
+      lines[index] = { ...row, end };
+      carryBreak(lines, index, end);
+    }
+    return withLines(project, lines);
+  }
   function pushNextLine(project, index, ms) {
     const row = project.lines[index];
     if (!row) return project;
     for (let i = index + 1; i < project.lines.length; i++) {
       const next = project.lines[i];
-      if (!!next.background !== !!row.background || rowStart(next) == null) continue;
+      if (!!next.background !== !!row.background || next.instrumental || rowStart(next) == null) continue;
       if (next.words[0]?.start != null) return nudgeFirstWord(project, i, ms);
       const lines = project.lines.slice();
       lines[i] = { ...next, start: round((next.start ?? 0) + ms) };
@@ -54527,6 +54562,7 @@
       const end = round(Math.max(current, Math.min(current + ms, nextLineLimit(lines, index, 0))));
       if (end === row.end) continue;
       lines[index] = { ...row, end };
+      carryBreak(lines, index, end);
       changed++;
     }
     return { project: changed ? withLines(project, lines) : project, changed };
@@ -54561,6 +54597,7 @@
       });
       const end = words.at(-1).end;
       lines[index] = { ...row, words, end: Math.max(end, row.end ?? end) };
+      carryBreak(lines, index, lines[index].end);
       fixed++;
     }
     return { project: fixed ? withLines(project, lines) : project, fixed };

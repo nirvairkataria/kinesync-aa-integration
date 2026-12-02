@@ -246,8 +246,11 @@ on the selection when there is one. Undo takes any of them back.
   after another), "Lengthen all last words" (a set amount more on each last
   word's end, never into the next line) or "Lengthen all lines" (a set amount
   more on each line's end, up to the next line's start, the words staying).
-  "Hear and adjust each" lists them, each with Hear it and its end 0.10 s
-  shorter or longer. A line stays in the list while you adjust it. When the
+  "Hear and adjust each" lists them. Each has its last word (Hear it, start
+  and end 0.10 s earlier or later) and its line (Hear line, the line's own
+  start and end 0.10 s earlier or later, its words staying). A line stays in
+  the list while you adjust it. An instrumental break that starts where a
+  line ends moves along when the line or its last word gets longer. When the
   word already ends just before the next line, End +0.10 asks whether to
   start the next line later (its first word's start moves, to make room) or
   let the word run over the next line (both are lit for a moment). Starts and the rest of the line stay. On the selection, or the whole

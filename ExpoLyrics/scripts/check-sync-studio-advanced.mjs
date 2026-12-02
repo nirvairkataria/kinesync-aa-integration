@@ -224,6 +224,26 @@ const song = project([
   assert.deepEqual(times(pushed.lines[2])[0], ['Next', 5300, 5400], 'its first word starts later, its end stays');
   assert.equal(pushed.lines[2].start, 5300);
   assert.equal(A.lastWordRoom(pushed, 1), 5250 - 4300);
+  // The line's own start and end: never past its words, never into the next line.
+  const early = A.nudgeLineEdge(tagged, 0, 'start', -100);
+  assert.equal(early.lines[0].start, 900);
+  assert.equal(A.nudgeLineEdge(early, 0, 'start', -100).lines[0].start, 800, 'again from where it is now');
+  assert.deepEqual(times(early.lines[0]), times(tagged.lines[0]), 'the words stay');
+  assert.equal(A.nudgeLineEdge(tagged, 0, 'start', 300).lines[0].start, 1000, 'not after its first word');
+  assert.equal(A.nudgeLineEdge(tagged, 0, 'end', 100).lines[0].end, 1950);
+  assert.equal(A.nudgeLineEdge(tagged, 0, 'end', -500).lines[0].end, 1850, 'not before its last word ends');
+  assert.equal(A.nudgeLineEdge(tagged, 1, 'end', 5000).lines[1].end, 5000, 'not into the next line');
+  // lrc.red songs get a break where a line ends: lengthening the line or its last word moves the break along.
+  const withBreak = project([
+    timed([['Hold', 1000, 1400], ['line', 1600, 1850]]),
+    { id: 'b', background: false, instrumental: true, words: [], start: 1850, end: null },
+    timed([['Next', 9000, 9400]]),
+  ]);
+  const lineLonger = A.nudgeLineEdge(withBreak, 0, 'end', 100);
+  assert.deepEqual([lineLonger.lines[0].end, lineLonger.lines[1].start], [1950, 1950]);
+  const wordLonger = A.extendLastWords(withBreak, [0], 300);
+  assert.deepEqual([times(wordLonger.project.lines[0]).at(-1)[2], wordLonger.project.lines[1].start], [2150, 2150]);
+  assert.equal(A.lastWordRoom(withBreak, 0), 9000 - 50 - 1850, 'room up to the next lyric line, past the break');
 }
 
 // Remove syllables from words: every split word, the lines it is split in, and joining only the picked places.

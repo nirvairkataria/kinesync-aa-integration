@@ -8,7 +8,7 @@ import { GestureModal } from '@/components/ui/gesture-modal';
 import { MotionPressable as Button } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import {
-  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, extendLastWords, extendLineEnds, findReplace, fixLastWords, INSTANT_MS, instantLastUnits, instantLastWordLines, lastWordRoom, pushNextLine, joinSplitWords, splitWordsInSong,
+  addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, extendLastWords, extendLineEnds, findReplace, fixLastWords, INSTANT_MS, instantLastUnits, instantLastWordLines, lastWordRoom, lineStartOf, nudgeLineEdge, pushNextLine, rowEnd, joinSplitWords, splitWordsInSong,
   type SplitWordPlace,
   parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
   stretchTiming,
@@ -376,8 +376,22 @@ function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (sho
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
-/** End −0.10 / +0.10 in the last words' list. */
+/** Start and end −0.10 / +0.10 in the last words' list. */
 const STEP_MS = 100;
+
+/**
+ * The last word's start, earlier or later: never before the word before it
+ * starts, and never so late that the word is shorter than a sliver (its end stays).
+ */
+function moveLastWordStart(project: StudioProject, index: number, unit: number, ms: number) {
+  const row = project.lines[index];
+  const word = row?.words[unit];
+  if (!word || word.start == null) return project;
+  const floor = (row.words[unit - 1]?.start ?? -Infinity) + 60;
+  const ceiling = word.end != null ? word.end - 60 : Infinity;
+  const start = Math.max(0, floor, Math.min(ceiling, word.start + ms));
+  return start === word.start ? project : setWordTiming(project, index, unit, { start });
+}
 
 /** A number of milliseconds with − and +, typed or stepped. */
 function MsField({ label, value, step, min, max, onChange }: { label: string; value: number; step: number; min: number; max: number; onChange: (value: number) => void }) {
@@ -463,16 +477,32 @@ function LastWordsTool({ project, scope, apply, done, onHear }: {
       const end = last.end ?? start;
       const before = row.words.slice(0, units.from).map((word) => word.text).join('').trim();
       const word = row.words.slice(units.from).map((unit) => unit.text.trim()).join('·');
+      const lineStart = lineStartOf(row) ?? start;
+      const lineEnd = rowEnd(row) ?? end;
       return <View key={row.id} style={styles.issue}>
         <Text style={styles.issueLine} numberOfLines={2}>{before ? `${before} ` : ''}<Text style={styles.lastWord}>{word}</Text></Text>
-        <Text style={styles.hint}>{clock(start)} → {clock(end)} ({seconds(end - start)})</Text>
+        <Text style={styles.hint}>Last word {clock(start)} → {clock(end)} ({seconds(end - start)})</Text>
         <View style={styles.row}>
           <Button style={styles.chip} onPress={() => onHear(start, Math.max(start + 100, end))} accessibilityLabel={`Hear ${word}`}>
             <Text style={styles.chipText}>▶ Hear it</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => moveLastWordStart(p, index, units.from, -STEP_MS))}>
+            <Text style={styles.chipText}>Start −0.10</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => moveLastWordStart(p, index, units.from, STEP_MS))}>
+            <Text style={styles.chipText}>Start +0.10</Text></Button>
           <Button style={styles.chip} onPress={() => apply((p) => setWordTiming(p, index, units.to, { end: Math.max(start + 60, end - STEP_MS) }))}>
             <Text style={styles.chipText}>End −0.10</Text></Button>
           <Button style={styles.chip} onPress={() => longer(index)}>
             <Text style={styles.chipText}>End +0.10</Text></Button>
+        </View>
+        {/* The line's own start and end (its words stay), and hearing the whole line. */}
+        <Text style={styles.hint}>Line {clock(lineStart)} → {clock(lineEnd)}</Text>
+        <View style={styles.row}>
+          <Button style={styles.chip} onPress={() => onHear(lineStart, Math.max(lineStart + 100, lineEnd))} accessibilityLabel="Hear the whole line">
+            <Text style={styles.chipText}>▶ Hear line</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => nudgeLineEdge(p, index, 'start', -STEP_MS))}><Text style={styles.chipText}>Start −0.10</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => nudgeLineEdge(p, index, 'start', STEP_MS))}><Text style={styles.chipText}>Start +0.10</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => nudgeLineEdge(p, index, 'end', -STEP_MS))}><Text style={styles.chipText}>End −0.10</Text></Button>
+          <Button style={styles.chip} onPress={() => apply((p) => nudgeLineEdge(p, index, 'end', STEP_MS))}><Text style={styles.chipText}>End +0.10</Text></Button>
         </View>
       </View>;
     }) : null}

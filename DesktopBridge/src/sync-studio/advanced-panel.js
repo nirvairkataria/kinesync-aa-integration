@@ -110,11 +110,22 @@
         const end = row.words[units.to].end ?? start;
         const before = row.words.slice(0, units.from).map((word) => word.text).join("").trim();
         const word = row.words.slice(units.from).map((unit) => unit.text.trim()).join("·");
+        const lineStart = A.lineStartOf(row) ?? start;
+        const lineEnd = A.rowEnd(row) ?? end;
+        const data = `data-index="${index}"`;
         return `<div class="list-item column"><span>${escape(before)} <b class="last-word">${escape(word)}</b></span>
-          <span class="muted small">${clock(start)} → ${clock(end)} (${seconds(end - start)})</span>
-          <div class="row-left">${button("lw-hear", "▶ Hear it", { cls: "chip", data: `data-index="${index}"` })}
+          <span class="muted small">Last word ${clock(start)} → ${clock(end)} (${seconds(end - start)})</span>
+          <div class="row-left">${button("lw-hear", "▶ Hear it", { cls: "chip", data })}
+            ${button("lw-start", "Start −0.10", { cls: "chip", data: `${data} data-ms="-100"` })}
+            ${button("lw-start", "Start +0.10", { cls: "chip", data: `${data} data-ms="100"` })}
             ${button("lw-shorter", "End −0.10", { cls: "chip", data: `data-index="${index}"` })}
             ${button("lw-longer", "End +0.10", { cls: "chip", data: `data-index="${index}"` })}</div>
+          <span class="muted small">Line ${clock(lineStart)} → ${clock(lineEnd)}</span>
+          <div class="row-left">${button("lw-hear-line", "▶ Hear line", { cls: "chip", data })}
+            ${button("lw-line", "Start −0.10", { cls: "chip", data: `${data} data-edge="start" data-ms="-100"` })}
+            ${button("lw-line", "Start +0.10", { cls: "chip", data: `${data} data-edge="start" data-ms="100"` })}
+            ${button("lw-line", "End −0.10", { cls: "chip", data: `${data} data-edge="end" data-ms="-100"` })}
+            ${button("lw-line", "End +0.10", { cls: "chip", data: `${data} data-edge="end" data-ms="100"` })}</div>
           ${fields.asking === index ? `<p class="muted small">The next line starts right after this word. Make room by starting the next line later, or let this word run over it (both are lit for a moment).</p>
             <div class="row-left">${button("lw-push", "Move the next line later", { cls: "chip accent", data: `data-index="${index}"` })}
               ${button("lw-overlap", "Let it overlap", { cls: "chip", data: `data-index="${index}"` })}
@@ -302,6 +313,25 @@
       },
       "lw-overlap": (target) => { const index = Number(target.dataset.index); fields.asking = null; apply((p) => A.extendLastWords(p, [index], 100, { overlap: true }).project); },
       "lw-ask-cancel": () => { fields.asking = null; render(); },
+      // The last word's start: never before the word before it starts, never past its own end.
+      "lw-start": (target) => {
+        const index = Number(target.dataset.index);
+        const units = lastUnits(index);
+        const row = project().lines[index];
+        const word = units && row ? row.words[units.from] : null;
+        if (!word || word.start == null) return;
+        const floor = (row.words[units.from - 1]?.start ?? -Infinity) + 60;
+        const ceiling = word.end != null ? word.end - 60 : Infinity;
+        const start = Math.max(0, floor, Math.min(ceiling, word.start + Number(target.dataset.ms)));
+        if (start !== word.start) apply((p) => K.setWordTiming(p, index, units.from, { start }));
+      },
+      "lw-hear-line": (target) => {
+        const row = project().lines[Number(target.dataset.index)];
+        const start = row ? A.lineStartOf(row) : null;
+        if (start == null) return;
+        hear(start, Math.max(start + 100, A.rowEnd(row) ?? start + 4000));
+      },
+      "lw-line": (target) => { const index = Number(target.dataset.index); apply((p) => A.nudgeLineEdge(p, index, target.dataset.edge, Number(target.dataset.ms))); },
       jump: (target) => { close(); onJump(Number(target.dataset.index)); },
       capitalize: () => {
         const sc = scope();
