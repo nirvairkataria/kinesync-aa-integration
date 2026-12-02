@@ -239,7 +239,7 @@ on the selection when there is one. Undo takes any of them back.
 - Fix instant last words: lrc.red syncs light a line's last word (or last
   syllables) at once and move straight on, its end the line's end tag. This
   finds the lines whose last word is shorter than a threshold you set (0.35 s
-  to start with; raise it to find more). Then, for all of them: "Natural
+  to start with, raise it to find more). Then, for all of them: "Natural
   length for all" (from the line's own pace, its other words' time per
   letter or the song's, between 0.18 and 1.5 s, never shorter than it was,
   and before the next line starts, with syllables lit together laid out one
