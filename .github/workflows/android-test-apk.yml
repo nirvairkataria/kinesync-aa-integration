@@ -109,11 +109,24 @@ jobs:
         run: |
           # Leave a resource trail in the log in case the runner dies again.
           ( while sleep 60; do echo "[resources] $(free -m | awk '/Mem:/{print "mem used " $3 "/" $2 " MB"}') $(free -m | awk '/Swap:/{print "swap " $3 " MB"}') $(df -h / | awk 'NR==2{print "disk free " $4}')"; done ) &
-          ./gradlew --no-daemon --stacktrace --max-workers=2 \
-            '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m' \
-            -Pkotlin.compiler.execution.strategy=in-process \
-            -PreactNativeArchitectures=arm64-v8a \
-            assembleRelease
+          # The Gradle plugin portal sometimes cannot be reached from the runner, and
+          # the build stops before compiling anything ("Plugin ... was not found").
+          # Then: say what the portal answers, wait, and try again (three tries).
+          portal="https://plugins.gradle.org/m2/org/gradle/toolchains/foojay-resolver-convention/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin/1.0.0/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin-1.0.0.pom"
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew --no-daemon --stacktrace --max-workers=2 \
+              '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m' \
+              -Pkotlin.compiler.execution.strategy=in-process \
+              -PreactNativeArchitectures=arm64-v8a \
+              assembleRelease 2>&1 | tee gradle-build.log
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "${status}" -eq 0 ]; then exit 0; fi
+            if ! grep -q "was not found in any of the following sources" gradle-build.log || [ "${attempt}" -eq 3 ]; then exit "${status}"; fi
+            echo "::warning::A Gradle plugin could not be downloaded (try ${attempt} of 3). The plugin portal answers: $(curl -sS -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 30 "${portal}" 2>&1 || true). Trying again in 60 s."
+            sleep 60
+          done
 
       - name: Sign and verify APK
         working-directory: ExpoLyrics
