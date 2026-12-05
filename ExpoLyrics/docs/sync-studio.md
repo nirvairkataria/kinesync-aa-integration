@@ -217,6 +217,9 @@ is kept on the device.
 
 ### Commands
 
+Every target, filter and action, with examples by task, is in
+[Sync Studio commands](sync-studio-commands.md).
+
 The Command box at the top of Advanced changes lines or words by a typed
 line, a target, a colon and an action:
 
