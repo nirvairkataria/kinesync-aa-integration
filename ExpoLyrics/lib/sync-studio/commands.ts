@@ -93,7 +93,7 @@ export function tokenize(text: string): Token[] {
 type Slot = 'SPEC' | 'NUM' | 'STR' | 'RE' | 'DUR';
 type Part = string;
 const SLOTS: Record<Slot, { hint: string; example: string }> = {
-  SPEC: { hint: 'line numbers, like 3-7 or 1, 4, 9, or *5* (lines with the same text as 5; *5 before it, 5* after it)', example: '1-4' },
+  SPEC: { hint: 'line numbers, like 3-7 or 1, 4, 9, or *5* (lines with the same text as 5; *5 up to it, 5* from it on)', example: '1-4' },
   NUM: { hint: 'a number, like 2', example: '2' },
   STR: { hint: 'text in quotes, like "yeah"', example: '"yeah"' },
   RE: { hint: 'a pattern, like /^\\(.*\\)$/', example: '/^\\(/' },
@@ -421,9 +421,9 @@ function resolve(project: StudioProject, command: Command, context: CommandConte
       lines = Array.from(new Set(refs.flatMap((ref) => {
         const own = ref.n - 1;
         if (!ref.before && !ref.after) return [own];
-        // *5*: every line with line 5's text (5 too). *5: those before it. 5*: those after it.
+        // *5*: every line with line 5's text. *5: those up to it. 5*: those from it on. Line 5 itself always.
         return every.filter((i) => lyric(i) && sameText(i, own)
-          && (ref.before && ref.after ? true : ref.before ? i < own : i > own));
+          && (ref.before && ref.after ? true : ref.before ? i <= own : i >= own));
       }))).sort((a, b) => a - b);
       break;
     }

@@ -54690,7 +54690,7 @@
     return tokens;
   }
   var SLOTS = {
-    SPEC: { hint: "line numbers, like 3-7 or 1, 4, 9, or *5* (lines with the same text as 5; *5 before it, 5* after it)", example: "1-4" },
+    SPEC: { hint: "line numbers, like 3-7 or 1, 4, 9, or *5* (lines with the same text as 5; *5 up to it, 5* from it on)", example: "1-4" },
     NUM: { hint: "a number, like 2", example: "2" },
     STR: { hint: 'text in quotes, like "yeah"', example: '"yeah"' },
     RE: { hint: "a pattern, like /^\\(.*\\)$/", example: "/^\\(/" },
@@ -54995,7 +54995,7 @@
         lines = Array.from(new Set(refs.flatMap((ref) => {
           const own2 = ref.n - 1;
           if (!ref.before && !ref.after) return [own2];
-          return every.filter((i) => lyric(i) && sameText(i, own2) && (ref.before && ref.after ? true : ref.before ? i < own2 : i > own2));
+          return every.filter((i) => lyric(i) && sameText(i, own2) && (ref.before && ref.after ? true : ref.before ? i <= own2 : i >= own2));
         }))).sort((a, b) => a - b);
         break;
       }

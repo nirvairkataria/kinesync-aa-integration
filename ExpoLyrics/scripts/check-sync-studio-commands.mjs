@@ -88,14 +88,14 @@ assert.equal(C.runCommand(song, 'lines 1: shfit +1s').ok, false);
 assert.equal(C.runCommand(song, 'lines containing "zzz": flag').ok, false);
 assert.equal(C.runCommand(song, 'words "won" in line 1: make ad-lib').ok, true);
 
-// Lines by their text: *N (same text before N), N* (after it), *N* (every line with N's text, N too).
+// Lines by their text: *N (same text up to N), N* (from N on), *N* (every line with N's text), N itself always.
 {
   const chorus = { ...song, lines: [song.lines[2], song.lines[0], { ...song.lines[2], id: 'x' }, song.lines[3], { ...song.lines[2], id: 'y' }] };
   assert.deepEqual(C.previewCommand(chorus, 'lines *3*: flag').lines, [0, 2, 4]);
-  assert.deepEqual(C.previewCommand(chorus, 'lines *3: flag').lines, [0]);
-  assert.deepEqual(C.previewCommand(chorus, 'lines 3*: flag').lines, [4]);
-  assert.deepEqual(C.previewCommand(chorus, 'lines *3, 4: flag').lines, [0, 3]);
-  assert.match(C.previewCommand(chorus, 'lines 2*: flag').error, /No lines match/, 'nothing after with that text');
+  assert.deepEqual(C.previewCommand(chorus, 'lines *3: flag').lines, [0, 2], 'up to line 3, line 3 too');
+  assert.deepEqual(C.previewCommand(chorus, 'lines 3*: flag').lines, [2, 4], 'from line 3 on, line 3 too');
+  assert.deepEqual(C.previewCommand(chorus, 'lines *3, 4: flag').lines, [0, 2, 3]);
+  assert.deepEqual(C.previewCommand(chorus, 'lines 2*: flag').lines, [1], 'only itself when nothing after has its text');
   assert.ok(C.completeCommand('lines ').suggestions.some((s) => /\*5\*/.test(s.label)), 'the hint shows the stars');
   const out = C.runCommand(chorus, 'last word of lines *1*: move end +100ms');
   assert.deepEqual([0, 2, 4].map((i) => out.project.lines[i].words.at(-1).end), [3850, 3850, 3850]);
