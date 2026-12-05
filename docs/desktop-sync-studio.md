@@ -127,6 +127,18 @@ combine, split at a word, spread words, close gaps, clear word timing,
 ad-libs, duet (several lines at once) and delete. Hindi / English script is
 the phone's only, as it uses the phone's Gemini key.
 
+### Commands
+
+The Command box at the top of Advanced (or **/** to go straight to it) takes
+the phone's command language, like `lines 3-7: shift +0.25s` or `last word of
+lines with last word under 350ms: move end +200ms` (see the phone's Sync
+Studio guide for the whole language). As in an editor, suggestions for what
+can come next show under the box as you type: **↑ ↓** pick one, **Tab**
+puts it in, and **Enter** runs the command (or puts in the picked
+suggestion). The box shows which lines a command reaches, numbered as in the
+list, or what is wrong, before anything changes. **↑** in an empty box
+brings back earlier commands. Each command is one undo step.
+
 ## Preview
 
 **Preview** plays your sync in the real lyrics player, in the Spicy or AMLL

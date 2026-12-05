@@ -160,7 +160,7 @@ textarea { resize: vertical; min-height: 120px; line-height: 1.45; }
 
 .line {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr) 20px 28px;
+  grid-template-columns: 104px minmax(0, 1fr) 20px 28px;
   gap: 10px;
   align-items: baseline;
   padding: 7px 10px;
@@ -374,3 +374,18 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .list-item.column { flex-direction: column; align-items: stretch; cursor: default; }
 .last-word { color: var(--accent); }
 .time-label.grow { flex: 1; }
+
+/* The command box (Advanced): an editor-like field with suggestions under it. */
+.command-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; margin-bottom: 10px; border: 1px solid var(--accent); border-radius: 14px; background: var(--surface); }
+.command-field { position: relative; }
+.command-input { font-family: var(--font-mono); font-size: 0.95rem; }
+.command-suggestions { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; margin: 4px 0 0; padding: 4px; list-style: none; max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 10px; background: #1b1e28; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.command-suggestions li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.command-suggestions li .label { font-family: var(--font-mono); }
+.command-suggestions li.active, .command-suggestions li:hover { background: var(--accent-soft); color: var(--accent); }
+.command-suggestions li.hint { color: var(--muted); font-style: italic; cursor: default; }
+.command-suggestions li.hint:hover { background: transparent; }
+#command-preview code { font-family: var(--font-mono); color: var(--text); }
+.command-error { color: #ffb4a8; }
+.line-number { display: inline-block; min-width: 1.8em; color: var(--faint); text-align: right; margin-right: 4px; }

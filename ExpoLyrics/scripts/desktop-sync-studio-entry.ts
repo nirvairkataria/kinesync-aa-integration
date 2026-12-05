@@ -7,6 +7,7 @@ import * as engine from '@/lib/sync-studio/engine';
 import { createStudioHistory, MAX_HISTORY } from '@/lib/sync-studio/history';
 import { createStudioController, HOLD_END_MS, NEXT_LINE_LEAD_IN_MS, songMatches } from '@/lib/sync-studio/session';
 import * as advanced from '@/lib/sync-studio/advanced';
+import * as commands from '@/lib/sync-studio/commands';
 import { DEFAULT_SYNC_STUDIO_SETTINGS, HEAR_LEARN_WINDOW, HEAR_OFFSET_MAX_MS, hearEndTrim, hearRange, learnHearEnd, normalizeSyncStudioSettings } from '@/lib/sync-studio/settings';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES } from '@/lib/sync-studio/syllables';
 import { characters } from '@/lib/sync-studio/swipe';
@@ -16,6 +17,8 @@ import { buildDefaultLrcFilename, lyricsToLrc } from '@/lib/lyrics-lrc-export';
   ...engine,
   // The Advanced tools (lib/sync-studio/advanced.ts), as K.advanced.
   advanced,
+  // The command language (lib/sync-studio/commands.ts), as K.commands.
+  commands,
   createStudioHistory, MAX_HISTORY,
   createStudioController, HOLD_END_MS, NEXT_LINE_LEAD_IN_MS, songMatches,
   DEFAULT_SYNC_STUDIO_SETTINGS, normalizeSyncStudioSettings, HEAR_LEARN_WINDOW, HEAR_OFFSET_MAX_MS, hearEndTrim, hearRange, learnHearEnd,

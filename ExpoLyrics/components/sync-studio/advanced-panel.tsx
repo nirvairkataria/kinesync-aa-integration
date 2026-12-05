@@ -14,6 +14,7 @@ import {
   stretchTiming,
 } from '@/lib/sync-studio/advanced';
 import { canBeDuet, lineText, parseTimeInput, setDuet, setWordTiming, type StudioProject } from '@/lib/sync-studio/engine';
+import { applySuggestion, COMMAND_EXAMPLES, completeCommand, previewCommand, runCommand } from '@/lib/sync-studio/commands';
 import { syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 
 type Apply = (edit: (p: StudioProject) => StudioProject) => unknown;
@@ -114,6 +115,8 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
           <Button style={[styles.chip, styles.chipAccent]} onPress={onSelectLines}><Text style={styles.chipText}>{scope ? 'Change' : 'Select lines'}</Text></Button>
         </View>
         {result ? <Text style={styles.result}>{result}</Text> : null}
+
+        <CommandTool project={project} selection={picked} language={syllableLanguage} apply={apply} done={done} />
 
         <Text style={styles.group}>Whole song</Text>
         {section('edit', 'document-text-outline', 'Edit lyrics as text', 'Add, remove or change lines anywhere. Unchanged lines keep their timing.',
@@ -375,6 +378,72 @@ function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (sho
   </View>;
 }
 
+/** Commands typed this session, newest first (kept while the app is open). */
+let recentCommands: string[] = [];
+
+/**
+ * The command box (lib/sync-studio/commands.ts): type what to change, like
+ * "lines 3-7: shift +0.25s". Suggestions for what can come next show as you
+ * type (tap one to put it in), the lines it reaches show before anything
+ * changes, and Run applies it as one undo step.
+ */
+function CommandTool({ project, selection, language, apply, done }: {
+  project: StudioProject; selection: number[]; language: SyllableLanguage; apply: Apply;
+  done: (message: string, options?: { restructured?: boolean }) => void;
+}) {
+  const [text, setText] = useState('');
+  const [recent, setRecent] = useState(recentCommands);
+  const context = { selection, language };
+  const { suggestions } = completeCommand(text);
+  const preview = text.trim() ? previewCommand(project, text, context) : null;
+  const run = () => {
+    if (!preview?.ok) return;
+    let message = '';
+    let restructured = false;
+    apply((p) => {
+      const out = runCommand(p, text, context);
+      message = out.ok ? out.message : out.error;
+      // Lines added or removed: a selection by row would point at other lines now.
+      restructured = out.ok && out.project.lines.length !== p.lines.length;
+      return out.ok ? out.project : p;
+    });
+    done(message, { restructured });
+    recentCommands = [text.trim(), ...recentCommands.filter((entry) => entry !== text.trim())].slice(0, 10);
+    setRecent(recentCommands);
+    setText('');
+  };
+  return <View style={styles.commandCard}>
+    <Text style={styles.cardTitle}>Command</Text>
+    <TextInput style={[styles.input, styles.commandInput]} value={text} onChangeText={setText} onSubmitEditing={run}
+      placeholder="lines 3-7: shift +0.25s" placeholderTextColor={Design.muted} autoCapitalize="none" autoCorrect={false}
+      spellCheck={false} returnKeyType="go" blurOnSubmit={false} accessibilityLabel="Command" />
+    {suggestions.length ? <View style={styles.row}>
+      {suggestions.map((suggestion) => suggestion.hint
+        ? <Text key={suggestion.label} style={styles.hint}>{suggestion.label}</Text>
+        : <Button key={suggestion.label} style={styles.chip} onPress={() => setText((current) => applySuggestion(current, suggestion))}
+            accessibilityLabel={`${suggestion.label}: ${suggestion.detail}`}>
+            <Text style={styles.chipText}>{suggestion.label}</Text>
+          </Button>)}
+    </View> : null}
+    {preview ? preview.ok ? <View style={styles.stack}>
+      <Text style={styles.hint}>Reaches {preview.summary}:</Text>
+      {preview.lines.slice(0, 5).map((index) => <Text key={index} style={styles.hint} numberOfLines={1}>
+        {index + 1} · {project.lines[index] ? lineText(project.lines[index]) || '♪' : ''}</Text>)}
+      {preview.lines.length > 5 ? <Text style={styles.hint}>and {preview.lines.length - 5} more</Text> : null}
+    </View> : <Text style={styles.commandError}>{preview.error}</Text> : null}
+    <Button style={[styles.primary, !preview?.ok && styles.disabled]} disabled={!preview?.ok} onPress={run}>
+      <Text style={styles.primaryText}>Run</Text></Button>
+    {!text && recent.length ? <View style={styles.stack}>
+      <Text style={styles.hint}>Recent</Text>
+      {recent.map((entry) => <Button key={entry} style={styles.issue} onPress={() => setText(entry)}><Text style={styles.commandText}>{entry}</Text></Button>)}
+    </View> : null}
+    {!text && !recent.length ? <View style={styles.stack}>
+      <Text style={styles.hint}>Examples (tap one). Line numbers are the rows in the list, from 1.</Text>
+      {COMMAND_EXAMPLES.map((entry) => <Button key={entry} style={styles.issue} onPress={() => setText(entry)}><Text style={styles.commandText}>{entry}</Text></Button>)}
+    </View> : null}
+  </View>;
+}
+
 const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
 /** Start and end −0.10 / +0.10 in the last words' list. */
 const STEP_MS = 100;
@@ -553,6 +622,10 @@ const styles = StyleSheet.create({
   cardBody: { paddingHorizontal: 14, paddingBottom: 14, gap: 8 },
   hint: { color: Design.muted, fontSize: 12, lineHeight: 17 },
   wordList: { maxHeight: 300 },
+  commandCard: { gap: 8, padding: 12, borderRadius: 18, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.accent },
+  commandInput: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14 },
+  commandText: { color: Design.text, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13 },
+  commandError: { color: '#FFB4A8', fontSize: 13, lineHeight: 18 },
   msInput: { width: 72, textAlign: 'center', paddingVertical: 6 },
   lastWord: { color: Design.accent, fontWeight: '800' },
   stack: { gap: 8 },

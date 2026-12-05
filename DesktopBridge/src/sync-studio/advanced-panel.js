@@ -441,15 +441,118 @@
     });
     dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
     dialog.addEventListener("cancel", (event) => {
+      if (document.activeElement === input && !list.hidden) { event.preventDefault(); list.hidden = true; return; }
       // Esc in the text editor goes back to the tools first.
       if (fields.editing != null) { event.preventDefault(); fields.editing = null; render(); }
     });
-    history.subscribe(() => { if (dialog.open && fields.editing == null) render(); });
+    history.subscribe(() => { if (dialog.open && fields.editing == null) { render(); renderCommand(); } });
 
-    function open() {
+    // ---- The command box (K.commands): type a change, with suggestions as you type ----
+
+    const C = K.commands;
+    const input = document.getElementById("command-input");
+    const list = document.getElementById("command-suggestions");
+    const previewNode = document.getElementById("command-preview");
+    /** The suggestions shown, the highlighted one (-1: none), and earlier commands (↑ in an empty box). */
+    let shown = [];
+    let active = -1;
+    const recent = [];
+    let recall = -1;
+    const commandContext = () => ({ selection: selection(), language: settings().syllableLanguage });
+
+    function renderCommand() {
+      const text = input.value;
+      shown = C.completeCommand(text).suggestions;
+      if (active >= shown.length) active = shown.length - 1;
+      list.hidden = !shown.length || document.activeElement !== input;
+      list.innerHTML = shown.map((suggestion, i) => suggestion.hint
+        ? `<li class="hint" role="option" aria-disabled="true">${escape(suggestion.label)}</li>`
+        : `<li role="option" data-index="${i}" class="${i === active ? "active" : ""}" aria-selected="${i === active}">
+            <span class="label">${escape(suggestion.label)}</span><span class="muted small">${escape(suggestion.detail)}</span></li>`).join("");
+      if (!text.trim()) {
+        previewNode.innerHTML = `Examples: ${C.COMMAND_EXAMPLES.slice(0, 3).map((entry) => `<code>${escape(entry)}</code>`).join(" · ")}. Line numbers are the rows in the list, from 1. ↑ for earlier commands.`;
+        return;
+      }
+      const preview = C.previewCommand(project(), text, commandContext());
+      previewNode.innerHTML = preview.ok
+        ? `Reaches ${escape(preview.summary)}: ${preview.lines.slice(0, 4).map((index) => `<b>${index + 1}</b> ${escape(K.lineText(project().lines[index]) || "♪")}`).join(" · ")}${preview.lines.length > 4 ? ` and ${preview.lines.length - 4} more` : ""}. Enter runs it.`
+        : `<span class="command-error">${escape(preview.error)}</span>`;
+    }
+    const accept = (index) => {
+      const suggestion = shown[index];
+      if (!suggestion || suggestion.hint) return false;
+      input.value = C.applySuggestion(input.value, suggestion);
+      active = -1;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      renderCommand();
+      return true;
+    };
+    const runTyped = () => {
+      const text = input.value.trim();
+      if (!text) return;
+      let outcome = null;
+      let restructured = false;
+      apply((p) => {
+        outcome = C.runCommand(p, text, commandContext());
+        // Lines added or removed: a selection by row would point at other lines now.
+        restructured = outcome.ok && outcome.project.lines.length !== p.lines.length;
+        return outcome.ok ? outcome.project : p;
+      });
+      if (!outcome?.ok) { renderCommand(); return; }
+      if (recent[0] !== text) recent.unshift(text);
+      recent.length = Math.min(recent.length, 20);
+      recall = -1;
+      input.value = "";
+      if (restructured) setSelection([]);
+      done(outcome.message);
+      renderCommand();
+    };
+    input.addEventListener("input", () => { active = -1; recall = -1; renderCommand(); });
+    input.addEventListener("focus", renderCommand);
+    input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
+    list.addEventListener("mousedown", (event) => {
+      const item = event.target.closest("li[data-index]");
+      if (!item) return;
+      event.preventDefault();
+      accept(Number(item.dataset.index));
+    });
+    input.addEventListener("keydown", (event) => {
+      const choices = shown.map((suggestion, i) => (suggestion.hint ? -1 : i)).filter((i) => i >= 0);
+      if (event.key === "ArrowDown" && choices.length) {
+        event.preventDefault();
+        active = choices[(choices.indexOf(active) + 1) % choices.length];
+        renderCommand();
+      } else if (event.key === "ArrowUp" && !input.value.trim() && recent.length) {
+        // An empty box: earlier commands, newest first.
+        event.preventDefault();
+        recall = Math.min(recent.length - 1, recall + 1);
+        input.value = recent[recall];
+        renderCommand();
+      } else if (event.key === "ArrowUp" && choices.length) {
+        event.preventDefault();
+        active = choices[(choices.indexOf(active) - 1 + choices.length) % choices.length];
+        renderCommand();
+      } else if (event.key === "Tab" && choices.length) {
+        event.preventDefault();
+        accept(active >= 0 ? active : choices[0]);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (active >= 0 && accept(active)) return;
+        runTyped();
+      } else if (event.key === "Escape" && !list.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        list.hidden = true;
+      }
+    });
+
+    function open({ command = false } = {}) {
       result = "";
       if (!dialog.open) dialog.showModal();
       render();
+      renderCommand();
+      if (command) input.focus();
     }
     function close() { if (dialog.open) dialog.close(); }
     return { open, close, isOpen: () => dialog.open, refresh: render };

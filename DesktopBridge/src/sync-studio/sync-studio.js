@@ -228,7 +228,7 @@
       const mark = picking && picking.has(i)
         ? `<span class="line-state pick-mark">${batch.picked.includes(i) ? "☑" : "☐"}</span>` : lineState(line);
       return `<div class="${lineClasses(line, i, picking ? -1 : state.cursor)}${pick}" data-index="${i}">
-      <span class="line-time">${line.instrumental ? stamp(line.start) : stamp(K.rowStart(line))}</span>
+      <span class="line-time"><span class="line-number" title="Line ${i + 1}, for commands (/)">${i + 1}</span> ${line.instrumental ? stamp(line.start) : stamp(K.rowStart(line))}</span>
       <span class="line-text">${unitsHtml(line, { marks: !picking && i === state.cursor && state.stage === "words", focus: state.focus })}</span>
       ${mark}
       ${picking ? "<span></span>" : `<button type="button" class="line-more" data-menu="${i}" title="Edit this line (or right-click it)" aria-label="Edit line">⋯</button>`}
@@ -958,7 +958,7 @@
     ]],
     ["Editing", [
       ["E", "Line menu of the highlighted line"], ["W", "Adjust words (Lines: Adjust timing)"], ["S", "Split syllables"],
-      ["M", "Mark the highlighted line to fix (or clear it)"], ["A", "Advanced"], ["1 2", "Lines or Words"],
+      ["M", "Mark the highlighted line to fix (or clear it)"], ["A", "Advanced"], ["/", "A command (in Advanced): ↑ ↓ and Tab pick a suggestion, Enter runs it, ↑ in an empty box brings back earlier ones"], ["1 2", "Lines or Words"],
       ["Ctrl+C X V", "Lines: copy, cut, paste a line"], ["Ctrl+Z", "Undo (Shift or Ctrl+Y: redo)"],
     ]],
     ["Switches", [
@@ -1028,6 +1028,7 @@
     else if (key === "p") { if (state.mode === "preview") backToEdit(); else openPreview(); }
     else if (key === "?" || (key === "/" && event.shiftKey)) showShortcuts();
     else if (key === "a" && state.mode === "edit") advancedPanel.open();
+    else if (key === "/" && !event.shiftKey && state.mode === "edit") advancedPanel.open({ command: true });
     else if (key === "w" && state.mode === "edit") lineEditor.open(state.cursor, state.stage === "words" && !project().lines[state.cursor]?.instrumental && project().lines[state.cursor]?.words.length ? "words" : "timing");
     else if ((key === "1" || key === "2") && state.mode === "edit") $("stage").querySelector(`button[data-stage="${key === "1" ? "lines" : "words"}"]`)?.click();
     else if (key === "l") toggleLastCommit();

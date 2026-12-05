@@ -215,6 +215,43 @@ is kept on the device.
 
 ## Advanced
 
+### Commands
+
+The Command box at the top of Advanced changes lines or words by a typed
+line, a target, a colon and an action:
+
+```
+lines 3-7: shift +0.25s
+ad-libs containing "oh": shift -100ms
+last word of lines with last word under 350ms: move end +200ms
+words "yeah" in all lines: make ad-lib
+lines 4-6: combine with ","
+selected lines: replace "gonna" with "going to"
+first word of lines 10-12: commit to previous
+```
+
+- Lines: `all lines`, `lines 3-7` (or `lines 1, 4, 9-12`), `line 5`,
+  `selected lines`, `main lines`, `ad-libs`, `duet lines`, `unsynced lines`,
+  `flagged lines`. Line numbers are the numbers shown on each row. Narrow
+  them with `containing "text"`, `matching /pattern/` or `with last word
+  under 350ms`.
+- Words in those lines: `first word of`, `last word of`, `word 2 of`,
+  `words "yeah" in`, `every word of`, before the lines.
+- Actions on lines: `shift`, `move start`, `move end` (a time like +0.25s,
+  -100ms or 200ms), `make ad-libs`, `make main lines`, `make duet`, `make main
+  singer`, `delete`, `combine` (or `combine with ","`), `capitalize first
+  word`, `remove end punctuation`, `replace "a" with "b"`, `split syllables`,
+  `join syllables`, `fix last word`, `lengthen last word`, `lengthen line`,
+  `close gaps`, `spread words`, `clear word timing`, `add breaks`, `flag`,
+  `unflag`. On words: `shift`, `move start`, `move end`, `make ad-lib`,
+  `join syllables`, `commit to previous`, `commit to next`.
+
+Suggestions for what can come next show under the box as you type (tap one
+to put it in). Before anything changes, the box shows which lines the command
+reaches, or what is wrong with it (with "did you mean" for a misspelt word).
+Run applies it as one undo step. Recent commands are listed while the box is
+empty. Capitals do not matter.
+
 The Advanced button (the tools icon, next to the eye icon for Preview, on
 the row with Rewind and the lead-in) opens quick edits for many lines at
 once. "Select lines" picks lines in the list (tap each, or hold a line to pick

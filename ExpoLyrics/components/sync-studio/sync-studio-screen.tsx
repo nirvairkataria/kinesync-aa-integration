@@ -557,7 +557,8 @@ const StudioRow = memo(function StudioRow({ row, index, active, live, pick, onPr
           })}
           {row.background ? ')' : ''}
         </Text>}
-      <Text style={styles.rowTime}>{row.oppositeAligned ? 'DUET  ·  ' : ''}{formatTime(start)}{row.end != null ? ` → ${formatTime(row.end)}` : ''}{row.flagged ? '  ·  marked to fix' : ''}</Text>
+      {/* The row's number, for commands in Advanced ("lines 3-7: …"). */}
+      <Text style={styles.rowTime}>{index + 1}  ·  {row.oppositeAligned ? 'DUET  ·  ' : ''}{formatTime(start)}{row.end != null ? ` → ${formatTime(row.end)}` : ''}{row.flagged ? '  ·  marked to fix' : ''}</Text>
     </View>
     {pick && pick !== 'off' ? <Ionicons name={pick === 'picked' ? 'checkbox' : 'square-outline'} size={20} color={pick === 'picked' ? Design.accent : Design.muted} />
       : <Ionicons name={row.flagged ? 'flag' : synced ? 'checkmark-circle' : start != null ? 'time-outline' : 'ellipse-outline'} size={18}
