@@ -131,7 +131,8 @@ the phone's only, as it uses the phone's Gemini key.
 
 The Command box at the top of Advanced (or **/** to go straight to it) takes
 the phone's command language, like `lines 3-7: shift +0.25s` or `last word of
-lines with last word under 350ms: move end +200ms` (see the phone's Sync
+lines with last word under 350ms: move end +200ms`, or `lines *5*: shift
++100ms` for every line with line 5's text (`*5` before it, `5*` after it) (see the phone's Sync
 Studio guide for the whole language). As in an editor, suggestions for what
 can come next show under the box as you type: **↑ ↓** pick one, **Tab**
 puts it in, and **Enter** runs the command (or puts in the picked

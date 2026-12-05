@@ -232,7 +232,10 @@ first word of lines 10-12: commit to previous
 
 - Lines: `all lines`, `lines 3-7` (or `lines 1, 4, 9-12`), `line 5`,
   `selected lines`, `main lines`, `ad-libs`, `duet lines`, `unsynced lines`,
-  `flagged lines`. Line numbers are the numbers shown on each row. Narrow
+  `flagged lines`. Line numbers are the numbers shown on each row. A star
+  picks lines by their text: `lines *5*` is every line with line 5's text
+  (5 too), `lines *5` those before line 5, and `lines 5*` those after it.
+  They mix with numbers, as in `lines *5, 9`. Narrow
   them with `containing "text"`, `matching /pattern/` or `with last word
   under 350ms`.
 - Words in those lines: `first word of`, `last word of`, `word 2 of`,

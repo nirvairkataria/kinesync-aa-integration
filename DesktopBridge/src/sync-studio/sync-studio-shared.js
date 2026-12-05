@@ -54666,6 +54666,12 @@
         i++;
         continue;
       }
+      const starred = /^(?:\*\d+\*?|\d+\*)/.exec(rest);
+      if (starred) {
+        tokens.push({ type: "num", text: starred[0], value: starred[0], start: i, end: i + starred[0].length });
+        i += starred[0].length;
+        continue;
+      }
       const num = /^[+\-−]?\d+(?:\.\d+)?(?:ms|s)?(?:-\d+)?/i.exec(rest);
       if (num) {
         tokens.push({ type: "num", text: num[0], value: num[0], start: i, end: i + num[0].length });
@@ -54684,7 +54690,7 @@
     return tokens;
   }
   var SLOTS = {
-    SPEC: { hint: "line numbers, like 3-7 or 1, 4, 9", example: "1-4" },
+    SPEC: { hint: "line numbers, like 3-7 or 1, 4, 9, or *5* (lines with the same text as 5; *5 before it, 5* after it)", example: "1-4" },
     NUM: { hint: "a number, like 2", example: "2" },
     STR: { hint: 'text in quotes, like "yeah"', example: '"yeah"' },
     RE: { hint: "a pattern, like /^\\(.*\\)$/", example: "/^\\(/" },
@@ -54832,10 +54838,14 @@
           for (; ; ) {
             const current = this.tokens[at2];
             const range = current?.type === "num" ? /^(\d+)(?:-(\d+))?$/.exec(current.text) : null;
-            if (!range) return numbers.length ? { pos: at2 - 1, value: numbers } : null;
-            const from = Number(range[1]);
-            const to = range[2] ? Number(range[2]) : from;
-            for (let n = Math.min(from, to); n <= Math.max(from, to) && numbers.length < 1e4; n++) numbers.push(n);
+            const star = current?.type === "num" ? /^(\*)?(\d+)(\*)?$/.exec(current.text) : null;
+            if (star && (star[1] || star[3])) {
+              numbers.push({ n: Number(star[2]), before: Boolean(star[1]), after: Boolean(star[3]) });
+            } else if (range) {
+              const from = Number(range[1]);
+              const to = range[2] ? Number(range[2]) : from;
+              for (let n = Math.min(from, to); n <= Math.max(from, to) && numbers.length < 1e4; n++) numbers.push({ n, before: false, after: false });
+            } else return numbers.length ? { pos: at2 - 1, value: numbers } : null;
             at2++;
             if (this.tokens[at2]?.type === "punct" && this.tokens[at2].text === ",") {
               at2++;
@@ -54978,9 +54988,15 @@
         lines = every.filter(lyric);
         break;
       case "spec": {
-        const wanted = value.filter((n) => n >= 1 && n <= rows.length);
-        if (!wanted.length) return { error: `There are ${rows.length} lines: pick numbers from 1 to ${rows.length}.` };
-        lines = Array.from(new Set(wanted.map((n) => n - 1))).sort((a, b) => a - b);
+        const refs = value;
+        const outside = refs.find((ref) => ref.n < 1 || ref.n > rows.length);
+        if (outside) return { error: `There are ${rows.length} lines: pick numbers from 1 to ${rows.length}.` };
+        const sameText = (a, b) => lineText(rows[a]).toLocaleLowerCase() === lineText(rows[b]).toLocaleLowerCase();
+        lines = Array.from(new Set(refs.flatMap((ref) => {
+          const own2 = ref.n - 1;
+          if (!ref.before && !ref.after) return [own2];
+          return every.filter((i) => lyric(i) && sameText(i, own2) && (ref.before && ref.after ? true : ref.before ? i < own2 : i > own2));
+        }))).sort((a, b) => a - b);
         break;
       }
       case "one": {
@@ -55186,7 +55202,8 @@
     'lines 4-6: combine with ","',
     "all lines: capitalize first word",
     'selected lines: replace "gonna" with "going to"',
-    "first word of lines 10-12: commit to previous"
+    "first word of lines 10-12: commit to previous",
+    "lines *5*: shift +100ms"
   ];
 
   // lib/sync-studio/settings.ts

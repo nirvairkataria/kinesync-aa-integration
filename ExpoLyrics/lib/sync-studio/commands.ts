@@ -62,6 +62,13 @@ export function tokenize(text: string): Token[] {
       i++;
       continue;
     }
+    // A line by its text: *5 (same text before line 5), 5* (after it), *5* (anywhere).
+    const starred = /^(?:\*\d+\*?|\d+\*)/.exec(rest);
+    if (starred) {
+      tokens.push({ type: 'num', text: starred[0], value: starred[0], start: i, end: i + starred[0].length });
+      i += starred[0].length;
+      continue;
+    }
     const num = /^[+\-−]?\d+(?:\.\d+)?(?:ms|s)?(?:-\d+)?/i.exec(rest);
     if (num) {
       tokens.push({ type: 'num', text: num[0], value: num[0], start: i, end: i + num[0].length });
@@ -86,7 +93,7 @@ export function tokenize(text: string): Token[] {
 type Slot = 'SPEC' | 'NUM' | 'STR' | 'RE' | 'DUR';
 type Part = string;
 const SLOTS: Record<Slot, { hint: string; example: string }> = {
-  SPEC: { hint: 'line numbers, like 3-7 or 1, 4, 9', example: '1-4' },
+  SPEC: { hint: 'line numbers, like 3-7 or 1, 4, 9, or *5* (lines with the same text as 5; *5 before it, 5* after it)', example: '1-4' },
   NUM: { hint: 'a number, like 2', example: '2' },
   STR: { hint: 'text in quotes, like "yeah"', example: '"yeah"' },
   RE: { hint: 'a pattern, like /^\\(.*\\)$/', example: '/^\\(/' },
@@ -172,7 +179,9 @@ const KEYWORDS = Array.from(new Set([...WORD_SELECTORS, ...LINE_BASES, ...FILTER
 
 // ---- Parsing ----
 
-type Value = string | number | number[] | RegExp;
+/** A line in `lines …`: its number, or with * the other lines with its text (before it, after it, or both). */
+type LineRef = { n: number; before: boolean; after: boolean };
+type Value = string | number | LineRef[] | RegExp;
 type Matched<Id extends string> = { id: Id; values: Value[] };
 export type Command = {
   words: Matched<WordSelectorId> | null;
@@ -235,15 +244,19 @@ class Parser {
         try { return { pos: pos + 1, value: new RegExp(token.value, flags.includes('i') ? flags : `${flags}i`) }; } catch { return null; }
       }
       case 'SPEC': {
-        const numbers: number[] = [];
+        const numbers: LineRef[] = [];
         let at = pos;
         for (;;) {
           const current = this.tokens[at];
           const range = current?.type === 'num' ? /^(\d+)(?:-(\d+))?$/.exec(current.text) : null;
-          if (!range) return numbers.length ? { pos: at - 1, value: numbers } : null;
-          const from = Number(range[1]);
-          const to = range[2] ? Number(range[2]) : from;
-          for (let n = Math.min(from, to); n <= Math.max(from, to) && numbers.length < 10000; n++) numbers.push(n);
+          const star = current?.type === 'num' ? /^(\*)?(\d+)(\*)?$/.exec(current.text) : null;
+          if (star && (star[1] || star[3])) {
+            numbers.push({ n: Number(star[2]), before: Boolean(star[1]), after: Boolean(star[3]) });
+          } else if (range) {
+            const from = Number(range[1]);
+            const to = range[2] ? Number(range[2]) : from;
+            for (let n = Math.min(from, to); n <= Math.max(from, to) && numbers.length < 10000; n++) numbers.push({ n, before: false, after: false });
+          } else return numbers.length ? { pos: at - 1, value: numbers } : null;
           at++;
           if (this.tokens[at]?.type === 'punct' && this.tokens[at].text === ',') {
             at++;
@@ -401,9 +414,17 @@ function resolve(project: StudioProject, command: Command, context: CommandConte
   switch (command.base.id) {
     case 'all': lines = every.filter(lyric); break;
     case 'spec': {
-      const wanted = (value as number[]).filter((n) => n >= 1 && n <= rows.length);
-      if (!wanted.length) return { error: `There are ${rows.length} lines: pick numbers from 1 to ${rows.length}.` };
-      lines = Array.from(new Set(wanted.map((n) => n - 1))).sort((a, b) => a - b);
+      const refs = value as LineRef[];
+      const outside = refs.find((ref) => ref.n < 1 || ref.n > rows.length);
+      if (outside) return { error: `There are ${rows.length} lines: pick numbers from 1 to ${rows.length}.` };
+      const sameText = (a: number, b: number) => lineText(rows[a]).toLocaleLowerCase() === lineText(rows[b]).toLocaleLowerCase();
+      lines = Array.from(new Set(refs.flatMap((ref) => {
+        const own = ref.n - 1;
+        if (!ref.before && !ref.after) return [own];
+        // *5*: every line with line 5's text (5 too). *5: those before it. 5*: those after it.
+        return every.filter((i) => lyric(i) && sameText(i, own)
+          && (ref.before && ref.after ? true : ref.before ? i < own : i > own));
+      }))).sort((a, b) => a - b);
       break;
     }
     case 'one': {
@@ -559,4 +580,5 @@ export const COMMAND_EXAMPLES = [
   'all lines: capitalize first word',
   'selected lines: replace "gonna" with "going to"',
   'first word of lines 10-12: commit to previous',
+  'lines *5*: shift +100ms',
 ];
