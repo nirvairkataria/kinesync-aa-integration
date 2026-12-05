@@ -302,7 +302,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
     /** How long a marked line waits for the tap that jumps to it (the renderer keeps it lit as long). */
     const val CONFIRM_MS = 3000L
     /** How long the lyrics rest after scrolling before the song jumps to the top line. */
-    const val SETTLE_MS = 2000L
+    const val SETTLE_MS = 750L
     /** A fling's extra time to come to rest. */
     const val FLING_MS = 1000L
     /** Areas this soon after KineSync's own template refresh are its echo. */

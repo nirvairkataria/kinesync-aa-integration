@@ -21,7 +21,7 @@ play/pause, next and text size (four sizes, kept between drives).
 
 Swiping scrolls the lyrics, with every line clear and evenly lit to read.
 Scrolling also picks the place in the song: when the lyrics have rested for
-2 seconds after the last swipe (3 after a fling), the song jumps to the
+0.75 seconds after the last swipe (1.75 after a fling, which keeps moving for a moment), the song jumps to the
 topmost line on screen and the lyrics follow it from there. Scrolled back to
 where the song already is, nothing changes. Tapping a line
 lights it up, and tapping it again within three seconds jumps the song to it.
@@ -116,7 +116,7 @@ Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSO
   stream to the car can be slower than the frames drawn, often 30 a second.
 - The background is the blurred cover, still. A message screen and a paused
   song draw no frames at all.
-- Touch on Rust's lines: a swipe scrolls them, and resting 2 s after it jumps
+- Touch on Rust's lines: a swipe scrolls them, and resting 0.75 s after it jumps
   the song to the topmost line on screen (CarLyricsSurface). A fling near the
   playing line follows the song again instead. The first tap on a line shows
   how to jump there, and a second tap jumps.
