@@ -19,8 +19,11 @@ the buttons, and the lyrics use the rest. In split screen they are left out,
 because the media card beside it shows them. The buttons are previous,
 play/pause, next and text size (four sizes, kept between drives).
 
-Swiping scrolls the lyrics, with every line clear and evenly lit to read, and
-a few seconds after the last touch they glide back to the song. Tapping a line
+Swiping scrolls the lyrics, with every line clear and evenly lit to read.
+Scrolling also picks the place in the song: when the lyrics have rested for
+2 seconds after the last swipe (3 after a fling), the song jumps to the
+topmost line on screen and the lyrics follow it from there. Scrolled back to
+where the song already is, nothing changes. Tapping a line
 lights it up, and tapping it again within three seconds jumps the song to it.
 Android Auto reports only finished taps, not how long a press lasts, so the
 second tap stands in for a long press. It need not be quick: a fast double tap
@@ -113,9 +116,14 @@ Spotify / Desktop Bridge ─► usePlaybackStore ─► lib/android-auto.ts (JSO
   stream to the car can be slower than the frames drawn, often 30 a second.
 - The background is the blurred cover, still. A message screen and a paused
   song draw no frames at all.
-- Touch on Rust's lines: a swipe scrolls them, and Rust follows the song again
-  after a fling near the playing line or a few seconds after the last touch.
-  The first tap on a line shows how to jump there, and a second tap jumps.
+- Touch on Rust's lines: a swipe scrolls them, and resting 2 s after it jumps
+  the song to the topmost line on screen (CarLyricsSurface). A fling near the
+  playing line follows the song again instead. The first tap on a line shows
+  how to jump there, and a second tap jumps.
+- A line (with its ad-libs) taller than the car screen shows its top first
+  and moves down a wrapped row at a time as it is sung, instead of showing its
+  bottom with the top cut off (the Rust engine's compact layout,
+  `tall_range_scroll`). The phone's layout is unchanged.
 
 ### In the background
 

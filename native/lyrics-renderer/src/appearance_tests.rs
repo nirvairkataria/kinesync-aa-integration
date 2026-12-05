@@ -508,3 +508,64 @@ fn surface_copy_preserves_text_orientation_and_clears_previous_glyphs() {
     assert!(gpu.read_pixels().unwrap().iter().all(|v| *v == 0));
     assert!(gpu.surface_pixels().unwrap().iter().all(|v| *v == 0));
 }
+
+/// This fork's car layout (compact): a line taller than the screen shows its
+/// top first and moves down a wrapped row at a time as it is sung, instead of
+/// showing its bottom with the top cut off. The phone's layout is unchanged.
+#[test]
+fn compact_tall_line_starts_at_its_top_and_follows_the_singing() {
+    let data = inputs();
+    let item = data["packets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["fixture_line"] == 11 && p["style"] == "spicy" && p["landscape"] == false)
+        .unwrap();
+    let packet = TrackPacket::parse(&serde_json::to_vec(&item["packet"]).unwrap()).unwrap();
+    let mut settings = packet.settings.clone().unwrap();
+    let lines = packet.into_lines();
+    let (start, end) = (lines[0].start, lines[0].end);
+    let mut fonts = Fonts::default();
+    fonts
+        .register(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../ExpoLyrics/assets/fonts/SF-Pro-Display-Regular.otf"
+            ))
+            .unwrap(),
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../ExpoLyrics/assets/fonts/SF-Pro-Display-Bold.otf"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+    settings.font_scale = 2.0;
+    settings.compact = true;
+    let mut car =
+        TrackScene::with_fonts(lines.clone(), 360, 150, 1.0, Some(&settings), &mut fonts).unwrap();
+    car.prepare_viewport(0.0).unwrap();
+    assert!(
+        car.cached[0].height > 150.0,
+        "the line is taller than the screen: {}",
+        car.cached[0].height
+    );
+    let early = car.scroll_target(start + 1.0);
+    let late = car.scroll_target(end - 1.0);
+    assert!(
+        early <= car.row_top(0) + 0.5,
+        "the line's top shows first: {early}"
+    );
+    assert!(
+        late > early + 20.0,
+        "and the list moves down as it is sung: {early} -> {late}"
+    );
+    settings.compact = false;
+    let mut phone =
+        TrackScene::with_fonts(lines, 360, 150, 1.0, Some(&settings), &mut fonts).unwrap();
+    phone.prepare_viewport(0.0).unwrap();
+    assert!(
+        phone.scroll_target(start + 1.0) > early,
+        "the phone still fits the line's bottom"
+    );
+}

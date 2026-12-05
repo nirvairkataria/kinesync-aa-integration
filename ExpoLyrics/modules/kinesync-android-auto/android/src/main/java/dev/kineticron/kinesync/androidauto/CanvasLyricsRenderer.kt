@@ -680,6 +680,17 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     markedLine = -1
   }
 
+  override fun isBrowsing() = userOffset != 0f || flingVelocity != 0f
+
+  /** The first line drawn mostly inside the list (one cut off at the top does not count). */
+  override fun topLine(): Int {
+    for ((i, block) in blocks.withIndex()) {
+      if (block.drawnTop.isNaN()) continue
+      if (block.drawnBottom - block.drawnTop >= linePaint.textSize * 0.6f) return i
+    }
+    return -1
+  }
+
   private var messageScreen = false
   override fun frameIntervalMs(): Long = if (messageScreen) 33L else 16L
 
@@ -703,7 +714,8 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     const val MOVE_SECONDS = 0.16f
     const val FADE_SECONDS = 0.2f
     /** After the last touch, the lyrics glide back to the song. */
-    const val FOLLOW_AFTER_MS = 3000L
+    /** Scrolled away: follow the song again after this long without touch (the jump to the top line comes first, CarLyricsSurface). */
+    const val FOLLOW_AFTER_MS = 5000L
     /** A tapped line stays lit this long, waiting for the tap that jumps to it (CarLyricsSurface.CONFIRM_MS). */
     const val MARK_MS = 3000L
     /** Every line's brightness while scrolling. */

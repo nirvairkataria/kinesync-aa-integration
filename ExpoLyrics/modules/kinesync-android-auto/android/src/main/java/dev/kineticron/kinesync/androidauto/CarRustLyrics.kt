@@ -236,6 +236,26 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
     following = true
   }
 
+  /** Scrolled away from the song by hand. */
+  val browsing get() = !following
+
+  /**
+   * The topmost line on screen: the line under a point a little below the
+   * list's top (a line cut off at the top edge does not count when the next
+   * one is clearly there), looking further down past gaps between lines.
+   */
+  fun topLine(): Int {
+    if (rect.isEmpty) return -1
+    val x = rect.left + rect.width() * 0.3f
+    var y = rect.top + rect.height() * 0.08f
+    while (y < rect.top + rect.height() * 0.5f) {
+      val line = lineAt(x, y)
+      if (line >= 0) return line
+      y += 8f * scale
+    }
+    return -1
+  }
+
   private fun fail(what: String): Boolean? {
     failures++
     // Try again shortly, and less often if it keeps failing.
@@ -279,7 +299,8 @@ class CarRustLyrics(context: Context) : CarLyricsLayer {
     const val MIN_SCALE = 0.5f
     /** One car frame ahead: the Rust frame started now is shown at the next car frame. */
     const val FRAME_AHEAD_MS = 16.0
-    const val FOLLOW_AFTER_MS = 3000L
+    /** Scrolled away: follow the song again after this long without touch (the jump to the top line comes first, CarLyricsSurface). */
+    const val FOLLOW_AFTER_MS = 5000L
     const val MARK_MS = 3000L
     const val SNAP_MS = 1000L
     const val RETRY_MS = 2000L
@@ -306,6 +327,8 @@ class CarRustLyricsRenderer(context: Context) : CarLyricsRenderer {
   override fun lineAt(x: Float, y: Float) = if (rust.drawing) rust.lineAt(x, y) else canvasRenderer.lineAt(x, y)
   override fun markLine(index: Int, nowMs: Long) = if (rust.drawing) rust.markLine(nowMs) else canvasRenderer.markLine(index, nowMs)
   override fun follow() { rust.follow(); canvasRenderer.follow() }
+  override fun isBrowsing() = if (rust.drawing) rust.browsing else canvasRenderer.isBrowsing()
+  override fun topLine() = if (rust.drawing) rust.topLine() else canvasRenderer.topLine()
 
   override fun release() {
     rust.release()

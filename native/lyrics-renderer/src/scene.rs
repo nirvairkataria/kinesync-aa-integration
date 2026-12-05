@@ -1505,10 +1505,85 @@ impl TrackScene {
                 }
             })
         };
-        Some(self.fit_scroll(
-            self.row_top(start) + shifted(start, false),
-            self.row_top(end) + self.cached[end].height + shifted(end, true),
-        ))
+        let top = self.row_top(start) + shifted(start, false);
+        let bottom = self.row_top(end) + self.cached[end].height + shifted(end, true);
+        Some(
+            self.tall_range_scroll(start, end, top, bottom, time, &shifted)
+                .unwrap_or_else(|| self.fit_scroll(top, bottom)),
+        )
+    }
+
+    /// The car's compact layout (this fork): when the lines being sung are
+    /// taller than the screen, fit_scroll would show their bottom and cut off
+    /// their top. Instead the top shows first, and the list moves down a
+    /// wrapped row at a time as the singing reaches the lower rows (the row
+    /// being sung and the one after it stay in view), ending on the bottom.
+    /// Ad-libs under the line count too. Lines that fit keep fit_scroll.
+    fn tall_range_scroll(
+        &self,
+        start: usize,
+        end: usize,
+        top: f64,
+        bottom: f64,
+        time: f64,
+        shifted: &dyn Fn(usize, bool) -> f64,
+    ) -> Option<f64> {
+        if !self
+            .settings
+            .as_ref()
+            .is_some_and(|settings| settings.compact)
+        {
+            return None;
+        }
+        let padding = crate::ACTIVE_RANGE_BOTTOM_PADDING * f64::from(self.scale);
+        let room = f64::from(self.height) - self.scroll_anchor() - padding;
+        if bottom - top <= room {
+            return None;
+        }
+        // The lowest point being sung now, plus one more text row of what comes next.
+        let mut sung: Option<f64> = None;
+        let mut row_height: f64 = 0.0;
+        for row in start..=end {
+            let Some(cached) = self.cached.get(row) else {
+                continue;
+            };
+            for voice in &cached.voices {
+                let Some(layout) = voice.layout.as_ref() else {
+                    continue;
+                };
+                let Some(word) = voice.words.iter().rev().find(|word| word.start <= time) else {
+                    continue;
+                };
+                let origin = self.row_top(row)
+                    + shifted(row, false)
+                    + cached.top
+                    + voice.offset
+                    + voice.padding;
+                for line in layout.lines() {
+                    let range = line.text_range();
+                    let metrics = line.metrics();
+                    if word.bytes.start >= range.start
+                        && word.bytes.start < range.end.max(range.start + 1)
+                    {
+                        let low = origin + f64::from(metrics.block_max_coord);
+                        row_height = row_height
+                            .max(f64::from(metrics.block_max_coord - metrics.block_min_coord));
+                        sung = Some(sung.map_or(low, |current: f64| current.max(low)));
+                    }
+                }
+            }
+        }
+        let Some(sung) = sung else {
+            return Some(top.max(0.0));
+        };
+        // The next text row too, when two rows fit on the screen at all.
+        let lookahead = if row_height * 2.0 <= room {
+            row_height
+        } else {
+            0.0
+        };
+        let wanted = sung + lookahead - room;
+        Some(wanted.clamp(top, bottom - room).max(0.0))
     }
 
     /// Interlude whose break contains `time`, with the expanded slot height.

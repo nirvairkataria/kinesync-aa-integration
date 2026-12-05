@@ -36,6 +36,10 @@ interface CarLyricsRenderer {
   fun markLine(index: Int, nowMs: Long) {}
   /** Stop scrolling and follow the song again (after a jump). */
   fun follow() {}
+  /** Whether the lyrics are scrolled away from the song by hand (not following it). */
+  fun isBrowsing(): Boolean = false
+  /** The topmost lyric line on screen in the last frame, -1 for none. */
+  fun topLine(): Int = -1
 }
 
 /**
@@ -130,12 +134,38 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   override fun onScroll(distanceX: Float, distanceY: Float) = onRender {
     // distanceY is how far the content scrolled up: the lyrics follow the finger.
     renderer.scrollBy(-distanceY, SystemClock.elapsedRealtime())
+    jumpWhenSettled(SETTLE_MS)
     scheduleFrame()
   }
 
   override fun onFling(velocityX: Float, velocityY: Float) = onRender {
     renderer.fling(velocityY, SystemClock.elapsedRealtime())
+    // A fling carries on for a moment after the finger leaves.
+    jumpWhenSettled(SETTLE_MS + FLING_MS)
     scheduleFrame()
+  }
+
+  /**
+   * Scrolling picks the place in the song: once the lyrics have rested for a
+   * moment after the last scroll (a double tap is hard to hit on a car
+   * screen), the song jumps to the topmost line on screen and the lyrics
+   * follow it from there. Scrolled back to where the song is (following
+   * again), nothing happens.
+   */
+  private val settled = Runnable {
+    if (!renderer.isBrowsing()) return@Runnable
+    val line = renderer.topLine()
+    Log.i(TAG, "Scrolled and rested: jump to line $line")
+    if (line < 0) return@Runnable
+    lastTapLine = -1
+    renderer.follow()
+    main.post { onLineDoubleTapped?.invoke(line) }
+    scheduleFrame()
+  }
+
+  private fun jumpWhenSettled(delayMs: Long) {
+    render.removeCallbacks(settled)
+    render.postDelayed(settled, delayMs)
   }
 
   /**
@@ -271,6 +301,10 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   private companion object {
     /** How long a marked line waits for the tap that jumps to it (the renderer keeps it lit as long). */
     const val CONFIRM_MS = 3000L
+    /** How long the lyrics rest after scrolling before the song jumps to the top line. */
+    const val SETTLE_MS = 2000L
+    /** A fling's extra time to come to rest. */
+    const val FLING_MS = 1000L
     /** Areas this soon after KineSync's own template refresh are its echo. */
     const val REFRESH_ECHO_MS = 1500L
     const val TAG = "KineSyncAndroidAuto"

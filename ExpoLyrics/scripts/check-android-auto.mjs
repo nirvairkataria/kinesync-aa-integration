@@ -151,6 +151,13 @@ assert.doesNotMatch(kotlin('CarArtwork.kt'), /postRotate/);
 assert.match(kotlin('CarRustLyrics.kt'), /val nextScale = max\(MIN_SCALE, screenHeight \/ LOGICAL_SCREEN_HEIGHT \*/);
 assert.match(kotlin('CarRustLyrics.kt'), /prepare\(width, height, canvas\.height, split\)/);
 assert.match(kotlin('CarRustLyrics.kt'), /if \(split\) SPLIT_TEXT_SHARE else 1f/, 'split screen text a little smaller');
+// Scrolling picks the place in the song: resting 2 s after a scroll or fling jumps to the topmost line on screen.
+assert.match(kotlin('CarLyricsSurface.kt'), /jumpWhenSettled\(SETTLE_MS\)/);
+assert.match(kotlin('CarLyricsSurface.kt'), /jumpWhenSettled\(SETTLE_MS \+ FLING_MS\)/);
+assert.match(kotlin('CarLyricsSurface.kt'), /if \(!renderer\.isBrowsing\(\)\) return@Runnable\s+val line = renderer\.topLine\(\)/);
+assert.match(kotlin('CarLyricsSurface.kt'), /const val SETTLE_MS = 2000L/);
+assert.match(kotlin('CarRustLyrics.kt'), /override fun topLine\(\) = if \(rust\.drawing\) rust\.topLine\(\) else canvasRenderer\.topLine\(\)/);
+assert.match(kotlin('CanvasLyricsRenderer.kt'), /override fun topLine\(\): Int \{/);
 // The car holds lrc.red lines as the phone does (lib/line-hold), and follows the setting.
 assert.match(read('lib/android-auto.ts'), /holdLrcRedLinesEnabled\(\) \? holdLinesUntilNext\(scripted, stored\.lyricsSource\) : scripted/);
 // "Bilingual songs" (Mixed / Romanized) on the car too: the answers known so far, Gemini asked for the rest, redrawn when they come.
