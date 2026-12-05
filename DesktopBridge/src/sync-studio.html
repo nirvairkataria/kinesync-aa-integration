@@ -190,8 +190,18 @@
     <!-- The Advanced tools (sync-studio/advanced-panel.js). -->
     <dialog id="advanced-dialog" class="dialog advanced-dialog" aria-label="Advanced">
       <div id="command-box" class="command-box">
-        <label class="tool-title" for="command-input">Command</label>
-        <div class="command-field">
+        <div class="dialog-head">
+          <label class="tool-title grow-title" for="command-input">Command</label>
+          <button type="button" class="chip pressed" id="command-mode-type">Type</button>
+          <button type="button" class="chip" id="command-mode-ask" title="Say the change in plain words">✦ Ask Gemini</button>
+        </div>
+        <div id="ask-area" class="ask-area" hidden>
+          <textarea id="ask-input" class="wide ask-input" rows="3" spellcheck="true"
+            placeholder="Say what to change, like: make every &quot;yeah&quot; in the chorus an ad-lib, and move the second verse a quarter second later"></textarea>
+          <div class="row-left"><button type="button" class="button primary" id="ask-send">✦ Ask (Ctrl+Enter)</button></div>
+          <div id="ask-result" class="ask-result"></div>
+        </div>
+        <div class="command-field" id="command-field">
           <input type="text" id="command-input" class="wide command-input" autocomplete="off" spellcheck="false"
             placeholder="lines 3-7: shift +0.25s" aria-autocomplete="list" aria-controls="command-suggestions" />
           <ul id="command-suggestions" class="command-suggestions" role="listbox" hidden></ul>

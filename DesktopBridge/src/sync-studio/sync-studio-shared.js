@@ -52631,9 +52631,9 @@
     const value = String(text || "").trim().toLowerCase();
     if (!value) return null;
     if (/^\d+(?:\.\d+)?ms$/.test(value)) return Math.round(Number(value.slice(0, -2)));
-    const clock = /^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/.exec(value);
-    if (!clock) return null;
-    const ms = (Number(clock[1] || 0) * 60 + Number(clock[2])) * 1e3;
+    const clock2 = /^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/.exec(value);
+    if (!clock2) return null;
+    const ms = (Number(clock2[1] || 0) * 60 + Number(clock2[2])) * 1e3;
     return Number.isFinite(ms) ? Math.round(ms) : null;
   }
   function shiftLine(project, index, deltaMs) {
@@ -54172,9 +54172,9 @@
     const body = value.replace(/^[+\-−]/, "");
     if (!body) return null;
     if (/^\d+(?:\.\d+)?ms$/i.test(body)) return sign * Math.round(Number(body.slice(0, -2)));
-    const clock = /^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/i.exec(body);
-    if (!clock) return null;
-    const ms = (Number(clock[1] || 0) * 60 + Number(clock[2])) * 1e3;
+    const clock2 = /^(?:(\d+):)?(\d+(?:\.\d+)?)s?$/i.exec(body);
+    if (!clock2) return null;
+    const ms = (Number(clock2[1] || 0) * 60 + Number(clock2[2])) * 1e3;
     return Number.isFinite(ms) ? sign * Math.round(ms) : null;
   }
   function shiftLines(project, indices, deltaMs) {
@@ -55206,6 +55206,135 @@
     "lines *5*: shift +100ms"
   ];
 
+  // lib/sync-studio/ask-gemini.ts
+  var ask_gemini_exports = {};
+  __export(ask_gemini_exports, {
+    ASK_MODELS: () => ASK_MODELS,
+    askForCommands: () => askForCommands,
+    describeSong: () => describeSong,
+    geminiOverHttp: () => geminiOverHttp,
+    runCommands: () => runCommands
+  });
+  var ASK_MODELS = ["gemini-3.5-flash", "gemini-3.1-flash-lite"];
+  var MAX_LINES = 400;
+  var GUIDE = `You turn a request about a song's synced lyrics into commands for a lyrics editor.
+Answer only with commands in this language, one per entry, each exactly:
+  [word part of] lines [filters] : action
+Lines (numbers are the "n" of the lines you are given):
+  all lines | lines 3-7 | lines 1, 4, 9-12 | line 12 | selected lines | main lines | ad-libs | duet lines | unsynced lines | flagged lines
+  lines *5* = every line with the same text as line 5, *5 = those up to line 5, 5* = those from line 5 on (line 5 included). Use these for choruses and repeated lines.
+Filters (optional, any number): containing "text" | matching /regex/ | with last word under 350ms
+Word parts (optional, before the lines): first word of | last word of | word 2 of | words "yeah" in | every word of
+Times: 200ms, +0.25s, -100ms, 1.5 (seconds). Minus is earlier.
+Actions on lines: shift T | move start T | move end T | make ad-libs | make main lines | make duet | make main singer | delete | combine | combine with "," | capitalize first word | remove end punctuation | replace "a" with "b" | split syllables | join syllables | fix last word | lengthen last word T | lengthen line T | close gaps | spread words | clear word timing | add breaks T | flag | unflag
+Actions on words (after a word part): shift T | move start T | move end T | commit to previous | commit to next | make ad-lib | join syllables
+Rules:
+- Only use line numbers that exist. Prefer ranges and *N* over long lists.
+- Commands run one after another. Put commands that add or remove lines (delete, combine, make ad-lib on words, add breaks) last, and several of them from the highest line number down, so earlier numbers stay right.
+- If the request cannot be done with these commands, give no commands and say why in "note".
+- "note" is one short sentence for the user about what the commands do, or why there are none.`;
+  var SCHEMA = {
+    type: "OBJECT",
+    properties: { commands: { type: "ARRAY", items: { type: "STRING" } }, note: { type: "STRING" } },
+    required: ["commands", "note"]
+  };
+  var clock = (ms) => {
+    if (ms == null) return null;
+    const total = Math.max(0, ms) / 1e3;
+    const minutes = Math.floor(total / 60);
+    return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
+  };
+  function describeSong(project, context = {}) {
+    return {
+      title: project.title || null,
+      artist: project.artist || null,
+      selected: (context.selection ?? []).map((i) => i + 1),
+      lines: project.lines.slice(0, MAX_LINES).map((row, i) => ({
+        n: i + 1,
+        text: row.instrumental ? "(instrumental break)" : lineText(row),
+        kind: row.instrumental ? "break" : row.background ? "ad-lib" : "main",
+        ...row.oppositeAligned ? { duet: true } : {},
+        ...row.flagged ? { flagged: true } : {},
+        synced: !row.instrumental && isLineWordSynced(row),
+        start: clock(rowStart(row))
+      }))
+    };
+  }
+  var requestBody = (contents) => ({
+    systemInstruction: { parts: [{ text: GUIDE }] },
+    contents: contents.map((entry) => ({ role: entry.role, parts: [{ text: entry.text }] })),
+    generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: SCHEMA, thinkingConfig: { thinkingBudget: 0 } }
+  });
+  function readAnswer(text) {
+    const parsed = JSON.parse(text);
+    const commands = Array.isArray(parsed.commands) ? parsed.commands.map((entry) => String(entry).trim()).filter(Boolean).slice(0, 20) : [];
+    return { commands, note: typeof parsed.note === "string" ? parsed.note.trim() : "" };
+  }
+  async function askModels(send, body) {
+    let last = null;
+    for (const model of ASK_MODELS) {
+      try {
+        return readAnswer(await send(model, body));
+      } catch (error) {
+        last = error;
+      }
+    }
+    throw last instanceof Error ? last : new Error("Gemini did not answer.");
+  }
+  async function askForCommands(project, request, send, context = {}) {
+    const wanted = request.trim();
+    if (!wanted) throw new Error('Say what to change, like: make every "yeah" in the chorus an ad-lib.');
+    const ask = JSON.stringify({ request: wanted, song: describeSong(project, context) });
+    const check = (text) => ({ text, preview: previewCommand(project, text, context) });
+    let answer = await askModels(send, requestBody([{ role: "user", text: ask }]));
+    let commands = answer.commands.map(check);
+    const broken = commands.filter((entry) => !entry.preview.ok && !/^No (lines|words) match/.test(entry.preview.error));
+    if (broken.length) {
+      const errors = broken.map((entry) => `${entry.text}  ->  ${entry.preview.ok ? "" : entry.preview.error}`).join("\n");
+      try {
+        const retry = await askModels(send, requestBody([
+          { role: "user", text: ask },
+          { role: "model", text: JSON.stringify(answer) },
+          { role: "user", text: `These commands are not valid in the language:
+${errors}
+Answer again with every command, fixed.` }
+        ]));
+        const again = retry.commands.map(check);
+        if (again.filter((entry) => entry.preview.ok).length >= commands.filter((entry) => entry.preview.ok).length) {
+          answer = retry;
+          commands = again;
+        }
+      } catch {
+      }
+    }
+    return { commands, note: answer.note };
+  }
+  function geminiOverHttp(apiKey, fetcher = fetch) {
+    return async (model, body) => {
+      const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!response.ok) throw new Error(`Gemini answered ${response.status}.`);
+      const json = await response.json();
+      return json.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+    };
+  }
+  function runCommands(project, texts, context, run) {
+    let next = project;
+    const done = [];
+    const failed = [];
+    for (const text of texts) {
+      const out = run(next, text, context);
+      if (out.ok) {
+        next = out.project;
+        done.push(out.message);
+      } else failed.push(`${text}: ${out.error}`);
+    }
+    return { project: next, done, failed };
+  }
+
   // lib/sync-studio/settings.ts
   var HEAR_OFFSET_MAX_MS = 1e3;
   var DEFAULT_SYNC_STUDIO_SETTINGS = { tapOffsetMs: 0, leadInMs: 1e3, wordMethod: "tap", autoRewind: true, syllableLanguage: "en", lastCommitEnds: false, holdEnds: false, hearOffsetEnabled: false, hearOffsetMs: 0, hearEndTrimMs: 0, hearEndAuto: true, hearEndLearnedMs: 0, hearEndSamples: 0 };
@@ -55366,6 +55495,8 @@
     advanced: advanced_exports,
     // The command language (lib/sync-studio/commands.ts), as K.commands.
     commands: commands_exports,
+    // "Ask Gemini" (lib/sync-studio/ask-gemini.ts), as K.askGemini.
+    askGemini: ask_gemini_exports,
     createStudioHistory,
     MAX_HISTORY,
     createStudioController,

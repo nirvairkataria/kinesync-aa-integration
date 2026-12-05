@@ -15,6 +15,8 @@ import {
 } from '@/lib/sync-studio/advanced';
 import { canBeDuet, lineText, parseTimeInput, setDuet, setWordTiming, type StudioProject } from '@/lib/sync-studio/engine';
 import { applySuggestion, COMMAND_EXAMPLES, completeCommand, previewCommand, runCommand } from '@/lib/sync-studio/commands';
+import { askForCommands, geminiOverHttp, runCommands, type AskResult } from '@/lib/sync-studio/ask-gemini';
+import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 
 type Apply = (edit: (p: StudioProject) => StudioProject) => unknown;
@@ -393,6 +395,8 @@ function CommandTool({ project, selection, language, apply, done }: {
 }) {
   const [text, setText] = useState('');
   const [recent, setRecent] = useState(recentCommands);
+  /** Typing a command, or asking Gemini for some in plain words. */
+  const [asking, setAsking] = useState(false);
   const context = { selection, language };
   const { suggestions } = completeCommand(text);
   const preview = text.trim() ? previewCommand(project, text, context) : null;
@@ -413,7 +417,15 @@ function CommandTool({ project, selection, language, apply, done }: {
     setText('');
   };
   return <View style={styles.commandCard}>
-    <Text style={styles.cardTitle}>Command</Text>
+    <View style={styles.timeRow}>
+      <Text style={[styles.cardTitle, styles.flex]}>Command</Text>
+      <Button style={[styles.chip, !asking && styles.chipAccent]} onPress={() => setAsking(false)} accessibilityState={{ selected: !asking }}>
+        <Text style={styles.chipText}>Type</Text></Button>
+      <Button style={[styles.chip, asking && styles.chipAccent]} onPress={() => setAsking(true)} accessibilityState={{ selected: asking }}>
+        <Ionicons name="sparkles-outline" size={14} color={Design.text} /><Text style={styles.chipText}>Ask Gemini</Text></Button>
+    </View>
+    {asking ? <AskGemini project={project} context={context} apply={apply} done={done}
+      onEdit={(command) => { setText(command); setAsking(false); }} /> : <>
     <TextInput style={[styles.input, styles.commandInput]} value={text} onChangeText={setText} onSubmitEditing={run}
       placeholder="lines 3-7: shift +0.25s" placeholderTextColor={Design.muted} autoCapitalize="none" autoCorrect={false}
       spellCheck={false} returnKeyType="go" blurOnSubmit={false} accessibilityLabel="Command" />
@@ -441,6 +453,78 @@ function CommandTool({ project, selection, language, apply, done }: {
       <Text style={styles.hint}>Examples (tap one). Line numbers are the rows in the list, from 1.</Text>
       {COMMAND_EXAMPLES.map((entry) => <Button key={entry} style={styles.issue} onPress={() => setText(entry)}><Text style={styles.commandText}>{entry}</Text></Button>)}
     </View> : null}
+    </>}
+  </View>;
+}
+
+/**
+ * "Ask Gemini" (lib/sync-studio/ask-gemini.ts): say the change in plain
+ * words, Gemini answers with commands, and each shows what it reaches before
+ * anything changes. Run one, run them all (one undo step), or Edit one in the
+ * command box. Gemini gets the lines' text, numbers and start times, never audio.
+ */
+function AskGemini({ project, context, apply, done, onEdit }: {
+  project: StudioProject; context: { selection: number[]; language: SyllableLanguage }; apply: Apply;
+  done: (message: string, options?: { restructured?: boolean }) => void; onEdit: (command: string) => void;
+}) {
+  const [request, setRequest] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<AskResult | null>(null);
+  const [problem, setProblem] = useState('');
+  const ask = async () => {
+    if (busy || !request.trim()) return;
+    setBusy(true);
+    setProblem('');
+    setAnswer(null);
+    try {
+      const settings = await getMobileLyricsSettings().catch(() => null);
+      const key = String(settings?.geminiApiKey || process.env.EXPO_PUBLIC_GEMINI_API_KEY || '').trim();
+      if (!key) throw new Error('Needs a Gemini API key on this phone: Settings > Gemini API Key (the one used for translations).');
+      setAnswer(await askForCommands(project, request, geminiOverHttp(key), context));
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const runSome = (texts: string[]) => {
+    let result: ReturnType<typeof runCommands> | null = null;
+    let restructured = false;
+    apply((p) => {
+      result = runCommands(p, texts, context, runCommand);
+      restructured = result.project.lines.length !== p.lines.length;
+      return result.project;
+    });
+    const out = result as ReturnType<typeof runCommands> | null;
+    if (!out) return;
+    done([...out.done, ...out.failed.map((entry) => `Skipped ${entry}`)].join(' '), { restructured });
+    // The previews are for the song as it was: ask again for more.
+    setAnswer(null);
+  };
+  const runnable = answer?.commands.filter((entry) => entry.preview.ok).map((entry) => entry.text) ?? [];
+  return <View style={styles.stack}>
+    <TextInput style={[styles.input, styles.askInput]} value={request} onChangeText={setRequest} multiline
+      placeholder={'Say what to change, like: make every "yeah" in the chorus an ad-lib, and move the second verse a quarter second later'}
+      placeholderTextColor={Design.muted} accessibilityLabel="What to change, in plain words" />
+    <Button style={[styles.primary, (busy || !request.trim()) && styles.disabled]} disabled={busy || !request.trim()} onPress={() => void ask()}>
+      <Ionicons name="sparkles" size={16} color={Design.accentInk} /><Text style={styles.primaryText}>{busy ? 'Asking Gemini…' : 'Ask'}</Text></Button>
+    {problem ? <Text style={styles.commandError}>{problem}</Text> : null}
+    {answer ? <View style={styles.stack}>
+      {answer.note ? <Text style={styles.hint}>{answer.note}</Text> : null}
+      {!answer.commands.length ? <Text style={styles.hint}>No commands. Try saying it another way.</Text> : null}
+      {answer.commands.map((entry, i) => <View key={`${i}-${entry.text}`} style={styles.issue}>
+        <Text style={styles.commandText}>{entry.text}</Text>
+        {entry.preview.ok
+          ? <Text style={styles.hint}>Reaches {entry.preview.summary}: lines {entry.preview.lines.slice(0, 8).map((index) => index + 1).join(', ')}{entry.preview.lines.length > 8 ? '…' : ''}</Text>
+          : <Text style={styles.commandError}>{entry.preview.error}</Text>}
+        <View style={styles.row}>
+          <Button style={styles.chip} onPress={() => onEdit(entry.text)}><Text style={styles.chipText}>Edit</Text></Button>
+          {entry.preview.ok ? <Button style={styles.chip} onPress={() => runSome([entry.text])}><Text style={styles.chipText}>Run</Text></Button> : null}
+        </View>
+      </View>)}
+      {runnable.length > 1 ? <Button style={styles.primary} onPress={() => runSome(runnable)}>
+        <Text style={styles.primaryText}>Run all {runnable.length} (one undo)</Text></Button> : null}
+    </View> : <Text style={styles.hint}>Gemini gets the lines&apos; text, numbers and start times (never the song), and answers with commands. Nothing changes until you run them.</Text>}
   </View>;
 }
 
@@ -625,6 +709,7 @@ const styles = StyleSheet.create({
   commandCard: { gap: 8, padding: 12, borderRadius: 18, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.accent },
   commandInput: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14 },
   commandText: { color: Design.text, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13 },
+  askInput: { minHeight: 72, textAlignVertical: 'top' },
   commandError: { color: '#FFB4A8', fontSize: 13, lineHeight: 18 },
   msInput: { width: 72, textAlign: 'center', paddingVertical: 6 },
   lastWord: { color: Design.accent, fontWeight: '800' },

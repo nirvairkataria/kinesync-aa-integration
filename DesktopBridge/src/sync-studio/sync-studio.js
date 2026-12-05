@@ -830,6 +830,7 @@
     onSelectLines: () => startPicking("select", selection.at(-1) ?? 0),
     onJump: (index) => { controller.goTo(index, true); pendingScroll = index; },
     hear,
+    gemini: api.gemini ? (model, body) => api.gemini(model, body) : null,
   });
   $("advanced").addEventListener("click", () => advancedPanel.open());
   $("batch-pad").addEventListener("click", (event) => {

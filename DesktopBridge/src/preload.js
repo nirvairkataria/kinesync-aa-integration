@@ -170,6 +170,10 @@ contextBridge.exposeInMainWorld('bridgeSyncStudio', {
   exportFile(options) {
     return ipcRenderer.invoke('sync-studio:export', options);
   },
+  // "Ask Gemini": the request goes out from the main process, with the bridge's key.
+  gemini(model, body) {
+    return ipcRenderer.invoke('sync-studio:gemini', { model, body });
+  },
 });
 
 // The window's title strip: drawn by the page on Windows, hidden in Focus.

@@ -13,6 +13,7 @@
  * onSelectLines(): close and pick lines in the list (Done comes back here).
  * onJump(index): close and go to a line.
  * hear(start, end): Hear it (with the Hear it offset), for the last words' list.
+ * gemini(model, body): "Ask Gemini", through the bridge's main process (its key stays there).
  *
  * Hindi / English script is the phone's only (it asks Gemini with the
  * phone's key).
@@ -26,7 +27,7 @@
     return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
   };
 
-  function create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump, hear = () => {} }) {
+  function create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump, hear = () => {}, gemini = null }) {
     const A = K.advanced;
     const dialog = document.getElementById("advanced-dialog");
     const body = document.getElementById("advanced-dialog-body");
@@ -546,6 +547,95 @@
         list.hidden = true;
       }
     });
+
+    // ---- Ask Gemini: plain words in, commands out (K.askGemini), nothing run until chosen ----
+
+    const G = K.askGemini;
+    const askArea = document.getElementById("ask-area");
+    const askInput = document.getElementById("ask-input");
+    const askResult = document.getElementById("ask-result");
+    const commandField = document.getElementById("command-field");
+    let asking = false;
+    let answer = null;
+    let busy = false;
+    const setMode = (ask) => {
+      asking = ask;
+      askArea.hidden = !ask;
+      commandField.hidden = ask;
+      previewNode.hidden = ask;
+      document.getElementById("command-mode-type").classList.toggle("pressed", !ask);
+      document.getElementById("command-mode-ask").classList.toggle("pressed", ask);
+      (ask ? askInput : input).focus();
+    };
+    document.getElementById("command-mode-type").addEventListener("click", () => setMode(false));
+    document.getElementById("command-mode-ask").addEventListener("click", () => setMode(true));
+
+    function renderAnswer(problem = "") {
+      if (busy) { askResult.innerHTML = '<p class="muted small">Asking Gemini…</p>'; return; }
+      if (problem) { askResult.innerHTML = `<p class="command-error">${escape(problem)}</p>`; return; }
+      if (!answer) { askResult.innerHTML = '<p class="muted small">Gemini gets the lines\' text, numbers and start times (never the song), and answers with commands. Nothing changes until you run them.</p>'; return; }
+      const runnable = answer.commands.filter((entry) => entry.preview.ok);
+      askResult.innerHTML = `${answer.note ? `<p class="muted small">${escape(answer.note)}</p>` : ""}
+        ${answer.commands.length ? "" : '<p class="muted small">No commands. Try saying it another way.</p>'}
+        ${answer.commands.map((entry, i) => `<div class="list-item column">
+          <code>${escape(entry.text)}</code>
+          ${entry.preview.ok
+            ? `<span class="muted small">Reaches ${escape(entry.preview.summary)}: lines ${entry.preview.lines.slice(0, 10).map((index) => index + 1).join(", ")}${entry.preview.lines.length > 10 ? "…" : ""}</span>`
+            : `<span class="command-error">${escape(entry.preview.error)}</span>`}
+          <div class="row-left">${button("ask-edit", "Edit", { cls: "chip", data: `data-index="${i}"` })}${entry.preview.ok ? button("ask-run", "Run", { cls: "chip", data: `data-index="${i}"` }) : ""}</div>
+        </div>`).join("")}
+        ${runnable.length > 1 ? button("ask-run-all", `Run all ${runnable.length} (one undo)`, { cls: "button primary" }) : ""}`;
+    }
+    const askNow = async () => {
+      const request = askInput.value.trim();
+      if (busy || !request) return;
+      if (!gemini) { renderAnswer("Ask Gemini is not available here."); return; }
+      busy = true;
+      answer = null;
+      renderAnswer();
+      try {
+        const send = async (model, body) => {
+          const reply = await gemini(model, body);
+          if (!reply?.ok) throw new Error(reply?.error || "Gemini did not answer.");
+          return reply.text;
+        };
+        answer = await G.askForCommands(project(), request, send, commandContext());
+        busy = false;
+        renderAnswer();
+      } catch (error) {
+        busy = false;
+        renderAnswer(String(error?.message || error));
+      }
+    };
+    /** Run some of Gemini's commands, one after another, as one undo step. */
+    const runAsked = (texts) => {
+      let out = null;
+      let restructured = false;
+      apply((p) => {
+        out = G.runCommands(p, texts, commandContext(), C.runCommand);
+        restructured = out.project.lines.length !== p.lines.length;
+        return out.project;
+      });
+      if (!out) return;
+      if (restructured) setSelection([]);
+      // The previews were for the song as it was: ask again for more.
+      answer = null;
+      renderAnswer();
+      done([...out.done, ...out.failed.map((entry) => `Skipped ${entry}`)].join(" "));
+    };
+    document.getElementById("ask-send").addEventListener("click", () => void askNow());
+    askInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void askNow(); }
+    });
+    askResult.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-action]");
+      if (!target || target.disabled || !answer) return;
+      const entry = answer.commands[Number(target.dataset.index)];
+      if (target.dataset.action === "ask-edit" && entry) { input.value = entry.text; setMode(false); renderCommand(); }
+      else if (target.dataset.action === "ask-run" && entry) runAsked([entry.text]);
+      else if (target.dataset.action === "ask-run-all") runAsked(answer.commands.filter((item) => item.preview.ok).map((item) => item.text));
+    });
+    renderAnswer();
 
     function open({ command = false } = {}) {
       result = "";

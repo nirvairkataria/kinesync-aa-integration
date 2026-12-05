@@ -3,6 +3,8 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { spawn, execSync } = require("node:child_process");
 const { createBridgeSettingsStore } = require("./bridgeSettingsStore");
+/** The models Sync Studio's "Ask Gemini" may ask (ExpoLyrics/lib/sync-studio/ask-gemini.ts ASK_MODELS). */
+const SYNC_STUDIO_GEMINI_MODELS = new Set(["gemini-3.5-flash", "gemini-3.1-flash-lite"]);
 const spicyLyricsConfig = require("./spicyLyricsConfig.json");
 const {
   createMusixmatchTokenManager,
@@ -1535,6 +1537,28 @@ app.whenReady().then(() => {
     }
   });
   // Export a sync: TTML is written here (the vault's own TTML), LRC comes from the page (the app's LRC export).
+  // "Ask Gemini" in Sync Studio's command box: the window builds the request
+  // (ExpoLyrics/lib/sync-studio/ask-gemini.ts) and the call goes out from here,
+  // with the bridge's Gemini key, which never reaches the window.
+  ipcMain.handle("sync-studio:gemini", async (event, { model, body } = {}) => {
+    if (!syncStudio.isStudio(event.sender)) return { ok: false, error: "Not allowed." };
+    if (!SYNC_STUDIO_GEMINI_MODELS.has(String(model))) return { ok: false, error: "Unknown model." };
+    const payload = JSON.stringify(body ?? null);
+    if (!body || typeof body !== "object" || payload.length > 400000) return { ok: false, error: "Request too large." };
+    const key = bridgeSettingsStore.getGeminiApiKey();
+    if (!key) return { ok: false, error: "Needs a Gemini API key: add it in the bridge's Settings (the one used for translations)." };
+    try {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: payload, signal: AbortSignal.timeout(30000),
+      });
+      if (!response.ok) return { ok: false, error: `Gemini answered ${response.status}.` };
+      const json = await response.json();
+      return { ok: true, text: json?.candidates?.[0]?.content?.parts?.map((part) => part?.text ?? "").join("") ?? "" };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error) };
+    }
+  });
+
   ipcMain.handle("sync-studio:export", async (event, { format, lyrics, track, body } = {}) => {
     if (!syncStudio.isStudio(event.sender)) return { ok: false, error: "Not allowed." };
     try {
@@ -1886,6 +1910,7 @@ app.whenReady().then(() => {
       ipcMain.removeHandler("sync-studio:open");
       ipcMain.removeHandler("sync-studio:vault:save");
       ipcMain.removeHandler("sync-studio:export");
+      ipcMain.removeHandler("sync-studio:gemini");
       clearInterval(statusTimer);
       detector.stop();
       containerSpotifyTokenWatcher?.stop();

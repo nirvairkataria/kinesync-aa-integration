@@ -164,6 +164,12 @@ test('the page runs the bundled app code and only its own scripts', () => {
   assert.match(view, /const learned = K\.learnHearEnd\(settings, player\.position\(\) - sentAt\);/);
   for (const key of ['"a"', '"w"', '"l"', '"o"', '"b"', '"m"', '"n"', '"home"', '"end"']) assert.ok(view.includes(`key === ${key}`), key);
   assert.match(view, /else if \(command && key === "s"\) saveToVault\(\);/);
+  // Ask Gemini: the request is built in the window, the call goes out from the main process with the bridge's key.
+  const indexSource = src('index.js');
+  assert.match(indexSource, /ipcMain\.handle\("sync-studio:gemini", async \(event, \{ model, body \} = \{\}\) => \{\s+if \(!syncStudio\.isStudio\(event\.sender\)\) return/);
+  assert.match(indexSource, /if \(!SYNC_STUDIO_GEMINI_MODELS\.has\(String\(model\)\)\) return/);
+  assert.match(src('preload.js'), /gemini\(model, body\) \{\s+return ipcRenderer\.invoke\('sync-studio:gemini', \{ model, body \}\);/);
+  assert.match(advanced, /answer = await G\.askForCommands\(project\(\), request, send, commandContext\(\)\);/);
 });
 
 test('the bridge opens Sync Studio, sends it playback, and takes only its own saves and exports', () => {

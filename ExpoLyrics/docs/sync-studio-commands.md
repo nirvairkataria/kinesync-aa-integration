@@ -206,10 +206,39 @@ lines matching /\?$/: flag
 flagged lines: unflag
 ```
 
+## Ask Gemini
+
+**Ask Gemini** (next to Type in the Command box) takes the change in plain
+words, like *make every "yeah" in the chorus an ad-lib and move the second
+verse a quarter second later*, and Gemini answers with commands:
+
+```
+words "yeah" in lines *9*: make ad-lib
+lines 14-21: shift +0.25s
+```
+
+- Each command shows the lines it reaches before anything changes, the same
+  preview as a typed one. **Run** runs one, **Run all** runs every valid one
+  as a single undo step, and **Edit** puts one in the box to change first.
+- Gemini's commands go through the same checks as typed ones. A command that
+  is not valid goes back to Gemini once with what is wrong, and one still
+  wrong shows its error and is never run.
+- Gemini gets the request and the song's lines (numbers, text, kind,
+  whether synced, start times). Never the song itself. It needs the Gemini API
+  key from Settings (the one used for translations): on the phone the phone's,
+  on the desktop the bridge's, which stays in the bridge.
+- Commands run one after another, so Gemini is told to put the ones that add
+  or remove lines last. After running, ask again for more: the line numbers
+  may have moved.
+- On the desktop, **Ctrl+Enter** asks.
+
 ## How it is built
 
 `ExpoLyrics/lib/sync-studio/commands.ts` reads, completes, previews and runs
 commands, using the Advanced tools in `advanced.ts` and the engine. It is
-tested in `ExpoLyrics/scripts/check-sync-studio-commands.mjs`. The phone's
+tested in `ExpoLyrics/scripts/check-sync-studio-commands.mjs`.
+`ExpoLyrics/lib/sync-studio/ask-gemini.ts` asks Gemini (tested with a
+stand-in in `check-sync-studio-ask.mjs`). The desktop's call goes through
+`sync-studio:gemini` in `DesktopBridge/src/index.js`. The phone's
 box is `CommandTool` in `components/sync-studio/advanced-panel.tsx`, and the
 desktop's is in `DesktopBridge/src/sync-studio/advanced-panel.js`.

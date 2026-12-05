@@ -389,3 +389,10 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 #command-preview code { font-family: var(--font-mono); color: var(--text); }
 .command-error { color: #ffb4a8; }
 .line-number { display: inline-block; min-width: 1.8em; color: var(--faint); text-align: right; margin-right: 4px; }
+
+/* Ask Gemini (in the command box). */
+.grow-title { flex: 1; }
+.ask-area { display: flex; flex-direction: column; gap: 8px; }
+.ask-input { min-height: 70px; font-family: var(--font-sans); }
+.ask-result { display: flex; flex-direction: column; gap: 6px; }
+.ask-result code { font-family: var(--font-mono); color: var(--text); }
