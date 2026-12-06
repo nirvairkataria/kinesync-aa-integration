@@ -79,6 +79,34 @@ export function looksLikeRomanHindi(lines: string[][]) {
   return hindiLines >= 3 && hindiLines >= latinLines * 0.25;
 }
 
+/** Sounds sung in any language, which say nothing about how English is written. */
+const VOCABLES = new Set('oh ohh ooh oo woah whoa ah aah aa ha hey ho yeah yeh ya yo uh huh mm mmm hmm na la da'.split(' '));
+
+/** How many English words in Latin letters a Devanagari song needs to count as already Mixed. */
+export const ALREADY_MIXED = { minWords: 4, minShare: 0.05 };
+
+/**
+ * Whether a song in Devanagari is already written the Mixed way: its English
+ * words are in English letters. It needs at least ALREADY_MIXED.minWords
+ * English words in Latin letters (not sung sounds like "oh" or "yeah", and not
+ * romanized Hindi) making up ALREADY_MIXED.minShare of the song's words, and
+ * fewer English-sounding Devanagari words (with ॉ or ऑ, like कॉल) than those,
+ * since many of them mean the English was mostly written in Devanagari.
+ */
+export function looksAlreadyMixed(lines: string[][]) {
+  let total = 0;
+  let english = 0;
+  let englishInDevanagari = 0;
+  for (const words of lines) for (const word of words) {
+    const plain = bare(word);
+    if (!plain) continue;
+    total++;
+    if (DEVANAGARI.test(word)) { if (ENGLISH_VOWEL.test(word)) englishInDevanagari++; continue; }
+    if (LATIN.test(word) && !VOCABLES.has(plain) && !ROMAN_HINDI.has(plain)) english++;
+  }
+  return english >= ALREADY_MIXED.minWords && english >= total * ALREADY_MIXED.minShare && englishInDevanagari < english;
+}
+
 /**
  * Check one line's answer. Returns the words to use (same length as
  * `before`), or null when the answer does not line up with the line (missing,

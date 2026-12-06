@@ -77,6 +77,20 @@ assert.equal(H.looksLikeRomanHindi(english.map((line) => line.syllables.map((s) 
 assert.equal(W.songTarget(hinglish, 'mixed'), 'devanagari', 'Mixed: Hinglish to Devanagari');
 assert.equal(W.songTarget(devanagari, 'mixed'), 'english', 'Mixed: Devanagari songs keep their English words in English letters');
 assert.equal(W.songTarget(english, 'mixed'), null, 'Mixed leaves English songs alone (no Gemini calls)');
+// Already Mixed: Hindi in Devanagari with English words in English letters is left alone.
+const written = ['तू मेरी baby है', 'आज की night हम dance करेंगे', 'दिल मेरा crazy है', 'तेरे बिना मैं lonely हूँ', 'तू मेरा दिल है', 'चल यार'].map(lyric);
+assert.equal(W.songTarget(written, 'mixed'), null, 'Mixed: a song already written Mixed is not converted (no Gemini calls)');
+assert.equal(W.alreadyMixed(written), true);
+assert.equal(W.songTarget(written, 'roman'), 'roman', 'Romanized still converts it');
+// Sung sounds and romanized Hindi in Latin letters do not count as English already in English letters.
+const sounds = ['oh oh yeah', 'तू मेरा दिल है', 'बेबी आई लव यू', 'na na na hey', 'yaar dil hai', 'मेरी जान'].map(lyric);
+assert.equal(W.songTarget(sounds, 'mixed'), 'english', 'oh, yeah and romanized Hindi do not make a song Mixed');
+// A few English words in Latin letters among many English words in Devanagari: still converted.
+const loose = ['तू मेरी baby है', 'कॉल मी डॉक्टर ऑन द फ़ोन', 'आज की night', 'ऑल नाइट लॉन्ग डॉल', 'dance करो', 'party'].map(lyric);
+assert.equal(W.songTarget(loose, 'mixed'), 'english', 'English mostly in Devanagari (ॉ, ऑ) still converts');
+// The share: one English word in Latin letters in a long Devanagari song is not enough.
+const long = [...Array.from({ length: 20 }, () => lyric('तू मेरा दिल है मेरी जान')), lyric('तू मेरी baby'), lyric('love you'), lyric('my life'), lyric('forever')];
+assert.equal(W.songTarget(long, 'mixed'), 'english', 'under 5% of words in English letters: converted');
 assert.equal(W.songTarget(hinglish, 'roman'), null, 'a Hinglish song is already romanized');
 assert.equal(W.songTarget(devanagari, 'roman'), 'roman');
 assert.equal(W.songTarget(hinglish, 'original'), null);

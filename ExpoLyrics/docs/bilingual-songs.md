@@ -21,6 +21,15 @@ mera, tujhe, nahi, kya, pyaar and the like, never words that are also
 English, such as main, do or na), so English songs are not sent to Gemini.
 Romanized leaves Hinglish songs as they are, since they already are.
 
+Mixed also leaves a Devanagari song alone when it is already written that way
+(तू मेरी baby है), so it is not sent to Gemini. It counts as already Mixed when
+at least 4 of its words, and at least 5% of all its words, are English words
+in English letters. Sung sounds (oh, yeah, na, hey) and romanized Hindi words
+(dil, hai, yaar) are not counted. If the song has as many English-sounding
+words still in Devanagari (with ॉ or ऑ, like कॉल or ऑन), it is converted
+anyway, since then most of its English is in Devanagari. The numbers are
+`ALREADY_MIXED` in `lib/hindi-script.ts`.
+
 ## How it works
 
 Gemini (the Gemini API key in Settings, the same one used for translations)

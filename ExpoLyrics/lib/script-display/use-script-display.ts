@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useState } from 'react';
 import { acceptLine, convertible, convertWords, needsRetry, type ScriptTarget } from '@/lib/hindi-script';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
-import { lineVoices, respellLine, songTarget, syllableWords } from '@/lib/script-display/lyric-words';
+import { alreadyMixed, lineVoices, respellLine, songTarget, syllableWords } from '@/lib/script-display/lyric-words';
 import { setScriptDisplayStatus, useBilingualMode, type BilingualMode } from '@/lib/script-display/setting';
 import type { LyricLine } from '@/types/bridge';
 
@@ -101,7 +101,9 @@ export async function convertScript(lyrics: LyricLine[], mode: BilingualMode, tr
   const target = songTarget(lyrics, mode);
   if (mode === 'original') { setScriptDisplayStatus(''); return; }
   if (!target) {
-    setScriptDisplayStatus(!lyrics.length ? '' : mode === 'mixed'
+    setScriptDisplayStatus(!lyrics.length ? '' : mode === 'mixed' && alreadyMixed(lyrics)
+      ? 'This song is already Mixed (Hindi in Devanagari, English in English letters), so it shows as it is.'
+      : mode === 'mixed'
       ? 'This song has no Hindi (in Devanagari or Hinglish), so it shows as it is.'
       : 'This song has no Hindi in Devanagari, so it shows as it is.');
     return;

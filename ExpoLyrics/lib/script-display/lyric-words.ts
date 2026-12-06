@@ -4,7 +4,7 @@
  * several syllables is shared between them by length, and a syllable holding
  * several words (line-synced lyrics) keeps them all.
  */
-import { DEVANAGARI, looksLikeRomanHindi, type ScriptTarget } from '@/lib/hindi-script';
+import { DEVANAGARI, looksAlreadyMixed, looksLikeRomanHindi, type ScriptTarget } from '@/lib/hindi-script';
 import type { BilingualMode } from '@/lib/script-display/setting';
 import type { LyricLine, LyricSyllable } from '@/types/bridge';
 
@@ -137,8 +137,13 @@ export function respellLine(line: LyricLine, respell: (words: string[]) => strin
  */
 export function songTarget(lyrics: LyricLine[], mode: BilingualMode): ScriptTarget | null {
   if (mode === 'original' || !lyrics.length) return null;
-  if (hasDevanagari(lyrics)) return mode === 'mixed' ? 'english' : 'roman';
+  if (hasDevanagari(lyrics)) return mode === 'roman' ? 'roman' : alreadyMixed(lyrics) ? null : 'english';
   if (mode !== 'mixed') return null;
-  const lines = lyrics.flatMap((line) => lineVoices(line).map((voice) => syllableWords(voice).map((token) => token.text)));
-  return looksLikeRomanHindi(lines) ? 'devanagari' : null;
+  return looksLikeRomanHindi(songWords(lyrics)) ? 'devanagari' : null;
 }
+
+/** Every voice of the song as its words. */
+const songWords = (lyrics: LyricLine[]) => lyrics.flatMap((line) => lineVoices(line).map((voice) => syllableWords(voice).map((token) => token.text)));
+
+/** A Devanagari song whose English words are already in English letters: Mixed leaves it as it is (lib/hindi-script.ts). */
+export const alreadyMixed = (lyrics: LyricLine[]) => hasDevanagari(lyrics) && looksAlreadyMixed(songWords(lyrics));
