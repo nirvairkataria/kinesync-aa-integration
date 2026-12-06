@@ -634,6 +634,28 @@ function resplitLine(lineValue: StudioLine, units: StudioWord[]): StudioLine {
 }
 
 /**
+ * Split one word (word group `group` of row `index`) into `parts` instead of
+ * how it is split now: the parts' letters, joined, must be the word's own
+ * (its trailing space and the other words stay). Timing is kept letter by
+ * letter, as in resplitLine. Unchanged when the letters differ.
+ */
+export function resplitWordGroup(project: StudioProject, index: number, group: { from: number; to: number }, parts: string[]) {
+  const target = at(project, index);
+  if (!target || !parts.length) return project;
+  const own = target.words.slice(group.from, group.to + 1);
+  const whole = own.map((word) => word.text).join('');
+  const core = whole.trimEnd();
+  if (parts.join('') !== core) return project;
+  const space = whole.slice(core.length);
+  const units: StudioWord[] = [
+    ...target.words.slice(0, group.from),
+    ...parts.map((text, k) => ({ text: k === parts.length - 1 ? text + space : text, start: null, end: null, ...(k < parts.length - 1 ? { joinNext: true } : {}) })),
+    ...target.words.slice(group.to + 1),
+  ];
+  return replaceLine(project, index, resplitLine(target, units));
+}
+
+/**
  * "Split similar lines": give every match this line's syllable splits.
  * Matches split some other way keep their splits unless `includeDifferent`.
  */

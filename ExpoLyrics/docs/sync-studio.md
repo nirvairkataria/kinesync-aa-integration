@@ -301,14 +301,20 @@ on the selection when there is one. Undo takes any of them back.
   song.
 - Check the song: overlapping lines, words out of order, very short or very
   long words and unsynced lines. Tapping one goes to its line.
-- Tidy capitals and punctuation: capitalise each line's first word, or remove
-  a line's end comma or full stop (an ellipsis stays).
-- Hindi / English script, and split syllables (by guess, in the "Guess in"
-  language).
-- Remove syllables from words: a list of every word split into syllables
+- Tidy capitals and punctuation: capitalise each line's first word, lowercase
+  every other word (except "I" and words in capitals), or remove a line's end
+  comma or full stop (an ellipsis stays).
+- Hindi / English script, and split syllables (by guess, in the language
+  picked right there, one of the languages syllables can be guessed in).
+- Remove / edit syllables in words: a list of every word split into syllables
   (most lines first). Tap one to see each line it is split in, all ticked.
   Untick the lines where the split makes sense, and the word becomes whole
   again in the rest, from its first syllable's start to its last one's end.
+  Or tap the gaps between its letters to choose a new split, and use it in
+  the ticked lines: each line keeps the word's start and end, shared out by
+  letters.
+- The tools for selected lines open without a selection. Their buttons then
+  ask you to select lines first.
 - For selected lines: combine them into one line (every word keeps its timing,
   later lines' first words lose their capital except "I", and an optional ","
   where they meet), split one at a word (each part keeps its timing, the new

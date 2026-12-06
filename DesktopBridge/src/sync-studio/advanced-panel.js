@@ -27,7 +27,7 @@
     return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
   };
 
-  function create({ K, history, player, say, settings, escape, selection, setSelection, onSelectLines, onJump, hear = () => {}, gemini = null }) {
+  function create({ K, history, player, say, settings, updateSettings = () => {}, escape, selection, setSelection, onSelectLines, onJump, hear = () => {}, gemini = null }) {
     const A = K.advanced;
     const dialog = document.getElementById("advanced-dialog");
     const body = document.getElementById("advanced-dialog-body");
@@ -35,7 +35,7 @@
     let tool = null;
     let result = "";
     const fields = { shift: "0.5", stretch: ["", "", "", ""], find: "", replace: "", matchCase: false, wholeWord: true, onlySelected: true,
-      breaks: "8", threshold: "350", wordMore: "200", lineMore: "500", listing: null, asking: null, comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
+      resplit: null, breaks: "8", threshold: "350", wordMore: "200", lineMore: "500", listing: null, asking: null, comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
 
     const project = () => history.project();
     const done = (message) => { result = message; render(); };
@@ -53,7 +53,8 @@
 
     // ---- The tools' bodies ----
 
-    const unsplitBody = (current) => {
+    const unsplitBody = (current_) => {
+      const current = current_;
       const words = A.splitWordsInSong(current);
       if (!words.length) return '<p class="muted small">No words are split into syllables.</p>';
       const word = fields.unsplitKey ? words.find((entry) => entry.key === fields.unsplitKey) : null;
@@ -64,12 +65,25 @@
       }
       const id = (place) => `${place.line}:${place.from}`;
       const picked = word.places.filter((place) => !fields.unticked.has(id(place)));
+      // The word's letters, and where it is split now (in its first place) or in the edit.
+      const letters = Array.from(word.shown.replace(/·/g, ""));
+      const currentSplit = A.splitPositions(current_.lines[word.places[0].line], word.places[0]);
+      const positions = fields.resplit ?? currentSplit;
+      const changedSplit = fields.resplit != null && fields.resplit.join(",") !== currentSplit.join(",");
+      const letterHtml = letters.map((letter, k) => `${k > 0 ? `<button type="button" class="gap-button${positions.includes(k) ? " on" : ""}" data-action="resplit-gap" data-at="${k}" title="Split after ${escape(letters[k - 1])}">${positions.includes(k) ? "·" : ""}</button>` : ""}<span class="letter">${escape(letter)}</span>`).join("");
       return `${button("unsplit-back", "‹ All words", { cls: "chip" })}
         <p class="muted small">“${escape(word.shown)}” is split in these lines. Untick the ones where the split should stay.</p>
         <div class="scroll-list">${word.places.map((place) => `<label class="check"><input type="checkbox" data-place="${id(place)}" ${fields.unticked.has(id(place)) ? "" : "checked"} />
           ${escape(K.lineText(current.lines[place.line]) || "")}</label>`).join("")}</div>
-        ${button("unsplit-apply", `Remove syllables${picked.length ? ` (${plural(picked.length, "line")})` : ""}`, { cls: "button primary", disabled: !picked.length })}`;
+        <p class="muted small">Edit the split: click between two letters to add or remove a split.</p>
+        <div class="letters">${letterHtml}</div>
+        <div class="row-left">${button("resplit-apply", `Use this split${picked.length ? ` (${plural(picked.length, "line")})` : ""}`, { cls: "button primary", disabled: !picked.length || !changedSplit || !positions.length })}
+          ${button("unsplit-apply", `Remove syllables${picked.length ? ` (${plural(picked.length, "line")})` : ""}`, { disabled: !picked.length })}</div>`;
     };
+
+    /** A selected-lines tool with no (or the wrong number of) lines selected: its button picks them first. */
+    const selectFirst = (label) => `<p class="muted small">Click lines in the list to select them (Shift+click selects every line up to it), then Done brings you back here.</p>
+      ${button("select-lines", `☑ ${label}`, { cls: "button primary" })}`;
 
     const splitBody = (current, index) => {
       const line = index != null ? current.lines[index] : null;
@@ -195,25 +209,26 @@
           lastWordsBody(current, A.instantLastWordLines(current, sc, threshold)))}
         ${section("check", "Check the song", "Overlapping lines, words out of order, very short or long words, unsynced lines.", checkBody(current))}
         ${section("tidy", "Tidy capitals and punctuation", `In ${scopeLabel}. Timing stays.`,
-          `<div class="row">${button("capitalize", "Capitalise first words")}${button("punctuation", "Remove end , and .")}</div>`)}
-        ${section("unsplit", "Remove syllables from words", "Pick a word split into syllables, then the lines where it should be whole again.", unsplitBody(current))}
-        ${section("syllables", "Split syllables", `Guess syllables in ${scopeLabel} (the Syllables language). Words you split already stay.`,
-          button("syllables", "Split syllables", { cls: "button primary" }))}
+          `<div class="row">${button("capitalize", "Capitalise first words")}${button("punctuation", "Remove end , and .")}${button("lowercase", "Lowercase other words")}</div>`)}
+        ${section("unsplit", "Remove / edit syllables in words", "Pick a word split into syllables, then make it whole again or split it another way, in the lines you pick.", unsplitBody(current))}
+        ${section("syllables", "Split syllables", `Guess syllables in ${scopeLabel}. Words you split already stay.`,
+          `<label class="field">Language <select data-field="syllable-language">${K.SYLLABLE_LANGUAGES.map((entry) => `<option value="${escape(entry.id)}"${entry.id === settings().syllableLanguage ? " selected" : ""}>${escape(entry.label)}</option>`).join("")}</select></label>
+           ${button("syllables", "Split syllables", { cls: "button primary" })}`)}
         <p class="group">Selected lines</p>
-        ${!sc ? '<p class="muted small">Select lines first (top of this window): click lines in the list, Shift+click to select every line up to it.</p>' : ""}
+        ${!sc ? '<p class="muted small">These work on lines you select. Open one to see it: its buttons take you to the list to select lines first.</p>' : ""}
         ${section("combine", "Combine into one line", "Every word keeps its timing.",
           `<p class="muted small">The later lines’ first words lose their capital (not “I”).</p>
-           ${check("comma", "Add “,” where the lines meet", fields.comma)}${button("combine", "Combine", { cls: "button primary" })}`, picked.length >= 2)}
-        ${section("split", "Split a line at a word", "Select one line, then pick the word the new line starts with.", splitBody(current, picked[0]), picked.length === 1)}
+           ${check("comma", "Add “,” where the lines meet", fields.comma)}${picked.length >= 2 ? button("combine", "Combine", { cls: "button primary" }) : selectFirst("Select lines to combine")}`)}
+        ${section("split", "Split a line at a word", "Select one line, then pick the word the new line starts with.", picked.length === 1 ? splitBody(current, picked[0]) : selectFirst(picked.length ? "Select just one line" : "Select a line"))}
         ${section("spread", "Spread words over the line", "A first word sync for line-synced lines, by word length, to fine-tune after.",
-          button("spread", "Spread words", { cls: "button primary" }), Boolean(sc))}
+          sc ? button("spread", "Spread words", { cls: "button primary" }) : selectFirst("Select lines"))}
         ${section("gaps", "Close gaps", "Each line ends when the next one starts (not before a break).",
-          button("gaps", "Close gaps", { cls: "button primary" }), Boolean(sc))}
+          sc ? button("gaps", "Close gaps", { cls: "button primary" }) : selectFirst("Select lines"))}
         ${section("bulk", "More for selected lines", "Clear word timing, ad-libs, duet, delete.",
-          `${button("clear-words", "Clear word timing")}
+          !sc ? selectFirst("Select lines") : `${button("clear-words", "Clear word timing")}
            <div class="row">${button("adlibs", "Make ad-libs")}${button("mains", "Make main lines")}</div>
            <div class="row">${button("duet", "Duet: other singer", { disabled: !picked.some((i) => K.canBeDuet(current.lines[i])) })}${button("main-singer", "Main singer", { disabled: !picked.some((i) => K.canBeDuet(current.lines[i])) })}</div>
-           ${button("delete", "Delete lines", { cls: "button danger" })}`, Boolean(sc))}`;
+           ${button("delete", "Delete lines", { cls: "button danger" })}`)}`;
     }
 
     // ---- What the buttons do ----
@@ -346,7 +361,32 @@
         apply((p) => A.removeTrailingPunctuation(p, sc).project);
         done(out.changed ? `Removed the end comma or full stop from ${plural(out.changed, "line")}.` : "No lines end in a comma or full stop.");
       },
-      "unsplit-word": (target) => { fields.unsplitKey = target.dataset.key; fields.unticked = new Set(); render(); },
+      "unsplit-word": (target) => { fields.unsplitKey = target.dataset.key; fields.unticked = new Set(); fields.resplit = null; render(); },
+      "resplit-gap": (target) => {
+        const word = A.splitWordsInSong(project()).find((entry) => entry.key === fields.unsplitKey);
+        if (!word) return;
+        const at = Number(target.dataset.at);
+        const base = fields.resplit ?? A.splitPositions(project().lines[word.places[0].line], word.places[0]);
+        fields.resplit = base.includes(at) ? base.filter((n) => n !== at) : [...base, at].sort((a, b) => a - b);
+        render();
+      },
+      "resplit-apply": () => {
+        const word = A.splitWordsInSong(project()).find((entry) => entry.key === fields.unsplitKey);
+        if (!word || !fields.resplit) return;
+        const places = word.places.filter((place) => !fields.unticked.has(`${place.line}:${place.from}`));
+        const positions = fields.resplit;
+        const out = A.resplitSplitWords(project(), places, positions);
+        apply((p) => A.resplitSplitWords(p, places, positions).project);
+        fields.unsplitKey = null;
+        fields.resplit = null;
+        done(`“${word.shown.replace(/·/g, "")}” split the new way in ${plural(out.changed, "line")}. Timing kept.`);
+      },
+      lowercase: () => {
+        const sc = scope();
+        const out = A.lowercaseInnerWords(project(), sc);
+        apply((p) => A.lowercaseInnerWords(p, sc).project);
+        done(out.changed ? `Lowercased the other words of ${plural(out.changed, "line")} (I, I'm and words in capitals stay).` : "No capitals after the first word.");
+      },
       "unsplit-back": () => { fields.unsplitKey = null; render(); },
       "unsplit-apply": () => {
         const word = A.splitWordsInSong(project()).find((entry) => entry.key === fields.unsplitKey);
@@ -433,6 +473,7 @@
     });
     body.addEventListener("change", (event) => {
       const target = event.target;
+      if (target.dataset.field === "syllable-language") { updateSettings({ syllableLanguage: target.value }); return; }
       if (target.type === "checkbox" && target.dataset.field) fields[target.dataset.field] = target.checked;
       else if (target.dataset.field === "threshold") render();
       else if (target.type === "checkbox" && target.dataset.place) {

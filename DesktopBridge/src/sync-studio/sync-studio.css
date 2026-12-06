@@ -396,3 +396,9 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .ask-input { min-height: 70px; font-family: var(--font-sans); }
 .ask-result { display: flex; flex-direction: column; gap: 6px; }
 .ask-result code { font-family: var(--font-mono); color: var(--text); }
+
+/* Remove / edit syllables: the gaps between a word's letters, clicked to split there. */
+.gap-button { width: 14px; height: 2.2rem; border: 0; border-radius: 6px; background: transparent; color: var(--accent); font-weight: 900; font-size: 1.4rem; cursor: pointer; }
+.gap-button:hover { background: var(--surface-strong); }
+.gap-button.on { background: var(--accent-soft); }
+.letters .letter { font-size: 1.8rem; font-weight: 800; }

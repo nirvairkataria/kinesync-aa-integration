@@ -11,13 +11,13 @@ import {
   addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, extendLastWords, extendLineEnds, findReplace, fixLastWords, INSTANT_MS, instantLastUnits, instantLastWordLines, lastWordRoom, lineStartOf, nudgeLineEdge, pushNextLine, rowEnd, joinSplitWords, splitWordsInSong,
   type SplitWordPlace,
   parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
-  stretchTiming,
+  lowercaseInnerWords, resplitSplitWords, splitPositions, stretchTiming,
 } from '@/lib/sync-studio/advanced';
 import { canBeDuet, lineText, parseTimeInput, setDuet, setWordTiming, type StudioProject } from '@/lib/sync-studio/engine';
 import { applySuggestion, COMMAND_EXAMPLES, completeCommand, previewCommand, runCommand } from '@/lib/sync-studio/commands';
 import { askForCommands, geminiOverHttp, runCommands, type AskResult } from '@/lib/sync-studio/ask-gemini';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
-import { syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
+import { SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 
 type Apply = (edit: (p: StudioProject) => StudioProject) => unknown;
 type Props = {
@@ -40,6 +40,8 @@ type Props = {
   onJump: (index: number) => void;
   /** Hear it (with the Hear it offset), for the last words' list. */
   onHear: (start: number, end: number) => void;
+  /** Pick the language syllables are guessed in (saved in the settings). */
+  onSyllableLanguage: (language: SyllableLanguage) => void;
 };
 
 const plural = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
@@ -54,7 +56,7 @@ const clock = (ms: number) => {
  * edits across the whole song or the lines picked in the list. Each tool says
  * what it changed; Undo takes any of them back.
  */
-export function AdvancedPanel({ open, project, selection, position, syllableLanguage, apply, onClose, onSelectLines, onClearSelection, onNotice, onScript, onJump, onHear }: Props) {
+export function AdvancedPanel({ open, project, selection, position, syllableLanguage, apply, onClose, onSelectLines, onClearSelection, onNotice, onScript, onJump, onHear, onSyllableLanguage }: Props) {
   const [tool, setTool] = useState<string | null>(null);
   const [result, setResult] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -164,48 +166,68 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             apply((p) => removeTrailingPunctuation(p, scope).project);
             done(out.changed ? `Removed the end comma or full stop from ${plural(out.changed, 'line')}.` : 'No lines end in a comma or full stop.');
           }}><Text style={styles.buttonText}>Remove end , and .</Text></Button>
+          <Button style={[styles.secondary, styles.flex]} onPress={() => {
+            const out = lowercaseInnerWords(project, scope);
+            apply((p) => lowercaseInnerWords(p, scope).project);
+            done(out.changed ? `Lowercased the other words of ${plural(out.changed, 'line')} (I, I'm and words in capitals stay).` : 'No capitals after the first word.');
+          }}><Text style={styles.buttonText}>Lowercase other words</Text></Button>
         </View>)}
         {section('script', 'language-outline', 'Hindi / English script', `English words in English letters, or Hindi in Devanagari, in ${scopeLabel}.`,
           <Button style={styles.primary} onPress={() => onScript(scope)}><Text style={styles.primaryText}>Choose and convert</Text></Button>)}
-        {section('unsplit', 'remove-circle-outline', 'Remove syllables from words', 'Pick a word split into syllables, then the lines where it should be whole again.',
+        {section('unsplit', 'remove-circle-outline', 'Remove / edit syllables in words', 'Pick a word split into syllables, then make it whole again or split it another way, in the lines you pick.',
           <UnsplitTool project={project} onJoin={(shown, places) => {
             apply((p) => joinSplitWords(p, places).project);
             done(`“${shown.replace(/·/g, '')}” is whole again in ${plural(places.length, 'line')}. Timing kept.`);
+          }} onResplit={(shown, places, positions) => {
+            const out = resplitSplitWords(project, places, positions);
+            apply((p) => resplitSplitWords(p, places, positions).project);
+            done(`“${shown.replace(/·/g, '')}” split the new way in ${plural(out.changed, 'line')}. Timing kept.`);
           }} />)}
         {section('syllables', 'cut-outline', 'Split syllables', `Guess ${syllableLanguageLabel(syllableLanguage).split(' · ')[0]} syllables in ${scopeLabel}. Words you split already stay.`,
-          <Button style={styles.primary} onPress={() => {
-            const out = splitSyllablesIn(project, scope, syllableLanguage);
-            apply((p) => splitSyllablesIn(p, scope, syllableLanguage).project);
-            done(out.words ? `Split ${plural(out.words, 'word')} into syllables.` : 'No words to split.');
-          }}><Text style={styles.primaryText}>Split syllables</Text></Button>)}
+          <View style={styles.stack}>
+            <Text style={styles.hint}>Language</Text>
+            <View style={styles.row}>
+              {SYLLABLE_LANGUAGES.map((entry) => <Button key={entry.id} style={[styles.chip, entry.id === syllableLanguage && styles.chipAccent]}
+                onPress={() => onSyllableLanguage(entry.id)} accessibilityState={{ selected: entry.id === syllableLanguage }}>
+                <Text style={styles.chipText}>{entry.label}</Text></Button>)}
+            </View>
+            <Button style={styles.primary} onPress={() => {
+              const out = splitSyllablesIn(project, scope, syllableLanguage);
+              apply((p) => splitSyllablesIn(p, scope, syllableLanguage).project);
+              done(out.words ? `Split ${plural(out.words, 'word')} into syllables.` : 'No words to split.');
+            }}><Text style={styles.primaryText}>Split syllables</Text></Button>
+          </View>)}
 
         <Text style={styles.group}>Selected lines</Text>
-        {!scope ? <Text style={styles.hint}>Select lines first (top of this screen): tap lines in the list, or hold one to select every line up to it.</Text> : null}
+        {!scope ? <Text style={styles.hint}>These work on lines you select. Open one to see it: its buttons take you to the list to select lines first.</Text> : null}
         {section('combine', 'git-merge-outline', 'Combine into one line', 'Every word keeps its timing.',
           <CombineTool onCombine={(comma) => {
+            if (picked.length < 2) { onSelectLines(); return; }
             const out = combineLines(project, picked, { comma });
             if (!out.combined) { done(out.reason); return; }
             apply((p) => combineLines(p, picked, { comma }).project);
             done(`Combined ${plural(out.combined, 'line')} into one.`, { restructured: true });
-          }} />, picked.length >= 2)}
+          }} />)}
         {section('split', 'git-branch-outline', 'Split a line at a word', 'Select one line, then pick the word the new line starts with.',
-          <SplitTool project={project} index={picked[0]} onSplit={(word, capitalize) => {
+          picked.length === 1 ? <SplitTool project={project} index={picked[0]} onSplit={(word, capitalize) => {
             apply((p) => splitLineAt(p, picked[0], word, { capitalize }));
             done('Split into two lines. Timing kept.', { restructured: true });
-          }} />, picked.length === 1)}
+          }} /> : <SelectFirst label={picked.length ? 'Select just one line' : 'Select a line'} onSelect={onSelectLines} />)}
         {section('spread', 'git-commit-outline', 'Spread words over the line', 'A first word sync for line-synced lines, by word length, to fine-tune after.',
           <Button style={styles.primary} onPress={() => {
+            if (!scope) { onSelectLines(); return; }
             const out = spreadWordsEvenly(project, picked);
             apply((p) => spreadWordsEvenly(p, picked).project);
             done(`${out.spread ? `Spread the words of ${plural(out.spread, 'line')}.` : 'Nothing to spread.'}${out.skipped ? ` ${plural(out.skipped, 'line')} skipped: already word-synced or no start yet.` : ''}`);
-          }}><Text style={styles.primaryText}>Spread words</Text></Button>, Boolean(scope))}
+          }}><Text style={styles.primaryText}>{scope ? 'Spread words' : 'Select lines'}</Text></Button>)}
         {section('gaps', 'arrow-forward-outline', 'Close gaps', 'Each line ends when the next one starts (not before a break).',
           <Button style={styles.primary} onPress={() => {
+            if (!scope) { onSelectLines(); return; }
             const out = closeGaps(project, picked);
             apply((p) => closeGaps(p, picked).project);
             done(out.closed ? `Closed the gap after ${plural(out.closed, 'line')}.` : 'No gaps to close.');
-          }}><Text style={styles.primaryText}>Close gaps</Text></Button>, Boolean(scope))}
-        {section('bulk', 'layers-outline', 'More for selected lines', 'Clear word timing, ad-libs, duet, delete.', <View style={styles.stack}>
+          }}><Text style={styles.primaryText}>{scope ? 'Close gaps' : 'Select lines'}</Text></Button>)}
+        {section('bulk', 'layers-outline', 'More for selected lines', 'Clear word timing, ad-libs, duet, delete.', !scope ? <SelectFirst label="Select lines" onSelect={onSelectLines} /> : <View style={styles.stack}>
           <Button style={styles.secondary} onPress={() => {
             apply((p) => clearWordTiming(p, picked));
             done(`Cleared the word timing of ${plural(picked.length, 'line')}. Sync them again in 2 · Words.`);
@@ -226,10 +248,18 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             { text: 'Cancel', style: 'cancel' },
             { text: 'Delete', style: 'destructive', onPress: () => { apply((p) => deleteLines(p, picked)); done(`Deleted ${plural(picked.length, 'line')}.`, { restructured: true }); } },
           ])}><Ionicons name="trash-outline" size={18} color="#FF93A4" /><Text style={[styles.buttonText, styles.danger]}>Delete lines</Text></Button>
-        </View>, Boolean(scope))}
+        </View>)}
       </ScrollView>}
     </SafeAreaView>
   </GestureModal>;
+}
+
+/** A selected-lines tool with no (or the wrong number of) lines selected: its button picks them first. */
+function SelectFirst({ label, onSelect }: { label: string; onSelect: () => void }) {
+  return <View style={styles.stack}>
+    <Text style={styles.hint}>Tap lines in the list to select them (hold one to select every line up to it), then Done brings you back here.</Text>
+    <Button style={styles.primary} onPress={onSelect}><Ionicons name="checkbox-outline" size={18} color={Design.accentInk} /><Text style={styles.primaryText}>{label}</Text></Button>
+  </View>;
 }
 
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
@@ -333,9 +363,14 @@ function CheckTool({ project, onJump }: { project: StudioProject; onJump: (index
  * first; pick one to see each line it is split in (all ticked), untick the
  * lines where the split makes sense, and join it in the rest.
  */
-function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (shown: string, places: SplitWordPlace[]) => void }) {
+function UnsplitTool({ project, onJoin, onResplit }: {
+  project: StudioProject; onJoin: (shown: string, places: SplitWordPlace[]) => void;
+  onResplit: (shown: string, places: SplitWordPlace[], positions: number[]) => void;
+}) {
   const words = useMemo(() => splitWordsInSong(project), [project]);
   const [key, setKey] = useState<string | null>(null);
+  /** The new split being edited: after which letters (null until a gap is tapped). */
+  const [positions, setPositions] = useState<number[] | null>(null);
   /** The places left out ("line:from"); everything else is ticked. */
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const word = key != null ? words.find((entry) => entry.key === key) : undefined;
@@ -344,7 +379,7 @@ function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (sho
     return <View style={styles.stack}>
       <Text style={styles.hint}>{plural(words.length, 'word')} split into syllables. Tap one.</Text>
       <ScrollView style={styles.wordList} nestedScrollEnabled contentContainerStyle={styles.stack}>
-        {words.map((entry) => <Button key={entry.key} style={styles.issue} onPress={() => { setKey(entry.key); setUnticked(new Set()); }}
+        {words.map((entry) => <Button key={entry.key} style={styles.issue} onPress={() => { setKey(entry.key); setUnticked(new Set()); setPositions(null); }}
           accessibilityLabel={`${entry.shown}, split in ${plural(entry.places.length, 'line')}`}>
           <View style={styles.timeRow}>
             <Text style={[styles.issueLine, styles.flex]}>{entry.shown}</Text>
@@ -357,6 +392,16 @@ function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (sho
   }
   const id = (place: SplitWordPlace) => `${place.line}:${place.from}`;
   const picked = word.places.filter((place) => !unticked.has(id(place)));
+  // The word's letters, and where it is split now (in its first place) or in the edit.
+  const letters = Array.from(word.shown.replace(/·/g, ''));
+  const firstRow = project.lines[word.places[0].line];
+  const current = firstRow ? splitPositions(firstRow, word.places[0]) : [];
+  const shownPositions = positions ?? current;
+  const toggle = (at: number) => setPositions((existing) => {
+    const base = existing ?? current;
+    return base.includes(at) ? base.filter((n) => n !== at) : [...base, at].sort((a, b) => a - b);
+  });
+  const changedSplit = positions != null && positions.join(',') !== current.join(',');
   return <View style={styles.stack}>
     <Button style={styles.chip} onPress={() => setKey(null)} accessibilityLabel="Back to the words">
       <Text style={styles.chipText}>‹ All words</Text>
@@ -373,9 +418,22 @@ function UnsplitTool({ project, onJoin }: { project: StudioProject; onJoin: (sho
         })} />;
       })}
     </ScrollView>
-    <Button style={[styles.primary, !picked.length && styles.disabled]} disabled={!picked.length}
-      onPress={() => { onJoin(word.shown, picked); setKey(null); setUnticked(new Set()); }}>
-      <Text style={styles.primaryText}>Remove syllables{picked.length ? ` (${plural(picked.length, 'line')})` : ''}</Text>
+    <Text style={styles.hint}>Edit the split: tap between two letters to add or remove a split.</Text>
+    <View style={styles.letterRow}>
+      {letters.map((letter, k) => <View key={k} style={styles.letterCell}>
+        {k > 0 ? <Button style={[styles.letterGap, shownPositions.includes(k) && styles.letterGapOn]} onPress={() => toggle(k)}
+          accessibilityLabel={`${shownPositions.includes(k) ? 'Remove the split' : 'Split'} after ${letters[k - 1]}`}>
+          <Text style={styles.letterDot}>{shownPositions.includes(k) ? '·' : ' '}</Text></Button> : null}
+        <Text style={styles.letter}>{letter}</Text>
+      </View>)}
+    </View>
+    <Button style={[styles.primary, (!picked.length || !changedSplit || !shownPositions.length) && styles.disabled]} disabled={!picked.length || !changedSplit || !shownPositions.length}
+      onPress={() => { onResplit(word.shown, picked, shownPositions); setKey(null); setUnticked(new Set()); setPositions(null); }}>
+      <Text style={styles.primaryText}>Use this split{picked.length ? ` (${plural(picked.length, 'line')})` : ''}</Text>
+    </Button>
+    <Button style={[styles.secondary, !picked.length && styles.disabled]} disabled={!picked.length}
+      onPress={() => { onJoin(word.shown, picked); setKey(null); setUnticked(new Set()); setPositions(null); }}>
+      <Text style={styles.buttonText}>Remove syllables{picked.length ? ` (${plural(picked.length, 'line')})` : ''}</Text>
     </Button>
   </View>;
 }
@@ -706,6 +764,12 @@ const styles = StyleSheet.create({
   cardBody: { paddingHorizontal: 14, paddingBottom: 14, gap: 8 },
   hint: { color: Design.muted, fontSize: 12, lineHeight: 17 },
   wordList: { maxHeight: 300 },
+  letterRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
+  letterCell: { flexDirection: 'row', alignItems: 'center' },
+  letter: { color: Design.text, fontSize: 26, fontWeight: '800' },
+  letterGap: { width: 18, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
+  letterGapOn: { backgroundColor: 'rgba(168,240,207,0.18)' },
+  letterDot: { color: Design.accent, fontSize: 24, fontWeight: '900' },
   commandCard: { gap: 8, padding: 12, borderRadius: 18, backgroundColor: Design.surface, borderWidth: 1, borderColor: Design.accent },
   commandInput: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14 },
   commandText: { color: Design.text, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13 },

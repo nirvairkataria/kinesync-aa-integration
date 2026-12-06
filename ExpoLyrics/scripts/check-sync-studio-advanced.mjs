@@ -269,4 +269,46 @@ const song = project([
   assert.deepEqual(times(out.project.lines[2]), [['hon', 5000, 5200], ['est', 5200, 5400], ['follow', 5400, 5900]]);
 }
 
-console.log('Sync Studio advanced checks passed: edit as text, shift, stretch, combine, split, spread, close gaps, breaks, bulk edits, find and replace, tidy, song check, lrc.red last words, removing syllables by word.');
+// Edit a split word's syllables in the picked places, timing kept letter by letter.
+{
+  const split = (spec, extra) => {
+    const row = timed(spec, extra);
+    row.words = row.words.map((word, i) => spec[i][3] ? { ...word, text: word.text.trimEnd(), joinNext: true } : word);
+    return row;
+  };
+  const p = project([
+    split([['to', 1000, 1200, true], ['ge', 1200, 1400, true], ['ther', 1400, 1800], ['now', 1800, 2000]]),
+    split([['To', 3000, 3200, true], ['ge', 3200, 3400, true], ['ther,', 3400, 3800]]),
+  ]);
+  const word = A.splitWordsInSong(p)[0];
+  assert.equal(word.shown, 'to·ge·ther');
+  assert.deepEqual(A.splitPositions(p.lines[0], word.places[0]), [2, 4]);
+  // to·geth·er, in both lines.
+  const out = A.resplitSplitWords(p, word.places, [2, 6]);
+  assert.equal(out.changed, 2);
+  assert.deepEqual(times(out.project.lines[0]).slice(0, 3), [['to', 1000, 1200], ['geth', 1200, 1600], ['er', 1600, 1800]]);
+  assert.deepEqual(times(out.project.lines[1]), [['To', 3000, 3200], ['geth', 3200, 3560], ['er,', 3560, 3800]], 'punctuation stays with its letter');
+  assert.equal(S.lineText(out.project.lines[0]), 'together now', 'the text stays');
+  assert.equal(out.project.lines[0].words[3].text, 'now');
+  // Only the picked place.
+  const one = A.resplitSplitWords(p, [word.places[1]], [3]);
+  assert.deepEqual(times(one.project.lines[1]).map((w) => w[0]), ['Tog', 'ether,']);
+  assert.deepEqual(times(one.project.lines[0]).map((w) => w[0]), ['to', 'ge', 'ther', 'now']);
+  // A position past the word's letters leaves it.
+  assert.equal(A.resplitSplitWords(p, [word.places[0]], [20]).changed, 0);
+}
+
+// Lowercase every word but the first (Lyrics Written Like This); I, I'm and words in capitals stay.
+{
+  const p = project([
+    timed([['Never', 0, 1], ['Gonna', 1, 2], ['Give', 2, 3], ['You', 3, 4], ['Up', 4, 5]]),
+    timed([['I', 0, 1], ['Said', 1, 2], ["I'm", 2, 3], ['OK', 3, 4], ['iPhone', 4, 5]]),
+  ]);
+  const out = A.lowercaseInnerWords(p);
+  assert.equal(out.changed, 2);
+  assert.deepEqual(out.project.lines.map((row) => S.lineText(row)), ['Never gonna give you up', "I said I'm OK iPhone"]);
+  assert.equal(A.lowercaseInnerWords(out.project).changed, 0);
+  assert.equal(A.lowercaseInnerWords(p, [1]).project.lines[0], p.lines[0], 'only the lines asked for');
+}
+
+console.log('Sync Studio advanced checks passed: edit as text, shift, stretch, combine, split, spread, close gaps, breaks, bulk edits, find and replace, tidy, song check, lrc.red last words, removing syllables by word, editing a split, lowercasing inner words.');

@@ -52036,6 +52036,7 @@
     progress: () => progress,
     projectFromLyrics: () => projectFromLyrics,
     projectFromPlainText: () => projectFromPlainText,
+    resplitWordGroup: () => resplitWordGroup,
     restartUnit: () => restartUnit,
     rowStart: () => rowStart,
     rowWindows: () => rowWindows,
@@ -52553,6 +52554,21 @@
       return { text: unit.text, start: first?.start ?? null, end: last?.end ?? null, ...unit.joinNext ? { joinNext: true } : {} };
     });
     return { ...lineValue, words };
+  }
+  function resplitWordGroup(project, index, group, parts) {
+    const target = at(project, index);
+    if (!target || !parts.length) return project;
+    const own2 = target.words.slice(group.from, group.to + 1);
+    const whole = own2.map((word) => word.text).join("");
+    const core2 = whole.trimEnd();
+    if (parts.join("") !== core2) return project;
+    const space = whole.slice(core2.length);
+    const units = [
+      ...target.words.slice(0, group.from),
+      ...parts.map((text, k) => ({ text: k === parts.length - 1 ? text + space : text, start: null, end: null, ...k < parts.length - 1 ? { joinNext: true } : {} })),
+      ...target.words.slice(group.to + 1)
+    ];
+    return replaceLine(project, index, resplitLine(target, units));
   }
   function copySplitsToMatchingLines(project, index, { includeDifferent = false } = {}) {
     const source = at(project, index);
@@ -53544,16 +53560,19 @@
     joinSplitWords: () => joinSplitWords,
     lastWordRoom: () => lastWordRoom,
     lineStartOf: () => lineStartOf,
+    lowercaseInnerWords: () => lowercaseInnerWords,
     nudgeLineEdge: () => nudgeLineEdge,
     parseSignedTime: () => parseSignedTime,
     projectAsText: () => projectAsText,
     pushNextLine: () => pushNextLine,
     removeTrailingPunctuation: () => removeTrailingPunctuation,
+    resplitSplitWords: () => resplitSplitWords,
     rowAsText: () => rowAsText,
     rowEnd: () => rowEnd,
     setAdLibs: () => setAdLibs,
     shiftLines: () => shiftLines,
     splitLineAt: () => splitLineAt,
+    splitPositions: () => splitPositions,
     splitSyllablesIn: () => splitSyllablesIn,
     splitWordsInSong: () => splitWordsInSong,
     spreadWordsEvenly: () => spreadWordsEvenly,
@@ -54392,6 +54411,28 @@
     });
     return { project: changed ? withLines(project, lines) : project, changed };
   }
+  function lowercaseInnerWords(project, indices = null) {
+    const targets = new Set(indices ?? project.lines.map((_, i) => i));
+    let changed = 0;
+    const lines = project.lines.map((row, index) => {
+      if (!targets.has(index) || !isLyric(row)) return row;
+      const starts = new Set(wordGroups(row).map((group) => group.from));
+      let touched = false;
+      const words = row.words.map((word, i) => {
+        if (i === 0 || !starts.has(i)) return word;
+        const { text } = core(word);
+        if (keepsCapital(text)) return word;
+        const lower = text.replace(new RegExp("^(\\P{L}*)(\\p{Lu})(?=\\p{Ll}|$|\\P{L})", "u"), (_all, lead, letter) => lead + letter.toLowerCase());
+        if (lower === text) return word;
+        touched = true;
+        return withCore(word, lower);
+      });
+      if (!touched) return row;
+      changed++;
+      return { ...row, words };
+    });
+    return { project: changed ? withLines(project, lines) : project, changed };
+  }
   function removeTrailingPunctuation(project, indices = null) {
     const targets = new Set(indices ?? project.lines.map((_, i) => i));
     let changed = 0;
@@ -54618,6 +54659,45 @@
       }
     });
     return [...found.values()].sort((a, b) => b.places.length - a.places.length || a.shown.localeCompare(b.shown));
+  }
+  function splitPositions(row, place) {
+    const positions = [];
+    let count = 0;
+    row.words.slice(place.from, place.to + 1).forEach((word, k, all) => {
+      count += Array.from(word.text).filter((char) => /[\p{L}\p{N}']/u.test(char)).length;
+      if (k < all.length - 1) positions.push(count);
+    });
+    return positions;
+  }
+  function resplitSplitWords(project, places, positions) {
+    const cuts = Array.from(new Set(positions.filter((n) => n > 0))).sort((a, b) => a - b);
+    const order = places.slice().sort((a, b) => b.line - a.line || b.from - a.from);
+    let changed = 0;
+    const next = order.reduce((p, place) => {
+      const row = p.lines[place.line];
+      if (!row) return p;
+      const text = row.words.slice(place.from, place.to + 1).map((word) => word.text).join("").trimEnd();
+      const parts = [];
+      let current = "";
+      let letters2 = 0;
+      let cut = 0;
+      for (const char of Array.from(text)) {
+        const letter = /[\p{L}\p{N}']/u.test(char);
+        if (letter && cut < cuts.length && letters2 === cuts[cut] && current) {
+          parts.push(current);
+          current = "";
+          cut++;
+        }
+        current += char;
+        if (letter) letters2++;
+      }
+      parts.push(current);
+      if (cut < cuts.length || parts.length < 1) return p;
+      const out = resplitWordGroup(p, place.line, place, parts);
+      if (out !== p) changed++;
+      return out;
+    }, project);
+    return { project: next, changed };
   }
   function joinSplitWords(project, places) {
     const order = places.slice().sort((a, b) => b.line - a.line || b.from - a.from);

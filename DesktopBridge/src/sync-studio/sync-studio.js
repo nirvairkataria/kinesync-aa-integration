@@ -825,6 +825,7 @@
   advancedPanel = window.KineSyncStudioAdvanced.create({
     K, history, player, say, escape,
     settings: () => settings,
+    updateSettings: (patch) => updateSettings(patch),
     selection: () => selection.filter((i) => i < (project()?.lines.length ?? 0)),
     setSelection: (next) => { selection = next; render(); },
     onSelectLines: () => startPicking("select", selection.at(-1) ?? 0),

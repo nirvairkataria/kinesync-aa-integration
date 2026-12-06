@@ -5,7 +5,7 @@
  * top stay thin. Word timings are kept wherever the words themselves are.
  */
 import {
-  clearLineWords, INSTRUMENTAL_GAP_MS, joinWordGroup, nudgeFirstWord, wordGroups, isInstrumentalText, lineText, MIN_WORD_MS, newInstrumentalRow, newStudioLine,
+  clearLineWords, INSTRUMENTAL_GAP_MS, joinWordGroup, nudgeFirstWord, resplitWordGroup, wordGroups, isInstrumentalText, lineText, MIN_WORD_MS, newInstrumentalRow, newStudioLine,
   parseAdLibText, rowStart, setBackground, shiftLine, splitWords, withLines,
   type StudioLine, type StudioProject, type StudioWord,
 } from '@/lib/sync-studio/engine';
@@ -387,6 +387,36 @@ export function capitalizeLineStarts(project: StudioProject, indices: number[] |
   return { project: changed ? withLines(project, lines) : project, changed };
 }
 
+/**
+ * Lowercase every word but the first of each lyric row (or these rows): for
+ * lyrics written Like This. "I", "I'm" and the like, and words in capitals
+ * (like "OK" or "NYC"), stay. Syllables after the first of a word are left
+ * as they are (they are lower case already when the word is).
+ */
+export function lowercaseInnerWords(project: StudioProject, indices: number[] | null = null) {
+  const targets = new Set(indices ?? project.lines.map((_, i) => i));
+  let changed = 0;
+  const lines = project.lines.map((row, index) => {
+    if (!targets.has(index) || !isLyric(row)) return row;
+    const starts = new Set(wordGroups(row).map((group) => group.from));
+    let touched = false;
+    const words = row.words.map((word, i) => {
+      if (i === 0 || !starts.has(i)) return word;
+      const { text } = core(word);
+      if (keepsCapital(text)) return word;
+      // Only a capital starting the word ("Like" to "like", not "iPhone").
+      const lower = text.replace(/^(\P{L}*)(\p{Lu})(?=\p{Ll}|$|\P{L})/u, (_all, lead: string, letter: string) => lead + letter.toLowerCase());
+      if (lower === text) return word;
+      touched = true;
+      return withCore(word, lower);
+    });
+    if (!touched) return row;
+    changed++;
+    return { ...row, words };
+  });
+  return { project: changed ? withLines(project, lines) : project, changed };
+}
+
 /** Remove a trailing comma or full stop from every lyric row (or these rows). An ellipsis ("...") stays. */
 export function removeTrailingPunctuation(project: StudioProject, indices: number[] | null = null) {
   const targets = new Set(indices ?? project.lines.map((_, i) => i));
@@ -702,6 +732,53 @@ export function splitWordsInSong(project: StudioProject): SplitWord[] {
     }
   });
   return [...found.values()].sort((a, b) => b.places.length - a.places.length || a.shown.localeCompare(b.shown));
+}
+
+/**
+ * A split word's syllables as letter positions: after which letters (counting
+ * only letters and digits, so "Fol·low," and "fol·low" agree) it is split.
+ */
+export function splitPositions(row: StudioLine, place: { from: number; to: number }) {
+  const positions: number[] = [];
+  let count = 0;
+  row.words.slice(place.from, place.to + 1).forEach((word, k, all) => {
+    count += Array.from(word.text).filter((char) => /[\p{L}\p{N}']/u.test(char)).length;
+    if (k < all.length - 1) positions.push(count);
+  });
+  return positions;
+}
+
+/**
+ * Split a word in these places after the letters at `positions` (as from
+ * splitPositions), instead of how each is split now. Punctuation stays with
+ * the letter before it. Timing is kept letter by letter. A place whose word
+ * is too short for a position keeps its split.
+ */
+export function resplitSplitWords(project: StudioProject, places: SplitWordPlace[], positions: number[]) {
+  const cuts = Array.from(new Set(positions.filter((n) => n > 0))).sort((a, b) => a - b);
+  const order = places.slice().sort((a, b) => b.line - a.line || b.from - a.from);
+  let changed = 0;
+  const next = order.reduce((p, place) => {
+    const row = p.lines[place.line];
+    if (!row) return p;
+    const text = row.words.slice(place.from, place.to + 1).map((word) => word.text).join('').trimEnd();
+    const parts: string[] = [];
+    let current = '';
+    let letters = 0;
+    let cut = 0;
+    for (const char of Array.from(text)) {
+      const letter = /[\p{L}\p{N}']/u.test(char);
+      if (letter && cut < cuts.length && letters === cuts[cut] && current) { parts.push(current); current = ''; cut++; }
+      current += char;
+      if (letter) letters++;
+    }
+    parts.push(current);
+    if (cut < cuts.length || parts.length < 1) return p;
+    const out = resplitWordGroup(p, place.line, place, parts);
+    if (out !== p) changed++;
+    return out;
+  }, project);
+  return { project: next, changed };
 }
 
 /**
