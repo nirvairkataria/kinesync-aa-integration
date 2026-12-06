@@ -191,7 +191,9 @@
     <dialog id="advanced-dialog" class="dialog advanced-dialog" aria-label="Advanced">
       <div id="command-box" class="command-box">
         <div class="dialog-head">
-          <label class="tool-title grow-title" for="command-input">Command</label>
+          <label class="tool-title" for="command-input">Command</label>
+          <button type="button" class="icon-chip" id="command-help-open" title="How commands work, with examples" aria-label="How commands work, with examples">ⓘ</button>
+          <span class="grow-title"></span>
           <button type="button" class="chip pressed" id="command-mode-type">Type</button>
           <button type="button" class="chip" id="command-mode-ask" title="Say the change in plain words">✦ Ask Gemini</button>
         </div>
@@ -202,11 +204,12 @@
           <div id="ask-result" class="ask-result"></div>
         </div>
         <div class="command-field" id="command-field">
-          <input type="text" id="command-input" class="wide command-input" autocomplete="off" spellcheck="false"
-            placeholder="lines 3-7: shift +0.25s" aria-autocomplete="list" aria-controls="command-suggestions" />
+          <textarea id="command-input" class="wide command-input" rows="2" autocomplete="off" spellcheck="false"
+            placeholder="lines 3-7: shift +0.25s   (Shift+Enter for another command)" aria-autocomplete="list" aria-controls="command-suggestions"></textarea>
           <ul id="command-suggestions" class="command-suggestions" role="listbox" hidden></ul>
         </div>
         <div id="command-preview" class="muted small"></div>
+        <div class="row-left"><button type="button" class="button primary" id="command-run" disabled>Run (Enter)</button></div>
       </div>
       <div id="advanced-dialog-body" tabindex="-1"></div>
     </dialog>
@@ -215,6 +218,23 @@
     <dialog id="shortcuts-dialog" class="dialog shortcuts-dialog" aria-label="Keyboard shortcuts">
       <div id="shortcuts-body"></div>
       <div class="row"><button type="button" class="button primary" id="shortcuts-close">Done</button></div>
+    </dialog>
+
+    <!-- How commands work (ⓘ in the command box), with examples to click. -->
+    <dialog id="command-help-dialog" class="dialog command-help-dialog" aria-label="Commands">
+      <div id="command-help-body"></div>
+      <div class="row"><button type="button" class="button primary" id="command-help-close">Done</button></div>
+    </dialog>
+
+    <!-- The first Undo after several commands ran together. -->
+    <dialog id="undo-dialog" class="dialog">
+      <h2>Undo the commands?</h2>
+      <p class="muted" id="undo-dialog-text"></p>
+      <div class="row">
+        <button type="button" class="button" id="undo-cancel">Cancel</button>
+        <button type="button" class="button" id="undo-last">Just the last step</button>
+        <button type="button" class="button primary" id="undo-all">All steps</button>
+      </div>
     </dialog>
 
     <dialog id="leave-dialog" class="dialog">

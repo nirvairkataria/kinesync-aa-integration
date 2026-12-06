@@ -53,6 +53,16 @@ export default function SyncStudioScreen() {
     swipeBegin, swipeTo, swipeEnd, lyrics, windows, stats, saveToVault, exportLyrics,
   } = session;
   const { close: closeProject, replace } = studio;
+  /** Undo. Right after several commands ran together, the first Undo asks: all of them, or just the last one. */
+  const undo = () => {
+    const steps = studio.batchOnTop();
+    if (steps < 2) { studio.undo(); return; }
+    Alert.alert('Undo the commands?', `The last Run made ${steps} steps, one per command.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Just the last step', onPress: studio.undo },
+      { text: `All ${steps} steps`, onPress: studio.undoBatch },
+    ]);
+  };
   const [lineMenu, setLineMenu] = useState<number | null>(null);
   const [textEdit, setTextEdit] = useState<{ index: number; value: string; insert?: 'line' | 'adlib' } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -210,7 +220,7 @@ export default function SyncStudioScreen() {
   return <View style={styles.screen}><SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
     <Header title={project.title || 'Untitled'} subtitle={project.artist} onBack={() => { if (mode === 'preview') backToEdit(); else leaveProject(); }}
       actions={<>
-        <IconButton icon="arrow-undo" label="Undo" disabled={!studio.canUndo} onPress={studio.undo} />
+        <IconButton icon="arrow-undo" label="Undo" disabled={!studio.canUndo} onPress={undo} />
         <IconButton icon="arrow-redo" label="Redo" disabled={!studio.canRedo} onPress={studio.redo} />
         <IconButton icon="options-outline" label="Settings" onPress={() => setSettingsOpen(true)} />
       </>} />
@@ -464,7 +474,7 @@ export default function SyncStudioScreen() {
     <ScriptModal request={scriptFor} project={project} apply={apply} onClose={() => setScriptFor(null)}
       onDone={(message) => { setScriptFor(null); setNotice(message); }} />
     <AdvancedPanel open={advancedOpen} project={project} selection={selection} position={position} syllableLanguage={settings.syllableLanguage}
-      apply={apply} onClose={() => setAdvancedOpen(false)} onNotice={setNotice} onHear={(start, end) => { hear(start, end); }}
+      apply={apply} applySteps={studio.applySteps} onClose={() => setAdvancedOpen(false)} onNotice={setNotice} onHear={(start, end) => { hear(start, end); }}
       onSyllableLanguage={(syllableLanguage) => studio.updateSettings({ syllableLanguage })}
       onSelectLines={() => { setAdvancedOpen(false); setBatch({ mode: 'select', picked: selection, include: false, anchor: selection.at(-1) ?? 0 }); }}
       onClearSelection={() => setSelection([])}

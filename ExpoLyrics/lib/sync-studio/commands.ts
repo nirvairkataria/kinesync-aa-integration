@@ -100,9 +100,13 @@ const SLOTS: Record<Slot, { hint: string; example: string }> = {
   DUR: { hint: 'a time, like +0.25s, -100ms or 200ms', example: '+100ms' },
 };
 const isSlot = (part: Part): part is Slot => part in SLOTS;
+const GROUP_OF_ACTION_GROUPS = new Set<string>(['Timing', 'Lines and singers', 'Text', 'Syllables', 'Marks']);
 
-type Phrase<Id extends string> = { id: Id; parts: Part[]; detail: string };
-const phrase = <Id extends string>(id: Id, text: string, detail: string): Phrase<Id> => ({ id, parts: text.split(' '), detail });
+/** Where a suggestion belongs in the list under the box. */
+export type CommandGroup = 'Word parts' | 'Lines' | 'Filters' | 'Timing' | 'Lines and singers' | 'Text' | 'Syllables' | 'Marks';
+export const COMMAND_GROUPS: CommandGroup[] = ['Word parts', 'Lines', 'Filters', 'Timing', 'Lines and singers', 'Text', 'Syllables', 'Marks'];
+type Phrase<Id extends string> = { id: Id; parts: Part[]; detail: string; group?: CommandGroup };
+const phrase = <Id extends string>(id: Id, text: string, detail: string, group?: CommandGroup): Phrase<Id> => ({ id, parts: text.split(' '), detail, group });
 
 type WordSelectorId = 'first' | 'last' | 'nth' | 'named' | 'every';
 const WORD_SELECTORS: Phrase<WordSelectorId>[] = [
@@ -128,6 +132,8 @@ const LINE_BASES: Phrase<LineBaseId>[] = [
   phrase('duet', 'duet lines', 'lines sung by the other singer'),
   phrase('unsynced', 'unsynced lines', 'lines without word timing yet'),
   phrase('flagged', 'flagged lines', 'lines marked to fix'),
+  phrase('flagged', 'marked lines', 'the lines you marked to fix'),
+  phrase('flagged', 'lines marked', 'the lines you marked to fix'),
   phrase('all', 'lines', 'every lyric line'),
 ];
 
@@ -143,7 +149,16 @@ type ActionId =
   | 'punctuation' | 'replace' | 'split' | 'join' | 'fix' | 'lengthenWord' | 'lengthenLine' | 'gaps' | 'spread' | 'clear'
   | 'flag' | 'unflag' | 'previous' | 'next' | 'breaks';
 type Action = Phrase<ActionId> & { lines: boolean; words: boolean };
-const action = (id: ActionId, text: string, detail: string, lines: boolean, words: boolean): Action => ({ ...phrase(id, text, detail), lines, words });
+const GROUP_OF: Record<ActionId, CommandGroup> = {
+  shift: 'Timing', start: 'Timing', end: 'Timing', fix: 'Timing', lengthenWord: 'Timing', lengthenLine: 'Timing', gaps: 'Timing',
+  spread: 'Timing', clear: 'Timing', breaks: 'Timing', previous: 'Timing', next: 'Timing',
+  adlib: 'Lines and singers', main: 'Lines and singers', duet: 'Lines and singers', singer: 'Lines and singers', delete: 'Lines and singers',
+  combine: 'Lines and singers', combineWith: 'Lines and singers',
+  capitalize: 'Text', punctuation: 'Text', replace: 'Text',
+  split: 'Syllables', join: 'Syllables',
+  flag: 'Marks', unflag: 'Marks',
+};
+const action = (id: ActionId, text: string, detail: string, lines: boolean, words: boolean): Action => ({ ...phrase(id, text, detail, GROUP_OF[id]), lines, words });
 const ACTIONS: Action[] = [
   action('shift', 'shift DUR', 'move earlier (-) or later (+)', true, true),
   action('start', 'move start DUR', 'move the start only', true, true),
@@ -174,6 +189,10 @@ const ACTIONS: Action[] = [
   action('next', 'commit to next', 'end where the next word starts', false, true),
 ];
 
+for (const entry of WORD_SELECTORS) entry.group = 'Word parts';
+for (const entry of LINE_BASES) entry.group = 'Lines';
+for (const entry of FILTERS) entry.group = 'Filters';
+
 /** Every keyword, for "did you mean". */
 const KEYWORDS = Array.from(new Set([...WORD_SELECTORS, ...LINE_BASES, ...FILTERS, ...ACTIONS].flatMap((entry) => entry.parts.filter((part) => !isSlot(part)))));
 
@@ -189,8 +208,10 @@ export type Command = {
   filters: Matched<FilterId>[];
   action: Matched<ActionId>;
 };
-export type Suggestion = { label: string; insert: string; detail: string; hint?: boolean };
-type Expectation = { parts: Part[]; detail: string };
+export type Suggestion = { label: string; insert: string; detail: string; hint?: boolean; group?: CommandGroup };
+type Expectation = { parts: Part[]; detail: string; group?: CommandGroup };
+/** The lines (and words) part of a command, before its action. */
+type TargetPart = Pick<Command, 'words' | 'base' | 'filters'>;
 
 class Parser {
   /** What could come next where the input ends (or at the word being typed). */
@@ -198,6 +219,8 @@ class Parser {
   /** The furthest place a phrase failed, and what it wanted there, for errors. */
   failPos = -1;
   failWants: Part[] = [];
+  /** The target, once the lines part has been read (even with no action yet). */
+  target: TargetPart | null = null;
   constructor(readonly tokens: Token[], readonly partialAt = -1) {}
 
   atEnd(pos: number) { return pos >= this.tokens.length || pos === this.partialAt; }
@@ -212,7 +235,7 @@ class Parser {
     const values: Value[] = [];
     for (let i = 0; i < entry.parts.length; i++) {
       const part = entry.parts[i];
-      if (this.atEnd(pos)) { this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail }); return null; }
+      if (this.atEnd(pos)) { this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail, group: entry.group }); return null; }
       const token = this.tokens[pos];
       if (!isSlot(part)) {
         if (token.type === 'word' && token.value === part) { pos++; continue; }
@@ -221,7 +244,7 @@ class Parser {
       }
       const slot = this.slot(part, pos);
       if (!slot) { this.fail(pos, part); return null; }
-      if (slot.incomplete) { this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail }); return null; }
+      if (slot.incomplete) { this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail, group: entry.group }); return null; }
       values.push(slot.value);
       pos = slot.pos;
     }
@@ -293,6 +316,7 @@ class Parser {
       filters.push({ id: filter.id, values: filter.values });
       pos = filter.pos;
     }
+    this.target = { words: words ? { id: words.id, values: words.values } : null, base: { id: base.id, values: base.values }, filters };
     if (this.atEnd(pos)) { this.expected.push({ parts: [':'], detail: 'then the action' }); return { pos }; }
     if (!(this.tokens[pos].type === 'punct' && this.tokens[pos].text === ':')) { this.fail(pos, ':'); return { pos }; }
     pos++;
@@ -370,13 +394,13 @@ export function completeCommand(text: string): { from: number; suggestions: Sugg
   if (command && pos === tokens.length) return { from, suggestions: [] };
   const suggestions: Suggestion[] = [];
   const seen = new Set<string>();
-  for (const { parts, detail } of parser.expected) {
+  for (const { parts, detail, group } of parser.expected) {
     const slot = parts.findIndex((part, i) => i > 0 && isSlot(part));
     const head = slot < 0 ? parts : parts.slice(0, slot);
     if (isSlot(head[0])) {
       if (typing) continue;
       const key = `hint:${head[0]}`;
-      if (!seen.has(key)) { seen.add(key); suggestions.push({ label: SLOTS[head[0] as Slot].hint, insert: '', detail, hint: true }); }
+      if (!seen.has(key)) { seen.add(key); suggestions.push({ label: SLOTS[head[0] as Slot].hint, insert: '', detail, hint: true, group }); }
       continue;
     }
     const label = head.join(' ');
@@ -384,10 +408,13 @@ export function completeCommand(text: string): { from: number; suggestions: Sugg
     if (seen.has(label)) continue;
     seen.add(label);
     const needsValue = slot >= 0 || (head.length < parts.length);
-    suggestions.push({ label, insert: label === ':' ? ': ' : `${label} `, detail: needsValue ? `${detail} (then ${SLOTS[parts[head.length] as Slot]?.hint ?? 'more'})` : detail });
+    suggestions.push({ label, insert: label === ':' ? ': ' : `${label} `, detail: needsValue ? `${detail} (then ${SLOTS[parts[head.length] as Slot]?.hint ?? 'more'})` : detail, group });
   }
-  // The longest matches first among equals is not needed; keep the grammar's order (common first), at most 14.
-  return { from, suggestions: suggestions.slice(0, 14) };
+  // The grammar's order (common first). Actions are all shown, by group; anything else at most 14.
+  if (!suggestions.some((entry) => entry.group && GROUP_OF_ACTION_GROUPS.has(entry.group))) return { from, suggestions: suggestions.slice(0, 14) };
+  // Actions: every one, each group together (in the groups' order), the grammar's order inside a group.
+  const rank = (entry: Suggestion) => (entry.hint ? -1 : entry.group ? COMMAND_GROUPS.indexOf(entry.group) : COMMAND_GROUPS.length);
+  return { from, suggestions: suggestions.map((entry, i) => ({ entry, i })).sort((a, b) => rank(a.entry) - rank(b.entry) || a.i - b.i).map(({ entry }) => entry) };
 }
 
 /** Text with a suggestion put in (replacing the word being typed). */
@@ -405,7 +432,7 @@ type Target = { lines: number[]; words: Map<number, number[]> | null };
 
 const wordKey = (text: string) => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
 
-function resolve(project: StudioProject, command: Command, context: CommandContext): Target | { error: string } {
+function resolve(project: StudioProject, command: TargetPart, context: CommandContext): Target | { error: string } {
   const rows = project.lines;
   const lyric = (i: number) => !rows[i].instrumental && rows[i].words.length > 0;
   const every = rows.map((_, i) => i);
@@ -570,15 +597,193 @@ export function runCommand(project: StudioProject, text: string, context: Comman
   }
 }
 
-/** Example commands, for the help under the box. */
-export const COMMAND_EXAMPLES = [
-  'lines 3-7: shift +0.25s',
-  'ad-libs containing "oh": shift -100ms',
-  'last word of lines with last word under 350ms: move end +200ms',
-  'words "yeah" in all lines: make ad-lib',
-  'lines 4-6: combine with ","',
-  'all lines: capitalize first word',
-  'selected lines: replace "gonna" with "going to"',
-  'first word of lines 10-12: commit to previous',
-  'lines *5*: shift +100ms',
+/**
+ * The lines a command reaches as soon as its lines part is typed, before the
+ * action ("lines 3-7:" already shows lines 3 to 7). Null until then.
+ */
+export function previewTarget(project: StudioProject, text: string, context: CommandContext = {}): CommandPreview | null {
+  const parsed = parseCommand(text);
+  if (!('error' in parsed)) return previewCommand(project, text, context);
+  const parser = new Parser(tokenize(text));
+  parser.parse();
+  if (!parser.target) return null;
+  const target = resolve(project, parser.target, context);
+  if ('error' in target) return { ok: false, error: target.error };
+  if (!target.lines.length) return { ok: false, error: parser.target.words ? 'No words match.' : 'No lines match.' };
+  const words = target.words ? Array.from(target.words.values()).reduce((sum, units) => sum + units.length, 0) : 0;
+  return { ok: true, lines: target.lines, words, summary: target.words ? `${plural(target.lines.length, 'line')}, ${plural(words, 'word part')}` : plural(target.lines.length, 'line') };
+}
+
+// ---- Several commands, one per line ----
+
+/** One line of the box with a command on it (blank lines and lines starting with # are skipped). */
+export type ScriptLine = { text: string; start: number; end: number };
+
+export function scriptLines(text: string): ScriptLine[] {
+  const out: ScriptLine[] = [];
+  let at = 0;
+  for (const raw of text.split('\n')) {
+    const trimmed = raw.trim();
+    if (trimmed && !trimmed.startsWith('#')) out.push({ text: trimmed, start: at, end: at + raw.length });
+    at += raw.length + 1;
+  }
+  return out;
+}
+
+/** How one line of the song changes in a step: its number before, its text before and after, and what else changed. */
+export type LineChange = { n: number; before: string; after: string | null; changes: string[] };
+
+const clockOf = (ms: number | null) => {
+  if (ms == null) return 'none';
+  const total = Math.max(0, ms) / 1000;
+  const minutes = Math.floor(total / 60);
+  return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, '0')}`;
+};
+const signed = (ms: number) => `${ms > 0 ? '+' : ms < 0 ? '−' : '±'}${Math.abs(ms)} ms`;
+
+/** What happened to these lines (indices in `before`) between two versions of the song, matched by row id. */
+export function describeChanges(before: StudioProject, after: StudioProject, indices: number[]): LineChange[] {
+  const byId = new Map(after.lines.map((row, i) => [row.id, { row, i }]));
+  return indices.filter((i) => before.lines[i]).map((i) => {
+    const old = before.lines[i];
+    const found = byId.get(old.id);
+    const text = old.instrumental ? '♪ Instrumental' : lineText(old);
+    if (!found) return { n: i + 1, before: text, after: null, changes: ['removed (deleted, or joined into another line)'] };
+    const row = found.row;
+    const changes: string[] = [];
+    const newText = row.instrumental ? '♪ Instrumental' : lineText(row);
+    if (found.i !== i) changes.push(`now line ${found.i + 1}`);
+    const oldStart = old.start ?? old.words.find((word) => word.start != null)?.start ?? null;
+    const newStart = row.start ?? row.words.find((word) => word.start != null)?.start ?? null;
+    if (oldStart !== newStart) changes.push(oldStart != null && newStart != null ? `start ${signed(newStart - oldStart)} (${clockOf(newStart)})` : `start ${clockOf(oldStart)} → ${clockOf(newStart)}`);
+    if (old.end !== row.end) changes.push(old.end != null && row.end != null ? `end ${signed(row.end - old.end)}` : `end ${clockOf(old.end)} → ${clockOf(row.end)}`);
+    if (old.background !== row.background) changes.push(row.background ? 'now an ad-lib' : 'now a main line');
+    if (Boolean(old.oppositeAligned) !== Boolean(row.oppositeAligned)) changes.push(row.oppositeAligned ? 'now duet' : 'back to the main singer');
+    if (Boolean(old.flagged) !== Boolean(row.flagged)) changes.push(row.flagged ? 'marked to fix' : 'fix mark cleared');
+    if (old.words.length !== row.words.length && newText.replace(/\s/g, '') === text.replace(/\s/g, '')) changes.push(`${old.words.length} → ${row.words.length} word parts`);
+    else if (newText === text && old.words !== row.words) {
+      // Words that moved differently from the line as a whole (a shifted line's words are not news).
+      const along = oldStart != null && newStart != null ? newStart - oldStart : 0;
+      const retimed = row.words.filter((word, k) => {
+        const was = old.words[k];
+        if (!was) return false;
+        const by = (a: number | null, b: number | null) => (a == null || b == null ? a !== b : b - a !== along);
+        return by(was.start, word.start) || by(was.end, word.end);
+      }).length;
+      if (retimed) changes.push(`${plural(retimed, 'word part')} retimed`);
+    }
+    if (!changes.length && newText === text && old === row) changes.push('no change');
+    return { n: i + 1, before: text, after: newText === text ? null : newText, changes };
+  });
+}
+
+/** One step of a script: its preview against the song as the steps before it leave it, and how its lines change. */
+export type ScriptStep = ScriptLine & {
+  preview: CommandPreview;
+  /** Set when the step runs: what it says it did, and each reached line's change. */
+  message?: string;
+  changes?: LineChange[];
+  /** A step after one that cannot run: not previewed. */
+  blocked?: boolean;
+  /** A step not whole yet: the lines its lines part already reaches. */
+  target?: CommandPreview;
+};
+
+/**
+ * Every command in the box, each previewed on the song as the commands before
+ * it leave it, so line numbers and lines match what will really happen. A
+ * command that cannot run stops the preview there (the later ones are
+ * `blocked`). `project` is the song after the last step that ran.
+ */
+export function previewScript(project: StudioProject, text: string, context: CommandContext = {}): { steps: ScriptStep[]; ok: boolean; project: StudioProject } {
+  const steps: ScriptStep[] = [];
+  let current = project;
+  let ok = true;
+  for (const line of scriptLines(text)) {
+    if (!ok) { steps.push({ ...line, preview: { ok: false, error: 'Waits for the step before it.' }, blocked: true }); continue; }
+    const preview = previewCommand(current, line.text, context);
+    if (!preview.ok) {
+      const target = previewTarget(current, line.text, context);
+      // A wrong lines part ("lines 9" in a 4-line song) says so, rather than that the command is unfinished.
+      steps.push({ ...line, preview: target && !target.ok ? target : preview, ...(target?.ok ? { target } : {}) });
+      ok = false;
+      continue;
+    }
+    const out = runCommand(current, line.text, context);
+    if (!out.ok) { steps.push({ ...line, preview: { ok: false, error: out.error } }); ok = false; continue; }
+    steps.push({ ...line, preview, message: out.message, changes: describeChanges(current, out.project, preview.lines) });
+    current = out.project;
+  }
+  return { steps, ok: ok && steps.length > 0, project: current };
+}
+
+/** The edits for each command of a script, in order, for an undo history that keeps them as separate steps. */
+export function scriptEdits(text: string, context: CommandContext = {}) {
+  return scriptLines(text).map((line) => (p: StudioProject) => {
+    const out = runCommand(p, line.text, context);
+    return out.ok ? out.project : p;
+  });
+}
+
+/** The line of the box the cursor is on, and the text on it up to the cursor. */
+export function lineAtCursor(text: string, cursor = text.length) {
+  const at = Math.max(0, Math.min(text.length, cursor));
+  const start = text.lastIndexOf('\n', at - 1) + 1;
+  const endAt = text.indexOf('\n', at);
+  const end = endAt < 0 ? text.length : endAt;
+  return { start, end, before: text.slice(start, at), line: text.slice(start, end) };
+}
+
+/** Suggestions for the line the cursor is on. */
+export function completeAt(text: string, cursor = text.length) {
+  return completeCommand(lineAtCursor(text, cursor).before);
+}
+
+/** Put a suggestion in at the cursor's line: the new text and where the cursor goes. */
+export function applySuggestionAt(text: string, cursor: number, suggestion: Suggestion) {
+  const { start, before } = lineAtCursor(text, cursor);
+  const at = Math.max(0, Math.min(text.length, cursor));
+  const filled = applySuggestion(before, suggestion);
+  return { text: text.slice(0, start) + filled + text.slice(at), cursor: start + filled.length };
+}
+
+/** Example commands by group: in the help, tap one to put it in the box. */
+export const COMMAND_EXAMPLE_GROUPS: { group: string; examples: string[] }[] = [
+  { group: 'Timing', examples: [
+    'lines 3-7: shift +0.25s',
+    'lines *5*: shift +100ms',
+    'ad-libs containing "oh": shift -100ms',
+    'lines 20-30: move start +100ms',
+    'first word of lines 10-12: commit to previous',
+    'lines with last word under 350ms: fix last word',
+    'last word of lines with last word under 350ms: move end +200ms',
+    'main lines: close gaps',
+  ] },
+  { group: 'Lines and singers', examples: [
+    'words "yeah" in all lines: make ad-lib',
+    'lines matching /^\\(.*\\)$/: make ad-libs',
+    'main lines containing "yeah": make duet',
+    'lines 4-6: combine with ","',
+    'lines 40-44: delete',
+  ] },
+  { group: 'Text', examples: [
+    'all lines: capitalize first word',
+    'all lines: remove end punctuation',
+    'selected lines: replace "gonna" with "going to"',
+  ] },
+  { group: 'Syllables', examples: [
+    'all lines: split syllables',
+    'words "baby" in all lines: join syllables',
+  ] },
+  { group: 'Marks', examples: [
+    'lines matching /\\?$/: flag',
+    'marked lines: shift +100ms',
+    'marked lines: unflag',
+  ] },
+  { group: 'Several steps', examples: [
+    'lines 3-7: shift +0.25s\nlines 3-7: close gaps\nlines 3-7: unflag',
+  ] },
 ];
+
+/** Example commands (the first of each group), kept for older callers. */
+export const COMMAND_EXAMPLES = COMMAND_EXAMPLE_GROUPS.flatMap((entry) => entry.examples).filter((entry) => !entry.includes('\n'));

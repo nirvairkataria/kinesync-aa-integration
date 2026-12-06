@@ -534,7 +534,19 @@
   $("leave-discard").addEventListener("click", () => { leaveDialog.close(); leave(false); });
   $("leave-keep").addEventListener("click", () => { leaveDialog.close(); leave(true); });
 
-  $("undo").addEventListener("click", () => history.undo());
+  // Undo. Right after several commands ran together, the first Undo asks: all of them, or just the last one.
+  const undoDialog = $("undo-dialog");
+  const undo = () => {
+    const steps = history.batchOnTop();
+    if (steps < 2) { history.undo(); return; }
+    $("undo-dialog-text").textContent = `The last Run made ${steps} steps, one per command.`;
+    $("undo-all").textContent = `All ${steps} steps`;
+    undoDialog.showModal();
+  };
+  $("undo-cancel").addEventListener("click", () => undoDialog.close());
+  $("undo-last").addEventListener("click", () => { undoDialog.close(); history.undo(); });
+  $("undo-all").addEventListener("click", () => { undoDialog.close(); history.undoBatch(); });
+  $("undo").addEventListener("click", undo);
   $("redo").addEventListener("click", () => history.redo());
   $("stage").addEventListener("click", (event) => {
     const stage = event.target.closest("button[data-stage]")?.dataset.stage;
@@ -1009,7 +1021,7 @@
     const command = event.ctrlKey || event.metaKey;
     const state = controller.getState();
     let handled = true;
-    if (command && key === "z") { if (event.shiftKey) history.redo(); else history.undo(); }
+    if (command && key === "z") { if (event.shiftKey) history.redo(); else undo(); }
     else if (command && key === "y") history.redo();
     else if (command && key === "s") saveToVault();
     else if (command && state.stage === "lines" && state.mode === "edit" && !window.getSelection()?.toString() && ["c", "x", "v"].includes(key)) {

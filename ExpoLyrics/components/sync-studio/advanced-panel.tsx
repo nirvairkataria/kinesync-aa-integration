@@ -1,5 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,12 +14,17 @@ import {
   lowercaseInnerWords, resplitSplitWords, splitPositions, stretchTiming,
 } from '@/lib/sync-studio/advanced';
 import { canBeDuet, lineText, parseTimeInput, setDuet, setWordTiming, type StudioProject } from '@/lib/sync-studio/engine';
-import { applySuggestion, COMMAND_EXAMPLES, completeCommand, previewCommand, runCommand } from '@/lib/sync-studio/commands';
+import {
+  applySuggestionAt, COMMAND_EXAMPLE_GROUPS, COMMAND_GROUPS, completeAt, previewScript, runCommand, scriptEdits, scriptLines,
+  type LineChange, type ScriptStep, type Suggestion,
+} from '@/lib/sync-studio/commands';
 import { askForCommands, geminiOverHttp, runCommands, type AskResult } from '@/lib/sync-studio/ask-gemini';
 import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 
 type Apply = (edit: (p: StudioProject) => StudioProject) => unknown;
+/** Several edits, each its own undo step (lib/sync-studio/history.ts). */
+type ApplySteps = (edits: ((p: StudioProject) => StudioProject)[]) => { project: StudioProject | null; steps: number };
 type Props = {
   open: boolean;
   project: StudioProject;
@@ -29,6 +34,7 @@ type Props = {
   position: number;
   syllableLanguage: SyllableLanguage;
   apply: Apply;
+  applySteps: ApplySteps;
   onClose: () => void;
   /** Close and pick lines in the lyrics list; the panel comes back with them. */
   onSelectLines: () => void;
@@ -56,7 +62,7 @@ const clock = (ms: number) => {
  * edits across the whole song or the lines picked in the list. Each tool says
  * what it changed; Undo takes any of them back.
  */
-export function AdvancedPanel({ open, project, selection, position, syllableLanguage, apply, onClose, onSelectLines, onClearSelection, onNotice, onScript, onJump, onHear, onSyllableLanguage }: Props) {
+export function AdvancedPanel({ open, project, selection, position, syllableLanguage, apply, applySteps, onClose, onSelectLines, onClearSelection, onNotice, onScript, onJump, onHear, onSyllableLanguage }: Props) {
   const [tool, setTool] = useState<string | null>(null);
   const [result, setResult] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -120,7 +126,7 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
         </View>
         {result ? <Text style={styles.result}>{result}</Text> : null}
 
-        <CommandTool project={project} selection={picked} language={syllableLanguage} apply={apply} done={done} />
+        <CommandTool project={project} selection={picked} language={syllableLanguage} apply={apply} applySteps={applySteps} done={done} />
 
         <Text style={styles.group}>Whole song</Text>
         {section('edit', 'document-text-outline', 'Edit lyrics as text', 'Add, remove or change lines anywhere. Unchanged lines keep their timing.',
@@ -440,79 +446,196 @@ function UnsplitTool({ project, onJoin, onResplit }: {
 
 /** Commands typed this session, newest first (kept while the app is open). */
 let recentCommands: string[] = [];
+const rememberCommands = (entries: string[]) => {
+  recentCommands = [...entries, ...recentCommands.filter((entry) => !entries.includes(entry))].slice(0, 10);
+  return recentCommands;
+};
+
+type Done = (message: string, options?: { restructured?: boolean }) => void;
 
 /**
  * The command box (lib/sync-studio/commands.ts): type what to change, like
- * "lines 3-7: shift +0.25s". Suggestions for what can come next show as you
- * type (tap one to put it in), the lines it reaches show before anything
- * changes, and Run applies it as one undo step.
+ * "lines 3-7: shift +0.25s", one command per line. Suggestions for what can
+ * come next show as you type, grouped (tap one to put it in). The lines a
+ * command reaches show as soon as its lines part is typed, and once it is
+ * whole, what each line gets. Several commands run one after another, each
+ * its own undo step; the first Undo after them asks whether to undo them all.
  */
-function CommandTool({ project, selection, language, apply, done }: {
-  project: StudioProject; selection: number[]; language: SyllableLanguage; apply: Apply;
-  done: (message: string, options?: { restructured?: boolean }) => void;
+function CommandTool({ project, selection, language, apply, applySteps, done }: {
+  project: StudioProject; selection: number[]; language: SyllableLanguage; apply: Apply; applySteps: ApplySteps; done: Done;
 }) {
   const [text, setText] = useState('');
+  const [cursor, setCursor] = useState(0);
+  const input = useRef<TextInput>(null);
   const [recent, setRecent] = useState(recentCommands);
   /** Typing a command, or asking Gemini for some in plain words. */
   const [asking, setAsking] = useState(false);
-  const context = { selection, language };
-  const { suggestions } = completeCommand(text);
-  const preview = text.trim() ? previewCommand(project, text, context) : null;
-  const run = () => {
-    if (!preview?.ok) return;
-    let message = '';
-    let restructured = false;
-    apply((p) => {
-      const out = runCommand(p, text, context);
-      message = out.ok ? out.message : out.error;
-      // Lines added or removed: a selection by row would point at other lines now.
-      restructured = out.ok && out.project.lines.length !== p.lines.length;
-      return out.ok ? out.project : p;
-    });
-    done(message, { restructured });
-    recentCommands = [text.trim(), ...recentCommands.filter((entry) => entry !== text.trim())].slice(0, 10);
-    setRecent(recentCommands);
-    setText('');
+  const [help, setHelp] = useState(false);
+  const context = useMemo(() => ({ selection, language }), [selection, language]);
+  const steps = useMemo(() => scriptLines(text), [text]);
+  const script = useMemo(() => (steps.length ? previewScript(project, text, context) : null), [project, text, context, steps.length]);
+  const { suggestions } = completeAt(text, cursor);
+  const single = steps.length === 1;
+
+  const put = (next: string, at = next.length) => {
+    setText(next);
+    setCursor(at);
+    // Move the caret to where the text was put in (after React sets the text).
+    requestAnimationFrame(() => input.current?.setSelection?.(at, at));
   };
+  const run = () => {
+    if (!script?.ok) return;
+    const before = project.lines.length;
+    if (script.steps.length === 1) {
+      let message = '';
+      let after = before;
+      apply((p) => {
+        const out = runCommand(p, script.steps[0].text, context);
+        message = out.ok ? out.message : out.error;
+        after = out.ok ? out.project.lines.length : before;
+        return out.ok ? out.project : p;
+      });
+      // Lines added or removed: a selection by row would point at other lines now.
+      done(message, { restructured: after !== before });
+    } else {
+      const out = applySteps(scriptEdits(text, context));
+      done(`Ran ${script.steps.length} commands (${plural(out.steps, 'undo step')}): ${script.steps.map((step) => step.message).join(' ')}`,
+        { restructured: (out.project?.lines.length ?? before) !== before });
+    }
+    setRecent(rememberCommands(script.steps.map((step) => step.text)));
+    put('');
+  };
+  // Suggestions by group (timing, text, ...), each group under its name.
+  const hints = suggestions.filter((suggestion) => suggestion.hint);
+  const picks = suggestions.filter((suggestion) => !suggestion.hint);
+  const groups = COMMAND_GROUPS.map((group) => ({ group, items: picks.filter((suggestion) => suggestion.group === group) })).filter((entry) => entry.items.length);
+  const ungrouped = picks.filter((suggestion) => !suggestion.group);
+  const grouped = groups.length > 1;
+  const chip = (suggestion: Suggestion) => <Button key={`${suggestion.group}-${suggestion.label}`} style={styles.chip}
+    onPress={() => { const out = applySuggestionAt(text, cursor, suggestion); put(out.text, out.cursor); }}
+    accessibilityLabel={`${suggestion.label}: ${suggestion.detail}`}>
+    <Text style={styles.chipText}>{suggestion.label}</Text>
+  </Button>;
+  const firstStep = script?.steps[0];
+
   return <View style={styles.commandCard}>
     <View style={styles.timeRow}>
-      <Text style={[styles.cardTitle, styles.flex]}>Command</Text>
-      <Button style={[styles.chip, !asking && styles.chipAccent]} onPress={() => setAsking(false)} accessibilityState={{ selected: !asking }}>
+      <Text style={styles.cardTitle}>Command</Text>
+      <Button style={styles.infoButton} onPress={() => setHelp(true)} accessibilityLabel="How commands work, with examples" hitSlop={8}>
+        <Ionicons name="information-circle-outline" size={20} color={Design.muted} /></Button>
+      <View style={styles.flex} />
+      <Button style={[styles.chip, styles.modeChip, !asking && styles.chipAccent]} onPress={() => setAsking(false)} accessibilityState={{ selected: !asking }}>
         <Text style={styles.chipText}>Type</Text></Button>
-      <Button style={[styles.chip, asking && styles.chipAccent]} onPress={() => setAsking(true)} accessibilityState={{ selected: asking }}>
-        <Ionicons name="sparkles-outline" size={14} color={Design.text} /><Text style={styles.chipText}>Ask Gemini</Text></Button>
+      <Button style={[styles.chip, styles.modeChip, styles.askChip, asking && styles.chipAccent]} onPress={() => setAsking(true)} accessibilityState={{ selected: asking }}>
+        <Ionicons name="sparkles-outline" size={14} color={Design.text} /><Text style={styles.chipText} numberOfLines={1}>Ask Gemini</Text></Button>
     </View>
+    <CommandHelp open={help} onClose={() => setHelp(false)}
+      onPick={(example) => { setHelp(false); setAsking(false); put(text.trim() ? `${text.replace(/\s+$/, '')}\n${example}` : example); }} />
     {asking ? <AskGemini project={project} context={context} apply={apply} done={done}
-      onEdit={(command) => { setText(command); setAsking(false); }} /> : <>
-    <TextInput style={[styles.input, styles.commandInput]} value={text} onChangeText={setText} onSubmitEditing={run}
-      placeholder="lines 3-7: shift +0.25s" placeholderTextColor={Design.muted} autoCapitalize="none" autoCorrect={false}
-      spellCheck={false} returnKeyType="go" blurOnSubmit={false} accessibilityLabel="Command" />
-    {suggestions.length ? <View style={styles.row}>
-      {suggestions.map((suggestion) => suggestion.hint
-        ? <Text key={suggestion.label} style={styles.hint}>{suggestion.label}</Text>
-        : <Button key={suggestion.label} style={styles.chip} onPress={() => setText((current) => applySuggestion(current, suggestion))}
-            accessibilityLabel={`${suggestion.label}: ${suggestion.detail}`}>
-            <Text style={styles.chipText}>{suggestion.label}</Text>
-          </Button>)}
+      onEdit={(command) => { put(command); setAsking(false); }} /> : <>
+    <TextInput ref={input} style={[styles.input, styles.commandInput]} value={text} multiline
+      onChangeText={(next) => { setText(next); }}
+      onSelectionChange={(event) => setCursor(event.nativeEvent.selection.end)}
+      placeholder={'lines 3-7: shift +0.25s\n(one command per line)'} placeholderTextColor={Design.muted} autoCapitalize="none" autoCorrect={false}
+      spellCheck={false} textAlignVertical="top" accessibilityLabel="Commands, one per line" />
+    {hints.map((hint) => <Text key={hint.label} style={styles.hint}>{hint.label}</Text>)}
+    {grouped ? groups.map(({ group, items }) => <View key={group} style={styles.stack}>
+      <Text style={styles.groupLabel}>{group}</Text>
+      <View style={styles.row}>{items.map(chip)}</View>
+    </View>) : picks.length ? <View style={styles.row}>{[...groups.flatMap((entry) => entry.items), ...ungrouped].map(chip)}</View> : null}
+    {single && firstStep ? <StepPreview step={firstStep} project={project} /> : null}
+    {script && steps.length > 1 ? <View style={styles.stack}>
+      {script.steps.map((step, i) => <View key={`${i}-${step.text}`} style={styles.issue}>
+        <Text style={styles.commandText}>{i + 1}. {step.text}</Text>
+        <StepPreview step={step} project={project} />
+      </View>)}
     </View> : null}
-    {preview ? preview.ok ? <View style={styles.stack}>
-      <Text style={styles.hint}>Reaches {preview.summary}:</Text>
-      {preview.lines.slice(0, 5).map((index) => <Text key={index} style={styles.hint} numberOfLines={1}>
-        {index + 1} · {project.lines[index] ? lineText(project.lines[index]) || '♪' : ''}</Text>)}
-      {preview.lines.length > 5 ? <Text style={styles.hint}>and {preview.lines.length - 5} more</Text> : null}
-    </View> : <Text style={styles.commandError}>{preview.error}</Text> : null}
-    <Button style={[styles.primary, !preview?.ok && styles.disabled]} disabled={!preview?.ok} onPress={run}>
-      <Text style={styles.primaryText}>Run</Text></Button>
+    <Button style={[styles.primary, !script?.ok && styles.disabled]} disabled={!script?.ok} onPress={run}>
+      <Text style={styles.primaryText}>{steps.length > 1 ? `Run ${steps.length} commands` : 'Run'}</Text></Button>
     {!text && recent.length ? <View style={styles.stack}>
-      <Text style={styles.hint}>Recent</Text>
-      {recent.map((entry) => <Button key={entry} style={styles.issue} onPress={() => setText(entry)}><Text style={styles.commandText}>{entry}</Text></Button>)}
+      <Text style={styles.hint}>Recent (tap to put it in)</Text>
+      {recent.map((entry) => <Button key={entry} style={styles.issue} onPress={() => put(entry)}><Text style={styles.commandText}>{entry}</Text></Button>)}
     </View> : null}
-    {!text && !recent.length ? <View style={styles.stack}>
-      <Text style={styles.hint}>Examples (tap one). Line numbers are the rows in the list, from 1.</Text>
-      {COMMAND_EXAMPLES.map((entry) => <Button key={entry} style={styles.issue} onPress={() => setText(entry)}><Text style={styles.commandText}>{entry}</Text></Button>)}
-    </View> : null}
+    {!text && !recent.length ? <Text style={styles.hint}>Tap ⓘ for how commands work and examples to try.</Text> : null}
     </>}
   </View>;
+}
+
+/** One command's lines affected (and what each gets), or the lines its lines part reaches so far, or what is wrong. */
+function StepPreview({ step, project }: { step: ScriptStep; project: StudioProject }) {
+  if (step.preview.ok && step.changes) {
+    return <LinesAffected label={`Lines affected: ${step.preview.summary}`} project={project} lines={step.preview.lines} changes={step.changes} />;
+  }
+  const error = step.preview.ok ? '' : step.preview.error;
+  return <>
+    {step.target?.ok ? <LinesAffected label={`Lines affected: ${step.target.summary}`} project={project} lines={step.target.lines} /> : null}
+    {step.target?.ok && /^Unfinished/.test(error) ? <Text style={styles.hint}>Then pick what to do with them.</Text>
+      : <Text style={step.blocked ? styles.hint : styles.commandError}>{error}</Text>}
+  </>;
+}
+
+/** "Lines affected": tap to see each line, and once the command is whole, what it gets. */
+function LinesAffected({ label, project, lines, changes }: { label: string; project: StudioProject; lines: number[]; changes?: LineChange[] }) {
+  const [open, setOpen] = useState(false);
+  const byLine = new Map((changes ?? []).map((change) => [change.n - 1, change]));
+  return <View style={styles.affected}>
+    <Button style={styles.affectedHeader} onPress={() => setOpen((value) => !value)} accessibilityState={{ expanded: open }} accessibilityLabel={label}>
+      <Text style={[styles.affectedLabel, styles.flex]}>{label}</Text>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={Design.muted} />
+    </Button>
+    {open ? <ScrollView style={styles.affectedList} nestedScrollEnabled>
+      {lines.map((index) => {
+        const change = byLine.get(index);
+        const row = project.lines[index];
+        return <View key={index} style={styles.affectedRow}>
+          <Text style={styles.commandText} numberOfLines={2}>{index + 1} · {change?.before ?? (row ? lineText(row) || '♪' : '')}</Text>
+          {change?.after ? <Text style={styles.affectedChange} numberOfLines={2}>→ {change.after}</Text> : null}
+          {change?.changes.length ? <Text style={styles.affectedChange}>{change.changes.join(' · ')}</Text> : null}
+        </View>;
+      })}
+    </ScrollView> : null}
+  </View>;
+}
+
+/** How commands work, with examples by group: tap one to put it in the box. */
+function CommandHelp({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (example: string) => void }) {
+  return <GestureModal visible={open} animationType="slide" onRequestClose={onClose}>
+    <SafeAreaView style={styles.screen} edges={['top', 'bottom', 'left', 'right']}>
+      <View style={styles.header}>
+        <Text style={[styles.title, styles.flex]}>Commands</Text>
+        <Button style={styles.chip} onPress={onClose} accessibilityLabel="Close"><Text style={styles.chipText}>Done</Text></Button>
+      </View>
+      <ScrollView contentContainerStyle={styles.helpContent}>
+        <Text style={styles.commandText}>[words of] lines [filters] : action</Text>
+        <Text style={styles.helpText}>
+          A command says which lines to change, then a colon, then what to do. Line numbers are the numbers on the rows in the list, from 1.
+          Capitals do not matter. Nothing changes until you press Run, and Undo takes it back.
+        </Text>
+        <Text style={styles.groupLabel}>Which lines</Text>
+        <Text style={styles.helpText}>
+          all lines · lines 3-7 · lines 1, 4, 9-12 · line 12 · selected lines · marked lines (the ones marked to fix) · main lines · ad-libs ·
+          duet lines · unsynced lines. Lines *5* means every line with line 5&apos;s text (*5 up to it, 5* from it on).
+        </Text>
+        <Text style={styles.groupLabel}>Filters and words</Text>
+        <Text style={styles.helpText}>
+          After the lines: containing &quot;baby&quot;, matching /pattern/, with last word under 350ms. Before them, to work on words:
+          first word of, last word of, word 2 of, words &quot;yeah&quot; in, every word of.
+        </Text>
+        <Text style={styles.groupLabel}>Several at once</Text>
+        <Text style={styles.helpText}>
+          Put one command on each line and Run does them in order, each on the song as the ones before it leave it. Every command shows
+          its lines affected and what each line gets. The first Undo afterwards asks whether to undo all of them or just the last one.
+          Lines starting with # are notes.
+        </Text>
+        <Text style={styles.helpText}>As you type, the suggestions show what can come next. Tap one to put it in. Tap an example to try it:</Text>
+        {COMMAND_EXAMPLE_GROUPS.map(({ group, examples }) => <View key={group} style={styles.stack}>
+          <Text style={styles.groupLabel}>{group}</Text>
+          {examples.map((example) => <Button key={example} style={styles.issue} onPress={() => onPick(example)} accessibilityLabel={`Use: ${example}`}>
+            <Text style={styles.commandText}>{example}</Text></Button>)}
+        </View>)}
+      </ScrollView>
+    </SafeAreaView>
+  </GestureModal>;
 }
 
 /**
@@ -789,6 +912,18 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.08)' },
   chipAccent: { backgroundColor: 'rgba(168,240,207,0.25)' },
   chipText: { color: Design.text, fontSize: 13, fontWeight: '600' },
+  modeChip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flexShrink: 0, minHeight: 36 },
+  askChip: { paddingHorizontal: 16 },
+  infoButton: { padding: 2 },
+  groupLabel: { color: Design.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' },
+  affected: { borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.04)' },
+  affectedHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 10 },
+  affectedLabel: { color: Design.text, fontSize: 13, fontWeight: '600' },
+  affectedList: { maxHeight: 260, paddingHorizontal: 10, paddingBottom: 6 },
+  affectedRow: { paddingVertical: 6, gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.1)' },
+  affectedChange: { color: Design.accent, fontSize: 12, lineHeight: 16 },
+  helpContent: { padding: 16, gap: 10, paddingBottom: 40 },
+  helpText: { color: Design.text, fontSize: 14, lineHeight: 20 },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
   input: { minHeight: 46, paddingHorizontal: 13, paddingVertical: 10, color: Design.text, fontSize: 15, backgroundColor: 'rgba(3,8,15,0.4)', borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
   editBody: { paddingHorizontal: 16, paddingBottom: 12, gap: 10 },

@@ -5,7 +5,11 @@
 The Command box at the top of **Advanced** changes many lines, or words in
 them, from one typed line. It runs the same Advanced tools as the buttons,
 so a command does exactly what the matching button does. Nothing changes
-until you press **Run** (or Enter), and Undo takes a whole command back.
+until you press **Run** (or Enter on the desktop), and Undo takes a whole
+command back.
+
+**ⓘ** next to "Command" explains commands and lists examples by task. Tap
+one to put it in the box (under what is already there).
 
 On the desktop, **/** opens Advanced with the box ready to type in.
 
@@ -38,7 +42,8 @@ Capitals do not matter. `Lines 3-7: SHIFT +0.25s` is the same command.
 | `ad-libs` | ad-lib lines |
 | `duet lines` | lines sung by the other singer |
 | `unsynced lines` | lines without word timing yet |
-| `flagged lines` | lines marked to fix |
+| `marked lines` or `lines marked` | the lines you marked to fix |
+| `flagged lines` | the same |
 
 Line numbers are the numbers on each row of the list. They count every row,
 ad-libs and instrumental breaks too. The starred forms always include the
@@ -121,22 +126,46 @@ A time is a number with `ms` or `s`, or just seconds: `200ms`, `+0.25s`,
 | `make ad-lib` | moves the words to an ad-lib under their line |
 | `join syllables` | makes those words whole again |
 
+## Several commands
+
+Put one command on each line (on the desktop, **Shift+Enter** starts a new
+line). **Run** does them in order, each on the song as the ones before it
+leave it, so line numbers in a later command mean the rows as they will be
+by then. Blank lines and lines starting with `#` are skipped.
+
+```
+lines 3-7: shift +0.25s
+lines 3-7: close gaps
+marked lines: unflag
+```
+
+- Each command shows its own **Lines affected** before anything changes.
+- A command that cannot run says why, and the ones after it wait.
+- Each command is its own undo step. The first **Undo** after a run of
+  several asks whether to undo **all of them** or **just the last step**.
+  After that, Undo works one step at a time as usual. Redo brings the steps
+  back one at a time.
+
 ## While you type
 
 - **Suggestions** show what can come next: the lines, then a filter or `:`,
-  then the actions that fit (word actions after a word part). With a word
-  half typed, only what starts with it. Where a value goes, a hint says what
-  to type.
+  then the actions that fit (word actions after a word part). The actions
+  come grouped: Timing, Lines and singers, Text, Syllables and Marks. With a
+  word half typed, only what starts with it. Where a value goes, a hint says
+  what to type. Suggestions follow the line the cursor is on.
 - **Phone**: tap a suggestion to put it in.
 - **Desktop**: **↑ ↓** pick a suggestion, **Tab** puts it in, **Enter** runs
-  the command (or puts in the picked suggestion), **Esc** hides the list,
-  and **↑** in an empty box brings back earlier commands.
-- **The preview** under the box lists the lines the command reaches, by
-  number, before anything changes. Or it says what is wrong, with "did you
-  mean" for a misspelt word: `Unexpected “shfit”: expected "shift", "move",
-  "make", "delete". Did you mean “shift”?`
-- **Recent commands** show while the box is empty (phone), and the examples
-  before the first one.
+  the commands (or puts in the picked suggestion), **Shift+Enter** starts
+  another command, **Esc** hides the list, and **↑** in an empty box brings
+  back earlier commands. Click **Lines affected** to open it.
+- **Lines affected** shows as soon as the lines part is typed (`lines 3-7:`
+  already shows lines 3 to 7). Tap it to open the list of lines. Once the
+  command is whole, each line also says what it gets: `start +250 ms
+  (0:12.55)`, `now duet`, `marked to fix`, the new text, or `removed`.
+- Otherwise it says what is wrong, with "did you mean" for a misspelt word:
+  `Unexpected “shfit”: expected "shift", "move", "make", "delete". Did you
+  mean “shift”?`
+- **Recent commands** show while the box is empty (phone).
 
 ## Examples by task
 
@@ -196,6 +225,7 @@ lines 40-44: delete
 Syllables, breaks and checking:
 
 ```
+marked lines: shift +100ms
 all lines: split syllables
 lines *12*: join syllables
 words "baby" in all lines: join syllables
@@ -203,7 +233,7 @@ all lines: add breaks 8s
 main lines: close gaps
 unsynced lines: spread words
 lines matching /\?$/: flag
-flagged lines: unflag
+marked lines: unflag
 ```
 
 ## Ask Gemini
@@ -235,7 +265,9 @@ lines 14-21: shift +0.25s
 ## How it is built
 
 `ExpoLyrics/lib/sync-studio/commands.ts` reads, completes, previews and runs
-commands, using the Advanced tools in `advanced.ts` and the engine. It is
+commands (and several at once: `previewScript`, `scriptEdits`,
+`describeChanges`), with the undo steps in `history.ts` (`applySteps`,
+`batchOnTop`, `undoBatch`), using the Advanced tools in `advanced.ts` and the engine. It is
 tested in `ExpoLyrics/scripts/check-sync-studio-commands.mjs`.
 `ExpoLyrics/lib/sync-studio/ask-gemini.ts` asks Gemini (tested with a
 stand-in in `check-sync-studio-ask.mjs`). The desktop's call goes through

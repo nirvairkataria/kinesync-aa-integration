@@ -62,7 +62,7 @@ export function useSyncStudio() {
   }, []);
 
   return { project: state.project, projectRef, history, canUndo: state.past.length > 0, canRedo: state.future.length > 0,
-    apply: history.apply, replace: history.replace, commit: history.commit, checkpoint: history.checkpoint, revertToCheckpoint: history.revertToCheckpoint,
+    apply: history.apply, applySteps: history.applySteps, batchOnTop: history.batchOnTop, undoBatch: history.undoBatch, replace: history.replace, commit: history.commit, checkpoint: history.checkpoint, revertToCheckpoint: history.revertToCheckpoint,
     open, close, isDirty: history.isDirty, markSaved: history.markSaved, undo: history.undo, redo: history.redo, drafts, discardDraft, settings, updateSettings };
 }
 

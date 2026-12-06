@@ -33,8 +33,15 @@ export function createStudioHistory({ save }: { save?: (project: StudioProject) 
    */
   let baseline: { project: StudioProject; wasDraft: boolean } | null = null;
   const listeners = new Set<() => void>();
+  /**
+   * The last run of several commands (applySteps): how many undo steps it
+   * made and the project it ended on. While it is still the newest change,
+   * the first Undo can offer to take back all of it (`batchOnTop`).
+   */
+  let batch: { size: number; project: StudioProject } | null = null;
   const set = (next: StudioHistoryState) => {
     const before = state.project;
+    if (batch && next.project !== batch.project) batch = null;
     state = next;
     if (next.project && next.project !== before && !transient) save?.(next.project);
     listeners.forEach((listener) => listener());
@@ -61,6 +68,46 @@ export function createStudioHistory({ save }: { save?: (project: StudioProject) 
       transient = false;
       set({ project: next, past: [...state.past, current].slice(-MAX_HISTORY), future: [] });
       return next;
+    },
+
+    /**
+     * Apply several edits, each its own undo step (commands run one after
+     * another). Edits that change nothing make no step. Returns the project
+     * after them and how many steps were made.
+     */
+    applySteps(edits: ((project: StudioProject) => StudioProject)[]) {
+      let current = state.project;
+      if (!current) return { project: current, steps: 0 };
+      const past = [...state.past];
+      let steps = 0;
+      for (const edit of edits) {
+        const next = edit(current);
+        if (next === current) continue;
+        past.push(current);
+        current = next;
+        steps++;
+      }
+      if (!steps) return { project: current, steps };
+      transient = false;
+      batch = null;
+      set({ project: current, past: past.slice(-MAX_HISTORY), future: [] });
+      batch = steps > 1 ? { size: Math.min(steps, state.past.length), project: current } : null;
+      return { project: current, steps };
+    },
+
+    /** Steps of the last several-command run, while it is still the newest change (0 otherwise). */
+    batchOnTop: () => (batch && batch.project === state.project ? batch.size : 0),
+
+    /** Undo every step of the last several-command run at once. */
+    undoBatch() {
+      const size = batch && batch.project === state.project ? batch.size : 0;
+      if (!size || !state.project) return;
+      const cut = state.past.length - size;
+      const target = state.past[cut];
+      transient = false;
+      // Redo brings them back one step at a time.
+      const undone = [...state.past.slice(cut + 1), state.project];
+      set({ project: target, past: state.past.slice(0, cut), future: [...undone, ...state.future] });
     },
 
     /** Change the project without a new undo step. `pass`: inside a slide pass, saved later by `commit`. */

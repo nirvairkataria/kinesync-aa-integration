@@ -27,7 +27,7 @@ const GUIDE = `You turn a request about a song's synced lyrics into commands for
 Answer only with commands in this language, one per entry, each exactly:
   [word part of] lines [filters] : action
 Lines (numbers are the "n" of the lines you are given):
-  all lines | lines 3-7 | lines 1, 4, 9-12 | line 12 | selected lines | main lines | ad-libs | duet lines | unsynced lines | flagged lines
+  all lines | lines 3-7 | lines 1, 4, 9-12 | line 12 | selected lines | main lines | ad-libs | duet lines | unsynced lines | marked lines (marked to fix, same as flagged lines)
   lines *5* = every line with the same text as line 5, *5 = those up to line 5, 5* = those from line 5 on (line 5 included). Use these for choruses and repeated lines.
 Filters (optional, any number): containing "text" | matching /regex/ | with last word under 350ms
 Word parts (optional, before the lines): first word of | last word of | word 2 of | words "yeah" in | every word of

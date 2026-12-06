@@ -134,11 +134,15 @@ The Command box at the top of Advanced (or **/** to go straight to it) takes
 the phone's command language, like `lines 3-7: shift +0.25s` or `last word of
 lines with last word under 350ms: move end +200ms`, or `lines *5*: shift
 +100ms` for every line with line 5's text (`*5` up to it, `5*` from it on, line 5 included) (see [Sync Studio commands](../ExpoLyrics/docs/sync-studio-commands.md) for the whole language). As in an editor, suggestions for what
-can come next show under the box as you type: **↑ ↓** pick one, **Tab**
-puts it in, and **Enter** runs the command (or puts in the picked
-suggestion). The box shows which lines a command reaches, numbered as in the
-list, or what is wrong, before anything changes. **↑** in an empty box
-brings back earlier commands. Each command is one undo step.
+can come next show under the box as you type, grouped by kind: **↑ ↓** pick
+one, **Tab** puts it in, and **Enter** runs the commands (or puts in the
+picked suggestion). **Shift+Enter** starts another command on a new line,
+and Run does them in order. **Lines affected** shows as soon as the lines
+part is typed (click it for the list, and what each line gets once the
+command is whole), or the box says what is wrong, before anything changes.
+**ⓘ** explains commands, with examples to click. **↑** in an empty box
+brings back earlier commands. Each command is one undo step, and the first
+Undo after several asks whether to undo all of them or just the last.
 
 ## Preview
 

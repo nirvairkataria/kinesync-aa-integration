@@ -13,6 +13,7 @@ const load = async (file) => {
 };
 const C = await load('lib/sync-studio/commands.ts');
 const S = await load('lib/sync-studio/engine.ts');
+const H = await load('lib/sync-studio/history.ts');
 
 const row = (spec, extra = {}) => ({
   id: `r${Math.random()}`, background: false, ...extra,
@@ -101,4 +102,87 @@ assert.equal(C.runCommand(song, 'words "won" in line 1: make ad-lib').ok, true);
   assert.deepEqual([0, 2, 4].map((i) => out.project.lines[i].words.at(-1).end), [3850, 3850, 3850]);
 }
 
-console.log('Sync Studio command checks passed: parsing, errors and did-you-mean, suggestions while typing, preview, running commands on lines and words.');
+// Marked lines: the ones marked to fix.
+{
+  const marked = { ...song, lines: song.lines.map((r, i) => (i === 2 ? { ...r, flagged: true } : r)) };
+  assert.deepEqual(C.previewCommand(marked, 'marked lines: shift +100ms').lines, [2]);
+  assert.deepEqual(C.previewCommand(marked, 'lines marked: unflag').lines, [2]);
+}
+
+// The lines show as soon as the lines part is typed, before the action.
+assert.deepEqual(C.previewTarget(song, 'lines 3-4:').lines, [2, 3]);
+assert.deepEqual(C.previewTarget(song, 'lines 3-4').lines, [2, 3]);
+assert.equal(C.previewTarget(song, 'lin'), null);
+assert.match(C.previewTarget(song, 'lines 9:').error, /There are 4 lines/);
+
+// Actions come grouped, every one of them (not cut short).
+{
+  const { suggestions } = C.completeCommand('lines 3-4: ');
+  assert.ok(suggestions.length > 14, 'all the actions');
+  assert.equal(suggestions.find((s) => s.label === 'shift').group, 'Timing');
+  assert.equal(suggestions.find((s) => s.label === 'delete').group, 'Lines and singers');
+  assert.equal(suggestions.find((s) => s.label === 'flag').group, 'Marks');
+  const order = suggestions.map((s) => s.group).filter((g, i, all) => g !== all[i - 1]);
+  assert.equal(new Set(order).size, order.length, 'each group together');
+  assert.equal(C.completeCommand('mark').suggestions[0].label, 'marked lines');
+}
+
+// Several commands, one per line: each previewed on the song as the ones before leave it.
+{
+  const text = 'lines 1: shift +100ms\n\n# a note\nlines 3: make duet\nlines 1-2: delete';
+  assert.equal(C.scriptLines(text).length, 3, 'blank lines and # notes are skipped');
+  const out = C.previewScript(song, text);
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.steps[0].changes[0].changes, ['start +100 ms (0:01.10)', 'end +100 ms'], 'what each line gets');
+  assert.deepEqual(out.steps[1].changes[0].changes, ['now duet']);
+  assert.equal(out.steps[2].changes[0].after, null);
+  assert.match(out.steps[2].changes[0].changes[0], /removed/);
+  assert.equal(out.project.lines.length, 2);
+  // A step that cannot run stops the rest.
+  const bad = C.previewScript(song, 'lines 1: delete\nlines 4: flag\nlines 1: flag');
+  assert.equal(bad.ok, false);
+  assert.match(bad.steps[1].preview.error, /There are 3 lines/, 'numbers follow the song after the steps before');
+  assert.equal(bad.steps[2].blocked, true);
+  assert.deepEqual(C.previewScript(song, 'lines 1: flag\nlines 3-4:').steps[1].target.lines, [2, 3], 'an unfinished step shows its lines');
+  assert.match(C.previewScript(song, 'lines 9:').steps[0].preview.error, /There are 4 lines/, 'a wrong lines part says so');
+  // The edits, one per command.
+  const edits = C.scriptEdits('lines 1: flag\nlines 2: flag');
+  assert.equal(edits.reduce((p, edit) => edit(p), song).lines.filter((r) => r.flagged).length, 2);
+  // Suggestions and putting one in follow the line the cursor is on.
+  const box = 'lines 1: flag\nlines 2: sh';
+  assert.equal(C.completeAt(box).suggestions[0].label, 'shift');
+  const put = C.applySuggestionAt(box, box.length, C.completeAt(box).suggestions[0]);
+  assert.equal(put.text, 'lines 1: flag\nlines 2: shift ');
+  assert.equal(put.cursor, put.text.length);
+  const middle = C.applySuggestionAt('lines 1: fl\nlines 2: flag', 11, { label: 'flag', insert: 'flag ', detail: '' });
+  assert.equal(middle.text, 'lines 1: flag \nlines 2: flag');
+}
+
+// Running several commands: one undo step each, and the first Undo can take back all of them.
+{
+  const history = H.createStudioHistory();
+  history.open(song);
+  history.apply((p) => C.runCommand(p, 'lines 4: flag').project);
+  const ran = history.applySteps(C.scriptEdits('lines 1: flag\nlines 2: flag\nlines 3: flag'));
+  assert.equal(ran.steps, 3);
+  assert.equal(history.batchOnTop(), 3);
+  history.undoBatch();
+  assert.deepEqual(history.project().lines.map((r) => Boolean(r.flagged)), [false, false, false, true], 'all three undone, the earlier edit kept');
+  assert.equal(history.batchOnTop(), 0);
+  history.redo();
+  assert.deepEqual(history.project().lines.map((r) => Boolean(r.flagged)), [true, false, false, true], 'redo brings them back one at a time');
+  // Just the last step: then Undo is plain again.
+  const again = H.createStudioHistory();
+  again.open(song);
+  again.applySteps(C.scriptEdits('lines 1: flag\nlines 2: flag'));
+  again.undo();
+  assert.deepEqual(again.project().lines.map((r) => Boolean(r.flagged)), [true, false, false, false]);
+  assert.equal(again.batchOnTop(), 0, 'asked only the first time');
+  // One command is a plain step.
+  const single = H.createStudioHistory();
+  single.open(song);
+  single.applySteps(C.scriptEdits('lines 1: flag'));
+  assert.equal(single.batchOnTop(), 0);
+}
+
+console.log('Sync Studio command checks passed: parsing, errors and did-you-mean, suggestions while typing, preview, running commands on lines and words, marked lines, lines before the action, grouped actions, several commands and their undo.');

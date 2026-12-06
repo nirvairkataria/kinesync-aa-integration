@@ -234,8 +234,8 @@ first word of lines 10-12: commit to previous
 ```
 
 - Lines: `all lines`, `lines 3-7` (or `lines 1, 4, 9-12`), `line 5`,
-  `selected lines`, `main lines`, `ad-libs`, `duet lines`, `unsynced lines`,
-  `flagged lines`. Line numbers are the numbers shown on each row. A star
+  `selected lines`, `marked lines` (the ones marked to fix), `main lines`,
+  `ad-libs`, `duet lines`, `unsynced lines`. Line numbers are the numbers shown on each row. A star
   picks lines by their text: `lines *5*` is every line with line 5's text
   (5 too), `lines *5` those up to line 5, and `lines 5*` those from line 5
   on, line 5 itself included each time.
@@ -253,11 +253,16 @@ first word of lines 10-12: commit to previous
   `unflag`. On words: `shift`, `move start`, `move end`, `make ad-lib`,
   `join syllables`, `commit to previous`, `commit to next`.
 
-Suggestions for what can come next show under the box as you type (tap one
-to put it in). Before anything changes, the box shows which lines the command
-reaches, or what is wrong with it (with "did you mean" for a misspelt word).
-Run applies it as one undo step. Recent commands are listed while the box is
-empty. Capitals do not matter.
+Suggestions for what can come next show under the box as you type, the
+actions grouped by Timing, Lines and singers, Text, Syllables and Marks (tap
+one to put it in). **Lines affected** shows as soon as the lines part is
+typed: tap it for the list, and once the command is whole, what each line
+gets. Or the box says what is wrong (with "did you mean" for a misspelt
+word). Several commands go one per line: each shows its own lines affected,
+Run does them in order (each its own undo step), and the first Undo after
+them asks whether to undo all of them or just the last. **ⓘ** explains
+commands and lists examples to tap. Recent commands are listed while the box
+is empty. Capitals do not matter.
 
 The Advanced button (the tools icon, next to the eye icon for Preview, on
 the row with Rewind and the lead-in) opens quick edits for many lines at

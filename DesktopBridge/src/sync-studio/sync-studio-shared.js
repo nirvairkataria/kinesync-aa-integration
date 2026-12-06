@@ -53079,8 +53079,10 @@
     let transient = false;
     let baseline = null;
     const listeners = /* @__PURE__ */ new Set();
+    let batch = null;
     const set = (next) => {
       const before = state.project;
+      if (batch && next.project !== batch.project) batch = null;
       state = next;
       if (next.project && next.project !== before && !transient) save?.(next.project);
       listeners.forEach((listener) => listener());
@@ -53107,6 +53109,42 @@
         transient = false;
         set({ project: next, past: [...state.past, current].slice(-MAX_HISTORY), future: [] });
         return next;
+      },
+      /**
+       * Apply several edits, each its own undo step (commands run one after
+       * another). Edits that change nothing make no step. Returns the project
+       * after them and how many steps were made.
+       */
+      applySteps(edits) {
+        let current = state.project;
+        if (!current) return { project: current, steps: 0 };
+        const past = [...state.past];
+        let steps = 0;
+        for (const edit of edits) {
+          const next = edit(current);
+          if (next === current) continue;
+          past.push(current);
+          current = next;
+          steps++;
+        }
+        if (!steps) return { project: current, steps };
+        transient = false;
+        batch = null;
+        set({ project: current, past: past.slice(-MAX_HISTORY), future: [] });
+        batch = steps > 1 ? { size: Math.min(steps, state.past.length), project: current } : null;
+        return { project: current, steps };
+      },
+      /** Steps of the last several-command run, while it is still the newest change (0 otherwise). */
+      batchOnTop: () => batch && batch.project === state.project ? batch.size : 0,
+      /** Undo every step of the last several-command run at once. */
+      undoBatch() {
+        const size = batch && batch.project === state.project ? batch.size : 0;
+        if (!size || !state.project) return;
+        const cut = state.past.length - size;
+        const target = state.past[cut];
+        transient = false;
+        const undone = [...state.past.slice(cut + 1), state.project];
+        set({ project: target, past: state.past.slice(0, cut), future: [...undone, ...state.future] });
       },
       /** Change the project without a new undo step. `pass`: inside a slide pass, saved later by `commit`. */
       replace(edit, { pass = false } = {}) {
@@ -54708,11 +54746,21 @@
   var commands_exports = {};
   __export(commands_exports, {
     COMMAND_EXAMPLES: () => COMMAND_EXAMPLES,
+    COMMAND_EXAMPLE_GROUPS: () => COMMAND_EXAMPLE_GROUPS,
+    COMMAND_GROUPS: () => COMMAND_GROUPS,
     applySuggestion: () => applySuggestion,
+    applySuggestionAt: () => applySuggestionAt,
+    completeAt: () => completeAt,
     completeCommand: () => completeCommand,
+    describeChanges: () => describeChanges,
+    lineAtCursor: () => lineAtCursor,
     parseCommand: () => parseCommand,
     previewCommand: () => previewCommand,
+    previewScript: () => previewScript,
+    previewTarget: () => previewTarget,
     runCommand: () => runCommand,
+    scriptEdits: () => scriptEdits,
+    scriptLines: () => scriptLines,
     tokenize: () => tokenize
   });
   function tokenize(text) {
@@ -54777,7 +54825,9 @@
     DUR: { hint: "a time, like +0.25s, -100ms or 200ms", example: "+100ms" }
   };
   var isSlot = (part) => part in SLOTS;
-  var phrase = (id, text, detail) => ({ id, parts: text.split(" "), detail });
+  var GROUP_OF_ACTION_GROUPS = /* @__PURE__ */ new Set(["Timing", "Lines and singers", "Text", "Syllables", "Marks"]);
+  var COMMAND_GROUPS = ["Word parts", "Lines", "Filters", "Timing", "Lines and singers", "Text", "Syllables", "Marks"];
+  var phrase = (id, text, detail, group) => ({ id, parts: text.split(" "), detail, group });
   var WORD_SELECTORS = [
     phrase("first", "first word of", "the first word of each line"),
     phrase("last", "last word of", "the last word of each line"),
@@ -54799,6 +54849,8 @@
     phrase("duet", "duet lines", "lines sung by the other singer"),
     phrase("unsynced", "unsynced lines", "lines without word timing yet"),
     phrase("flagged", "flagged lines", "lines marked to fix"),
+    phrase("flagged", "marked lines", "the lines you marked to fix"),
+    phrase("flagged", "lines marked", "the lines you marked to fix"),
     phrase("all", "lines", "every lyric line")
   ];
   var FILTERS = [
@@ -54806,7 +54858,35 @@
     phrase("matching", "matching RE", "whose text matches this pattern"),
     phrase("short", "with last word under DUR", "whose last word is shorter than this")
   ];
-  var action = (id, text, detail, lines, words) => ({ ...phrase(id, text, detail), lines, words });
+  var GROUP_OF = {
+    shift: "Timing",
+    start: "Timing",
+    end: "Timing",
+    fix: "Timing",
+    lengthenWord: "Timing",
+    lengthenLine: "Timing",
+    gaps: "Timing",
+    spread: "Timing",
+    clear: "Timing",
+    breaks: "Timing",
+    previous: "Timing",
+    next: "Timing",
+    adlib: "Lines and singers",
+    main: "Lines and singers",
+    duet: "Lines and singers",
+    singer: "Lines and singers",
+    delete: "Lines and singers",
+    combine: "Lines and singers",
+    combineWith: "Lines and singers",
+    capitalize: "Text",
+    punctuation: "Text",
+    replace: "Text",
+    split: "Syllables",
+    join: "Syllables",
+    flag: "Marks",
+    unflag: "Marks"
+  };
+  var action = (id, text, detail, lines, words) => ({ ...phrase(id, text, detail, GROUP_OF[id]), lines, words });
   var ACTIONS = [
     action("shift", "shift DUR", "move earlier (-) or later (+)", true, true),
     action("start", "move start DUR", "move the start only", true, true),
@@ -54836,6 +54916,9 @@
     action("previous", "commit to previous", "start where the word before ends", false, true),
     action("next", "commit to next", "end where the next word starts", false, true)
   ];
+  for (const entry of WORD_SELECTORS) entry.group = "Word parts";
+  for (const entry of LINE_BASES) entry.group = "Lines";
+  for (const entry of FILTERS) entry.group = "Filters";
   var KEYWORDS = Array.from(new Set([...WORD_SELECTORS, ...LINE_BASES, ...FILTERS, ...ACTIONS].flatMap((entry) => entry.parts.filter((part) => !isSlot(part)))));
   var Parser = class {
     constructor(tokens, partialAt = -1) {
@@ -54849,6 +54932,8 @@
     /** The furthest place a phrase failed, and what it wanted there, for errors. */
     failPos = -1;
     failWants = [];
+    /** The target, once the lines part has been read (even with no action yet). */
+    target = null;
     atEnd(pos) {
       return pos >= this.tokens.length || pos === this.partialAt;
     }
@@ -54865,7 +54950,7 @@
       for (let i = 0; i < entry.parts.length; i++) {
         const part = entry.parts[i];
         if (this.atEnd(pos)) {
-          this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail });
+          this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail, group: entry.group });
           return null;
         }
         const token = this.tokens[pos];
@@ -54883,7 +54968,7 @@
           return null;
         }
         if (slot.incomplete) {
-          this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail });
+          this.expected.push({ parts: entry.parts.slice(i), detail: entry.detail, group: entry.group });
           return null;
         }
         values.push(slot.value);
@@ -54960,6 +55045,7 @@
         filters.push({ id: filter.id, values: filter.values });
         pos = filter.pos;
       }
+      this.target = { words: words ? { id: words.id, values: words.values } : null, base: { id: base.id, values: base.values }, filters };
       if (this.atEnd(pos)) {
         this.expected.push({ parts: [":"], detail: "then the action" });
         return { pos };
@@ -55029,7 +55115,7 @@
     if (command && pos === tokens.length) return { from, suggestions: [] };
     const suggestions = [];
     const seen = /* @__PURE__ */ new Set();
-    for (const { parts, detail } of parser.expected) {
+    for (const { parts, detail, group } of parser.expected) {
       const slot = parts.findIndex((part, i) => i > 0 && isSlot(part));
       const head = slot < 0 ? parts : parts.slice(0, slot);
       if (isSlot(head[0])) {
@@ -55037,7 +55123,7 @@
         const key = `hint:${head[0]}`;
         if (!seen.has(key)) {
           seen.add(key);
-          suggestions.push({ label: SLOTS[head[0]].hint, insert: "", detail, hint: true });
+          suggestions.push({ label: SLOTS[head[0]].hint, insert: "", detail, hint: true, group });
         }
         continue;
       }
@@ -55046,9 +55132,11 @@
       if (seen.has(label)) continue;
       seen.add(label);
       const needsValue = slot >= 0 || head.length < parts.length;
-      suggestions.push({ label, insert: label === ":" ? ": " : `${label} `, detail: needsValue ? `${detail} (then ${SLOTS[parts[head.length]]?.hint ?? "more"})` : detail });
+      suggestions.push({ label, insert: label === ":" ? ": " : `${label} `, detail: needsValue ? `${detail} (then ${SLOTS[parts[head.length]]?.hint ?? "more"})` : detail, group });
     }
-    return { from, suggestions: suggestions.slice(0, 14) };
+    if (!suggestions.some((entry) => entry.group && GROUP_OF_ACTION_GROUPS.has(entry.group))) return { from, suggestions: suggestions.slice(0, 14) };
+    const rank = (entry) => entry.hint ? -1 : entry.group ? COMMAND_GROUPS.indexOf(entry.group) : COMMAND_GROUPS.length;
+    return { from, suggestions: suggestions.map((entry, i) => ({ entry, i })).sort((a, b) => rank(a.entry) - rank(b.entry) || a.i - b.i).map(({ entry }) => entry) };
   }
   function applySuggestion(text, suggestion) {
     if (suggestion.hint) return text;
@@ -55274,17 +55362,154 @@
         return { ok: false, error: "That action works on words: start with a word part, like \u201Clast word of\u201D." };
     }
   }
-  var COMMAND_EXAMPLES = [
-    "lines 3-7: shift +0.25s",
-    'ad-libs containing "oh": shift -100ms',
-    "last word of lines with last word under 350ms: move end +200ms",
-    'words "yeah" in all lines: make ad-lib',
-    'lines 4-6: combine with ","',
-    "all lines: capitalize first word",
-    'selected lines: replace "gonna" with "going to"',
-    "first word of lines 10-12: commit to previous",
-    "lines *5*: shift +100ms"
+  function previewTarget(project, text, context = {}) {
+    const parsed = parseCommand(text);
+    if (!("error" in parsed)) return previewCommand(project, text, context);
+    const parser = new Parser(tokenize(text));
+    parser.parse();
+    if (!parser.target) return null;
+    const target = resolve(project, parser.target, context);
+    if ("error" in target) return { ok: false, error: target.error };
+    if (!target.lines.length) return { ok: false, error: parser.target.words ? "No words match." : "No lines match." };
+    const words = target.words ? Array.from(target.words.values()).reduce((sum, units) => sum + units.length, 0) : 0;
+    return { ok: true, lines: target.lines, words, summary: target.words ? `${plural(target.lines.length, "line")}, ${plural(words, "word part")}` : plural(target.lines.length, "line") };
+  }
+  function scriptLines(text) {
+    const out = [];
+    let at2 = 0;
+    for (const raw of text.split("\n")) {
+      const trimmed = raw.trim();
+      if (trimmed && !trimmed.startsWith("#")) out.push({ text: trimmed, start: at2, end: at2 + raw.length });
+      at2 += raw.length + 1;
+    }
+    return out;
+  }
+  var clockOf = (ms) => {
+    if (ms == null) return "none";
+    const total = Math.max(0, ms) / 1e3;
+    const minutes = Math.floor(total / 60);
+    return `${minutes}:${(total - minutes * 60).toFixed(2).padStart(5, "0")}`;
+  };
+  var signed = (ms) => `${ms > 0 ? "+" : ms < 0 ? "\u2212" : "\xB1"}${Math.abs(ms)} ms`;
+  function describeChanges(before, after, indices) {
+    const byId = new Map(after.lines.map((row, i) => [row.id, { row, i }]));
+    return indices.filter((i) => before.lines[i]).map((i) => {
+      const old = before.lines[i];
+      const found = byId.get(old.id);
+      const text = old.instrumental ? "\u266A Instrumental" : lineText(old);
+      if (!found) return { n: i + 1, before: text, after: null, changes: ["removed (deleted, or joined into another line)"] };
+      const row = found.row;
+      const changes = [];
+      const newText = row.instrumental ? "\u266A Instrumental" : lineText(row);
+      if (found.i !== i) changes.push(`now line ${found.i + 1}`);
+      const oldStart = old.start ?? old.words.find((word) => word.start != null)?.start ?? null;
+      const newStart = row.start ?? row.words.find((word) => word.start != null)?.start ?? null;
+      if (oldStart !== newStart) changes.push(oldStart != null && newStart != null ? `start ${signed(newStart - oldStart)} (${clockOf(newStart)})` : `start ${clockOf(oldStart)} \u2192 ${clockOf(newStart)}`);
+      if (old.end !== row.end) changes.push(old.end != null && row.end != null ? `end ${signed(row.end - old.end)}` : `end ${clockOf(old.end)} \u2192 ${clockOf(row.end)}`);
+      if (old.background !== row.background) changes.push(row.background ? "now an ad-lib" : "now a main line");
+      if (Boolean(old.oppositeAligned) !== Boolean(row.oppositeAligned)) changes.push(row.oppositeAligned ? "now duet" : "back to the main singer");
+      if (Boolean(old.flagged) !== Boolean(row.flagged)) changes.push(row.flagged ? "marked to fix" : "fix mark cleared");
+      if (old.words.length !== row.words.length && newText.replace(/\s/g, "") === text.replace(/\s/g, "")) changes.push(`${old.words.length} \u2192 ${row.words.length} word parts`);
+      else if (newText === text && old.words !== row.words) {
+        const along = oldStart != null && newStart != null ? newStart - oldStart : 0;
+        const retimed = row.words.filter((word, k) => {
+          const was = old.words[k];
+          if (!was) return false;
+          const by = (a, b) => a == null || b == null ? a !== b : b - a !== along;
+          return by(was.start, word.start) || by(was.end, word.end);
+        }).length;
+        if (retimed) changes.push(`${plural(retimed, "word part")} retimed`);
+      }
+      if (!changes.length && newText === text && old === row) changes.push("no change");
+      return { n: i + 1, before: text, after: newText === text ? null : newText, changes };
+    });
+  }
+  function previewScript(project, text, context = {}) {
+    const steps = [];
+    let current = project;
+    let ok = true;
+    for (const line2 of scriptLines(text)) {
+      if (!ok) {
+        steps.push({ ...line2, preview: { ok: false, error: "Waits for the step before it." }, blocked: true });
+        continue;
+      }
+      const preview = previewCommand(current, line2.text, context);
+      if (!preview.ok) {
+        const target = previewTarget(current, line2.text, context);
+        steps.push({ ...line2, preview: target && !target.ok ? target : preview, ...target?.ok ? { target } : {} });
+        ok = false;
+        continue;
+      }
+      const out = runCommand(current, line2.text, context);
+      if (!out.ok) {
+        steps.push({ ...line2, preview: { ok: false, error: out.error } });
+        ok = false;
+        continue;
+      }
+      steps.push({ ...line2, preview, message: out.message, changes: describeChanges(current, out.project, preview.lines) });
+      current = out.project;
+    }
+    return { steps, ok: ok && steps.length > 0, project: current };
+  }
+  function scriptEdits(text, context = {}) {
+    return scriptLines(text).map((line2) => (p) => {
+      const out = runCommand(p, line2.text, context);
+      return out.ok ? out.project : p;
+    });
+  }
+  function lineAtCursor(text, cursor = text.length) {
+    const at2 = Math.max(0, Math.min(text.length, cursor));
+    const start = text.lastIndexOf("\n", at2 - 1) + 1;
+    const endAt = text.indexOf("\n", at2);
+    const end = endAt < 0 ? text.length : endAt;
+    return { start, end, before: text.slice(start, at2), line: text.slice(start, end) };
+  }
+  function completeAt(text, cursor = text.length) {
+    return completeCommand(lineAtCursor(text, cursor).before);
+  }
+  function applySuggestionAt(text, cursor, suggestion) {
+    const { start, before } = lineAtCursor(text, cursor);
+    const at2 = Math.max(0, Math.min(text.length, cursor));
+    const filled = applySuggestion(before, suggestion);
+    return { text: text.slice(0, start) + filled + text.slice(at2), cursor: start + filled.length };
+  }
+  var COMMAND_EXAMPLE_GROUPS = [
+    { group: "Timing", examples: [
+      "lines 3-7: shift +0.25s",
+      "lines *5*: shift +100ms",
+      'ad-libs containing "oh": shift -100ms',
+      "lines 20-30: move start +100ms",
+      "first word of lines 10-12: commit to previous",
+      "lines with last word under 350ms: fix last word",
+      "last word of lines with last word under 350ms: move end +200ms",
+      "main lines: close gaps"
+    ] },
+    { group: "Lines and singers", examples: [
+      'words "yeah" in all lines: make ad-lib',
+      "lines matching /^\\(.*\\)$/: make ad-libs",
+      'main lines containing "yeah": make duet',
+      'lines 4-6: combine with ","',
+      "lines 40-44: delete"
+    ] },
+    { group: "Text", examples: [
+      "all lines: capitalize first word",
+      "all lines: remove end punctuation",
+      'selected lines: replace "gonna" with "going to"'
+    ] },
+    { group: "Syllables", examples: [
+      "all lines: split syllables",
+      'words "baby" in all lines: join syllables'
+    ] },
+    { group: "Marks", examples: [
+      "lines matching /\\?$/: flag",
+      "marked lines: shift +100ms",
+      "marked lines: unflag"
+    ] },
+    { group: "Several steps", examples: [
+      "lines 3-7: shift +0.25s\nlines 3-7: close gaps\nlines 3-7: unflag"
+    ] }
   ];
+  var COMMAND_EXAMPLES = COMMAND_EXAMPLE_GROUPS.flatMap((entry) => entry.examples).filter((entry) => !entry.includes("\n"));
 
   // lib/sync-studio/ask-gemini.ts
   var ask_gemini_exports = {};
@@ -55301,7 +55526,7 @@
 Answer only with commands in this language, one per entry, each exactly:
   [word part of] lines [filters] : action
 Lines (numbers are the "n" of the lines you are given):
-  all lines | lines 3-7 | lines 1, 4, 9-12 | line 12 | selected lines | main lines | ad-libs | duet lines | unsynced lines | flagged lines
+  all lines | lines 3-7 | lines 1, 4, 9-12 | line 12 | selected lines | main lines | ad-libs | duet lines | unsynced lines | marked lines (marked to fix, same as flagged lines)
   lines *5* = every line with the same text as line 5, *5 = those up to line 5, 5* = those from line 5 on (line 5 included). Use these for choruses and repeated lines.
 Filters (optional, any number): containing "text" | matching /regex/ | with last word under 350ms
 Word parts (optional, before the lines): first word of | last word of | word 2 of | words "yeah" in | every word of

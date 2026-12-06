@@ -379,7 +379,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .command-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; margin-bottom: 10px; border: 1px solid var(--accent); border-radius: 14px; background: var(--surface); }
 .command-field { position: relative; }
 .command-input { font-family: var(--font-mono); font-size: 0.95rem; }
-.command-suggestions { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; margin: 4px 0 0; padding: 4px; list-style: none; max-height: 260px; overflow-y: auto;
+.command-suggestions { position: static; margin: 4px 0 0; padding: 4px; list-style: none; max-height: 260px; overflow-y: auto;
   border: 1px solid var(--border); border-radius: 10px; background: #1b1e28; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
 .command-suggestions li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .command-suggestions li .label { font-family: var(--font-mono); }
@@ -388,6 +388,23 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border: 1px sol
 .command-suggestions li.hint:hover { background: transparent; }
 #command-preview code { font-family: var(--font-mono); color: var(--text); }
 .command-error { color: #ffb4a8; }
+textarea.command-input { resize: vertical; min-height: 2.6em; line-height: 1.4; }
+.command-suggestions li.group { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); cursor: default; padding: 8px 8px 2px; }
+.command-suggestions li.group:hover { background: transparent; color: var(--muted); }
+.icon-chip { border: 0; background: transparent; color: var(--muted); font-size: 1.05rem; cursor: pointer; padding: 2px 4px; }
+.icon-chip:hover { color: var(--accent); }
+.affected { margin-top: 6px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+.affected summary { cursor: pointer; padding: 6px 10px; color: var(--text); font-weight: 600; }
+.affected-list { margin: 0; padding: 0 10px 8px 28px; max-height: 240px; overflow-y: auto; list-style: none; }
+.affected-list li { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.affected-change { color: var(--accent); }
+.script-step { margin-top: 8px; }
+.script-step code { font-family: var(--font-mono); color: var(--text); }
+.command-help-dialog { max-width: 680px; }
+.command-help-dialog h3 { margin: 14px 0 6px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.command-help-dialog code { font-family: var(--font-mono); }
+.example-list { display: flex; flex-direction: column; gap: 4px; }
+.example-list .example { text-align: left; cursor: pointer; }
 .line-number { display: inline-block; min-width: 1.8em; color: var(--faint); text-align: right; margin-right: 4px; }
 
 /* Ask Gemini (in the command box). */

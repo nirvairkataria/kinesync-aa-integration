@@ -502,55 +502,108 @@
     let recall = -1;
     const commandContext = () => ({ selection: selection(), language: settings().syllableLanguage });
 
+    const runButton = document.getElementById("command-run");
+    /** Which "Lines affected" lists are open, by step (they stay open while you type). */
+    const openLists = new Set();
+    let script = null;
+
+    /** "Lines affected": click to open; once the command is whole, what each line gets. */
+    function affectedList(key, label, lines, changes) {
+      const byLine = new Map((changes || []).map((change) => [change.n - 1, change]));
+      return `<details class="affected" data-key="${key}" ${openLists.has(key) ? "open" : ""}>
+        <summary>${escape(label)}</summary>
+        <ol class="affected-list">${lines.map((index) => {
+          const change = byLine.get(index);
+          const row = project().lines[index];
+          return `<li><span class="affected-line"><b>${index + 1}</b> ${escape(change ? change.before : (row ? K.lineText(row) || "♪" : ""))}</span>
+            ${change && change.after ? `<span class="affected-change">→ ${escape(change.after)}</span>` : ""}
+            ${change && change.changes.length ? `<span class="affected-change">${escape(change.changes.join(" · "))}</span>` : ""}</li>`;
+        }).join("")}</ol></details>`;
+    }
+
     function renderCommand() {
       const text = input.value;
-      shown = C.completeCommand(text).suggestions;
+      const cursor = input.selectionEnd ?? text.length;
+      shown = C.completeAt(text, cursor).suggestions;
       if (active >= shown.length) active = shown.length - 1;
       list.hidden = !shown.length || document.activeElement !== input;
-      list.innerHTML = shown.map((suggestion, i) => suggestion.hint
-        ? `<li class="hint" role="option" aria-disabled="true">${escape(suggestion.label)}</li>`
-        : `<li role="option" data-index="${i}" class="${i === active ? "active" : ""}" aria-selected="${i === active}">
-            <span class="label">${escape(suggestion.label)}</span><span class="muted small">${escape(suggestion.detail)}</span></li>`).join("");
-      if (!text.trim()) {
-        previewNode.innerHTML = `Examples: ${C.COMMAND_EXAMPLES.slice(0, 3).map((entry) => `<code>${escape(entry)}</code>`).join(" · ")}. Line numbers are the rows in the list, from 1. ↑ for earlier commands.`;
+      // By group (timing, text, ...) when there are several.
+      const groups = new Set(shown.map((suggestion) => suggestion.group).filter(Boolean));
+      let lastGroup = null;
+      list.innerHTML = shown.map((suggestion, i) => {
+        const heading = groups.size > 1 && suggestion.group && suggestion.group !== lastGroup && !suggestion.hint
+          ? `<li class="group" role="presentation">${escape(suggestion.group)}</li>` : "";
+        if (!suggestion.hint) lastGroup = suggestion.group;
+        return heading + (suggestion.hint
+          ? `<li class="hint" role="option" aria-disabled="true">${escape(suggestion.label)}</li>`
+          : `<li role="option" data-index="${i}" class="${i === active ? "active" : ""}" aria-selected="${i === active}">
+            <span class="label">${escape(suggestion.label)}</span><span class="muted small">${escape(suggestion.detail)}</span></li>`);
+      }).join("");
+      const lines = C.scriptLines(text);
+      script = lines.length ? C.previewScript(project(), text, commandContext()) : null;
+      runButton.disabled = !script || !script.ok;
+      runButton.textContent = lines.length > 1 ? `Run ${lines.length} commands (Enter)` : "Run (Enter)";
+      if (!lines.length) {
+        previewNode.innerHTML = "ⓘ for how commands work and examples. Line numbers are the rows in the list, from 1. ↑ for earlier commands.";
         return;
       }
-      const preview = C.previewCommand(project(), text, commandContext());
-      previewNode.innerHTML = preview.ok
-        ? `Reaches ${escape(preview.summary)}: ${preview.lines.slice(0, 4).map((index) => `<b>${index + 1}</b> ${escape(K.lineText(project().lines[index]) || "♪")}`).join(" · ")}${preview.lines.length > 4 ? ` and ${preview.lines.length - 4} more` : ""}. Enter runs it.`
-        : `<span class="command-error">${escape(preview.error)}</span>`;
+      // One command, or each of several: lines affected (and what each gets), the lines reached so far, or what is wrong.
+      const stepHtml = (step, key) => {
+        if (step.preview.ok && step.changes) return affectedList(key, `Lines affected: ${step.preview.summary}`, step.preview.lines, step.changes);
+        const error = step.preview.ok ? "" : step.preview.error;
+        return (step.target && step.target.ok ? affectedList(key, `Lines affected: ${step.target.summary}`, step.target.lines) : "")
+          + (step.target && step.target.ok && /^Unfinished/.test(error) ? '<p class="muted small">Then pick what to do with them.</p>'
+            : `<p class="${step.blocked ? "muted small" : "command-error"}">${escape(error)}</p>`);
+      };
+      previewNode.innerHTML = lines.length === 1 ? stepHtml(script.steps[0], "0")
+        : script.steps.map((step, i) => `<div class="script-step"><code>${i + 1}. ${escape(step.text)}</code>${stepHtml(step, String(i))}</div>`).join("");
     }
+    previewNode.addEventListener("toggle", (event) => {
+      const key = event.target.dataset?.key;
+      if (key == null) return;
+      if (event.target.open) openLists.add(key); else openLists.delete(key);
+    }, true);
     const accept = (index) => {
       const suggestion = shown[index];
       if (!suggestion || suggestion.hint) return false;
-      input.value = C.applySuggestion(input.value, suggestion);
+      const out = C.applySuggestionAt(input.value, input.selectionEnd ?? input.value.length, suggestion);
+      input.value = out.text;
       active = -1;
       input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
+      input.setSelectionRange(out.cursor, out.cursor);
       renderCommand();
       return true;
     };
     const runTyped = () => {
-      const text = input.value.trim();
-      if (!text) return;
-      let outcome = null;
-      let restructured = false;
-      apply((p) => {
-        outcome = C.runCommand(p, text, commandContext());
-        // Lines added or removed: a selection by row would point at other lines now.
-        restructured = outcome.ok && outcome.project.lines.length !== p.lines.length;
-        return outcome.ok ? outcome.project : p;
-      });
-      if (!outcome?.ok) { renderCommand(); return; }
-      if (recent[0] !== text) recent.unshift(text);
+      const text = input.value;
+      renderCommand();
+      if (!script || !script.ok) return;
+      const before = project().lines.length;
+      const steps = script.steps;
+      if (steps.length === 1) {
+        let outcome = null;
+        apply((p) => {
+          outcome = C.runCommand(p, steps[0].text, commandContext());
+          return outcome.ok ? outcome.project : p;
+        });
+        if (!outcome?.ok) { renderCommand(); return; }
+        done(outcome.message);
+      } else {
+        const out = history.applySteps(C.scriptEdits(text, commandContext()));
+        done(`Ran ${steps.length} commands (${plural(out.steps, "undo step")}): ${steps.map((step) => step.message).join(" ")}`);
+      }
+      // Lines added or removed: a selection by row would point at other lines now.
+      if (project().lines.length !== before) setSelection([]);
+      for (const step of [...steps].reverse()) if (recent[0] !== step.text) recent.unshift(step.text);
       recent.length = Math.min(recent.length, 20);
       recall = -1;
       input.value = "";
-      if (restructured) setSelection([]);
-      done(outcome.message);
+      openLists.clear();
       renderCommand();
     };
+    runButton.addEventListener("click", runTyped);
     input.addEventListener("input", () => { active = -1; recall = -1; renderCommand(); });
+    input.addEventListener("click", () => { active = -1; renderCommand(); });
     input.addEventListener("focus", renderCommand);
     input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
     list.addEventListener("mousedown", (event) => {
@@ -561,7 +614,8 @@
     });
     input.addEventListener("keydown", (event) => {
       const choices = shown.map((suggestion, i) => (suggestion.hint ? -1 : i)).filter((i) => i >= 0);
-      if (event.key === "ArrowDown" && choices.length) {
+      const listOpen = !list.hidden && choices.length;
+      if (event.key === "ArrowDown" && listOpen) {
         event.preventDefault();
         active = choices[(choices.indexOf(active) + 1) % choices.length];
         renderCommand();
@@ -571,13 +625,16 @@
         recall = Math.min(recent.length - 1, recall + 1);
         input.value = recent[recall];
         renderCommand();
-      } else if (event.key === "ArrowUp" && choices.length) {
+      } else if (event.key === "ArrowUp" && listOpen && active >= 0) {
         event.preventDefault();
         active = choices[(choices.indexOf(active) - 1 + choices.length) % choices.length];
         renderCommand();
-      } else if (event.key === "Tab" && choices.length) {
+      } else if (event.key === "Tab" && listOpen) {
         event.preventDefault();
         accept(active >= 0 ? active : choices[0]);
+      } else if (event.key === "Enter" && event.shiftKey) {
+        // Another command on a new line (the textarea does it).
+        active = -1;
       } else if (event.key === "Enter") {
         event.preventDefault();
         if (active >= 0 && accept(active)) return;
@@ -586,7 +643,38 @@
         event.preventDefault();
         event.stopPropagation();
         list.hidden = true;
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+        setTimeout(renderCommand, 0);
       }
+    });
+
+    // ---- ⓘ: how commands work, with examples to click ----
+
+    const helpDialog = document.getElementById("command-help-dialog");
+    document.getElementById("command-help-body").innerHTML = `
+      <h2>Commands</h2>
+      <p><code>[words of] lines [filters] : action</code></p>
+      <p class="muted">A command says which lines to change, then a colon, then what to do. Line numbers are the numbers on the rows in the list, from 1. Capitals do not matter. Nothing changes until you run it, and Undo takes it back.</p>
+      <h3>Which lines</h3>
+      <p class="muted">all lines · lines 3-7 · lines 1, 4, 9-12 · line 12 · selected lines · marked lines (the ones marked to fix) · main lines · ad-libs · duet lines · unsynced lines. <code>lines *5*</code> is every line with line 5's text (<code>*5</code> up to it, <code>5*</code> from it on).</p>
+      <h3>Filters and words</h3>
+      <p class="muted">After the lines: <code>containing "baby"</code>, <code>matching /pattern/</code>, <code>with last word under 350ms</code>. Before them, to work on words: first word of, last word of, word 2 of, words "yeah" in, every word of.</p>
+      <h3>Several at once</h3>
+      <p class="muted">Shift+Enter starts another command on a new line. Run does them in order, each on the song as the ones before it leave it, and each shows its lines affected and what every line gets. The first Undo afterwards asks whether to undo all of them or just the last one. Lines starting with # are notes.</p>
+      <p class="muted">While you type, suggestions show what can come next: ↑ ↓ pick, Tab or Enter puts one in. Click an example to put it in the box:</p>
+      ${C.COMMAND_EXAMPLE_GROUPS.map(({ group, examples }) => `<h3>${escape(group)}</h3>
+        <div class="example-list">${examples.map((example) => `<button type="button" class="list-item example" data-example="${escape(example)}"><code>${escape(example).replace(/\n/g, "<br>")}</code></button>`).join("")}</div>`).join("")}`;
+    document.getElementById("command-help-open").addEventListener("click", () => helpDialog.showModal());
+    document.getElementById("command-help-close").addEventListener("click", () => helpDialog.close());
+    helpDialog.addEventListener("click", (event) => {
+      const example = event.target.closest("[data-example]")?.dataset.example;
+      if (example == null) return;
+      helpDialog.close();
+      if (asking) setMode(false);
+      input.value = input.value.trim() ? `${input.value.replace(/\s+$/, "")}\n${example}` : example;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      renderCommand();
     });
 
     // ---- Ask Gemini: plain words in, commands out (K.askGemini), nothing run until chosen ----
