@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useImage } from '@shopify/react-native-skia';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, { SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { ActivityIndicator, Alert, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
@@ -11,7 +11,7 @@ import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-f
 import { prepareCard, type ShareAlign, type ShareFlow } from '@/components/share/share-card';
 import { fitPreview, SharePreview } from '@/components/share/share-preview';
 import { useStickerGesture } from '@/components/share/use-sticker-gesture';
-import { albumColor, cardLook, DEFAULT_LOOK, effectiveBackground, photoSceneSize, shareFrame, TEXT_COLORS, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
+import { albumColor, albumMix, cardLook, DEFAULT_LOOK, effectiveBackground, lookBacking, photoSceneSize, shareFrame, TEXT_COLORS, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
 import { deliverShareFile, makeVideo, savePicture } from '@/components/share/share-export';
 import { CAN_SAVE_TO_DEVICE } from '@/lib/save-to-device';
 import { startShareJob, useShareJob } from '@/lib/share/share-job';
@@ -88,14 +88,21 @@ export default function ShareLyricsScreen() {
   const fromAlbum = useMemo(() => albumColor(art), [art]);
   const swatches = useMemo(() => [...(fromAlbum ? [{ name: 'From the album', value: fromAlbum, album: true }] : []),
     ...TEXT_COLORS.map((color) => ({ ...color, album: false }))], [fromAlbum]);
+  const mixed = useMemo(() => albumMix(art), [art]);
+  /** Colours for the panel behind the lyrics: the album's colours mixed, its most vivid one, then the basic colours. */
+  const backingSwatches = useMemo(() => [...(mixed ? [{ name: 'Album colours mixed', value: mixed, album: true }] : []),
+    ...(fromAlbum && fromAlbum !== mixed ? [{ name: 'From the album', value: fromAlbum, album: true }] : []),
+    ...TEXT_COLORS.map((color) => ({ ...color, album: false }))], [mixed, fromAlbum]);
+  const backing = lookBacking(look, background);
   const cardOptions = cardLook(look, background);
   // The preview is a half-size card; exports are made at full size when asked.
   const preview = useMemo(() => fonts && lines.length
     ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions }) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly, cardOptions.align, cardOptions.textColor]);
-  const previewFrame = useMemo(() => preview ? shareFrame(preview, background, photo, placement, boxOf(PREVIEW)) : null,
-    [preview, background, photo, placement]);
+  const previewFrame = useMemo(() => preview ? shareFrame(preview, background, photo, placement, boxOf(PREVIEW), backing) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [preview, background, photo, placement, backing?.color, backing?.opacity]);
 
   // Video preview: loop the clip in real time.
   const [clock, setClock] = useState(0);
@@ -140,7 +147,7 @@ export default function ShareLyricsScreen() {
   const fullFrame = () => {
     if (!fonts) return null;
     const card = prepareCard({ ...SIZES[mode], art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions });
-    return card ? shareFrame(card, background, photo, placement, boxOf(SIZES[mode])) : null;
+    return card ? shareFrame(card, background, photo, placement, boxOf(SIZES[mode]), backing) : null;
   };
 
   // A picture is made at once, then shared or (Android) saved to a folder. A
@@ -273,6 +280,29 @@ export default function ShareLyricsScreen() {
                 })}
               </ScrollView>
             </View> : null}
+            {background !== 'card' ? <View style={styles.option}>
+              <Text style={styles.optionText}>Behind</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.flex} contentContainerStyle={styles.swatches}>
+                <NativeTouchable onPress={() => setLook((current) => ({ ...current, backingColor: null }))} disabled={busy != null}
+                  style={[styles.swatch, styles.noSwatch, !look.backingColor && styles.swatchSelected]}
+                  accessibilityRole="button" accessibilityLabel="No colour behind the lyrics" accessibilityState={{ selected: !look.backingColor }}>
+                  <Ionicons name="close" size={15} color={Design.muted} />
+                </NativeTouchable>
+                {backingSwatches.map(({ name, value, album }) => {
+                  const selected = look.backingColor?.toUpperCase() === value.toUpperCase();
+                  return <NativeTouchable key={name} onPress={() => setLook((current) => ({ ...current, backingColor: value }))} disabled={busy != null}
+                    style={[styles.swatch, { backgroundColor: value }, selected && styles.swatchSelected]}
+                    accessibilityRole="button" accessibilityLabel={`${name} behind the lyrics`} accessibilityState={{ selected }}>
+                    {album ? <Ionicons name={name.includes('mixed') ? 'color-palette' : 'musical-notes'} size={13} color={isLightHex(value) ? '#111111' : '#FFFFFF'} /> : null}
+                  </NativeTouchable>;
+                })}
+              </ScrollView>
+            </View> : null}
+            {background !== 'card' && look.backingColor ? <View style={styles.option}>
+              <Text style={styles.optionText}>Solid</Text>
+              <OpacitySlider value={look.backingOpacity} disabled={busy != null}
+                onChange={(backingOpacity) => setLook((current) => ({ ...current, backingOpacity }))} />
+            </View> : null}
             {hasTranslation ? <View style={styles.option}>
               <Text style={[styles.optionText, styles.flex]}>Translation</Text>
               <Switch value={withTranslation} onValueChange={setWithTranslation} disabled={busy != null} accessibilityLabel="Show the translation" />
@@ -330,6 +360,31 @@ export default function ShareLyricsScreen() {
   </SafeAreaView></View>;
 }
 
+const OPACITY_STEP = 0.05;
+
+/** How solid the colour behind the lyrics is, 0% to 100% in 5% steps. */
+function OpacitySlider({ value, onChange, disabled }: { value: number; onChange: (opacity: number) => void; disabled?: boolean }) {
+  const width = useRef(0);
+  const set = (next: number) => {
+    const clamped = Number(Math.max(0, Math.min(1, Math.round(next / OPACITY_STEP) * OPACITY_STEP)).toFixed(2));
+    if (clamped !== value) onChange(clamped);
+  };
+  const pick = (x: number) => set(x / Math.max(1, width.current));
+  return <View style={[styles.flex, styles.sliderRow]}>
+    <View style={[styles.slider, styles.flex]} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
+      onStartShouldSetResponder={() => !disabled} onMoveShouldSetResponder={() => !disabled} onResponderTerminationRequest={() => false}
+      onResponderGrant={(event) => pick(event.nativeEvent.locationX)} onResponderMove={(event) => pick(event.nativeEvent.locationX)}
+      accessibilityRole="adjustable" accessibilityLabel={`Colour behind the lyrics ${Math.round(value * 100)} percent solid`}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(event) => set(value + (event.nativeEvent.actionName === 'increment' ? OPACITY_STEP : -OPACITY_STEP))}>
+      <View pointerEvents="none" style={styles.sliderTrack} />
+      <View pointerEvents="none" style={[styles.sliderFill, { width: `${value * 100}%` }]} />
+      <View pointerEvents="none" style={[styles.sliderThumb, { left: `${value * 100}%` }]} />
+    </View>
+    <Text style={styles.sliderValue}>{Math.round(value * 100)}%</Text>
+  </View>;
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Design.background },
   flex: { flex: 1 },
@@ -351,6 +406,13 @@ const styles = StyleSheet.create({
   swatches: { gap: 10, paddingVertical: 4, paddingLeft: 6, paddingRight: 4, alignItems: 'center' },
   swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' },
   swatchSelected: { borderWidth: 3, borderColor: Design.accent },
+  noSwatch: { backgroundColor: 'transparent', borderColor: Design.muted },
+  sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 6 },
+  slider: { height: 32, justifyContent: 'center' },
+  sliderTrack: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.18)' },
+  sliderFill: { position: 'absolute', left: 0, height: 4, borderRadius: 2, backgroundColor: Design.accent },
+  sliderThumb: { position: 'absolute', width: 20, height: 20, marginLeft: -10, borderRadius: 10, backgroundColor: '#FFFFFF' },
+  sliderValue: { color: Design.muted, fontSize: 13, minWidth: 40, textAlign: 'right' },
   preview: { borderRadius: 18, overflow: 'hidden', backgroundColor: Design.surface, alignItems: 'center', justifyContent: 'center' },
   // A lighter backdrop shows where a clear picture is transparent.
   previewClear: { backgroundColor: 'rgba(255,255,255,0.14)' },

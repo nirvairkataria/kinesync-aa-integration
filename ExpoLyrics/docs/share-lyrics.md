@@ -47,6 +47,12 @@ next to it saves the file to a folder you pick instead.
   pink and brown, plus the album art's most vivid colour (the swatch with a
   note on it). The cover and the logo keep their own colours. Light text gets
   a dark shadow and dark text a light glow, so either reads on a busy photo.
+- **Behind** (Photo and Clear): a colour panel with rounded corners behind
+  the lyrics, or none (the crossed swatch). The album art's colours mixed
+  together (the swatch with a palette on it), its most vivid colour, or one
+  of the basic colours. **Solid** then sets how see-through the panel is,
+  from 0% (none) to 100% (solid). On Clear, the panel's corners stay
+  transparent, so it works as a sticker.
 - **Translation**: each line's translation under it, on or off. It starts
   as the player shows translations and only appears when the picked lines
   have one.
@@ -74,7 +80,8 @@ restyled or replaced without touching it:
   `clampPlacement` for any control: drag, pinch, buttons, presets).
 - `components/share/share-scene.ts`: the look (`ShareLook`: background,
   details, flow, next lines only, alignment, text colour, the colour
-  presets and `albumColor`) and `shareFrame`, which gives the card or the card over a
+  behind (`backingColor`, `backingOpacity`, drawn by `drawBacking`), the colour
+  presets, `albumColor` and `albumMix`) and `shareFrame`, which gives the card or the card over a
   photo.
 - `components/share/share-card.ts`: the card itself (`clear`, `details`,
   `flow`, `nextOnly`, `align` and `textColor` options) and `ShareFrame`, the one shape the preview and both

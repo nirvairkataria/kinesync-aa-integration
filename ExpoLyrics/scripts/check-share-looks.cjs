@@ -82,6 +82,19 @@ function load(contents, dependencies) {
   assert.deepEqual([onPhoto.width, onPhoto.height], [1440, 1072], 'a landscape photo keeps its shape');
   assert.deepEqual(pixels(onPhoto).at(4, 4), [32, 128, 255, 255], 'the photo shows around the lyrics');
   assert.equal(share.effectiveBackground({ background: 'photo', details: true, flow: 'stay' }, 'picture', null), 'card', 'no photo yet: the card');
+  // A colour panel behind the lyrics: on the photo, see-through by its opacity; on a clear background, solid where asked.
+  const place = { x: 0.5, y: 0.5, scale: 0.6 };
+  const backed = share.shareFrame(clear, 'photo', photo, place, { width: 1080, height: 1920 }, { color: '#FF0000', opacity: 0.5 });
+  const inner = { x: Math.round(backed.width / 2), y: Math.round(backed.height / 2 - 0.3 * backed.width * clear.height / clear.width + 4) };
+  const mixed = pixels(backed).at(inner.x, inner.y);
+  assert.ok(Math.abs(mixed[0] - 144) <= 6 && Math.abs(mixed[2] - 128) <= 6, `half red over the blue photo: ${mixed}`);
+  assert.deepEqual(pixels(backed).at(4, 4), [32, 128, 255, 255], 'the photo outside the panel is untouched');
+  const sticker = share.shareFrame(clear, 'clear', null, place, { width: 1080, height: 1920 }, { color: '#00FF00', opacity: 1 });
+  assert.deepEqual(pixels(sticker).at(Math.round(clear.width / 2), 4), [0, 255, 0, 255], 'clear background: a solid green panel');
+  assert.equal(pixels(sticker).at(0, 0)[3], 0, 'its rounded corner stays clear');
+  assert.equal(share.lookBacking({ backingColor: '#00FF00', backingOpacity: 1 }, 'card'), null, 'never on the card itself');
+  assert.equal(share.lookBacking({ backingColor: null, backingOpacity: 1 }, 'photo'), null, 'no colour chosen: no panel');
+  assert.equal(share.mixHex([[255, 0, 0], [0, 0, 255]]), '#800080', 'mixing colours averages them');
   assert.equal(share.effectiveBackground({ background: 'clear', details: true, flow: 'stay' }, 'video', photo), 'card', 'videos cannot be clear');
 
   // Scroll: the current line glides to the top; sung lines leave the lyrics area.
@@ -134,5 +147,5 @@ function load(contents, dependencies) {
   assert.deepEqual(scrollWindow.windowEnds, [1, 2, 3, 3], 'a two-row line shows with the next two-row line, never a part of a third');
   assert.ok(scrollWindow.area.height < scrollWindow.items.at(-1).top + scrollWindow.items.at(-1).height, 'the card fits the window, not every line');
   assert.equal(share.cardLook({ background: 'photo', details: false, flow: 'scroll', nextOnly: true }, 'photo').nextOnly, false, 'next lines only goes with lines that stay');
-  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment, text colour.');
+  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment, text colour, colour behind the lyrics.');
 })().catch((error) => { console.error(error); process.exit(1); });
