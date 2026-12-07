@@ -95,6 +95,11 @@ function load(contents, dependencies) {
   assert.equal(share.lookBacking({ backingColor: '#00FF00', backingOpacity: 1 }, 'card'), null, 'never on the card itself');
   assert.equal(share.lookBacking({ backingColor: null, backingOpacity: 1 }, 'photo'), null, 'no colour chosen: no panel');
   assert.equal(share.mixHex([[255, 0, 0], [0, 0, 255]]), '#800080', 'mixing colours averages them');
+  // Text size on Photo and Clear: bigger lyrics make a taller card, smaller a shorter one; never on the card itself.
+  const sized = (textScale) => card({ clear: true, textScale });
+  assert.ok(sized(1.5).height > sized(1).height && sized(0.6).height < sized(1).height, 'text size changes the card');
+  assert.equal(share.cardLook({ ...share.DEFAULT_LOOK, textScale: 1.5 }, 'card').textScale, 1, 'the card keeps its own size');
+  assert.equal(share.cardLook({ ...share.DEFAULT_LOOK, textScale: 1.5 }, 'photo').textScale, 1.5);
   assert.equal(share.effectiveBackground({ background: 'clear', details: true, flow: 'stay' }, 'video', photo), 'card', 'videos cannot be clear');
 
   // Scroll: the current line glides to the top; sung lines leave the lyrics area.
@@ -147,5 +152,5 @@ function load(contents, dependencies) {
   assert.deepEqual(scrollWindow.windowEnds, [1, 2, 3, 3], 'a two-row line shows with the next two-row line, never a part of a third');
   assert.ok(scrollWindow.area.height < scrollWindow.items.at(-1).top + scrollWindow.items.at(-1).height, 'the card fits the window, not every line');
   assert.equal(share.cardLook({ background: 'photo', details: false, flow: 'scroll', nextOnly: true }, 'photo').nextOnly, false, 'next lines only goes with lines that stay');
-  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment, text colour, colour behind the lyrics.');
+  console.log('Share look checks passed: clear background, details off, lyrics over a photo, scrolling lines, next lines only, alignment, text colour, colour behind the lyrics, text size.');
 })().catch((error) => { console.error(error); process.exit(1); });

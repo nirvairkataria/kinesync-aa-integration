@@ -11,6 +11,8 @@ import { useNativeLyricsFonts } from '@/components/lyrics/native/native-lyrics-f
 import { prepareCard, type ShareAlign, type ShareFlow } from '@/components/share/share-card';
 import { fitPreview, SharePreview } from '@/components/share/share-preview';
 import { useStickerGesture } from '@/components/share/use-sticker-gesture';
+import { ColorPicker } from '@/components/share/color-picker';
+import { isLightHex, TEXT_SCALE } from '@/lib/share/colors';
 import { albumColor, albumMix, cardLook, DEFAULT_LOOK, effectiveBackground, lookBacking, photoSceneSize, shareFrame, TEXT_COLORS, type ShareBackground, type ShareLook } from '@/components/share/share-scene';
 import { deliverShareFile, makeVideo, savePicture } from '@/components/share/share-export';
 import { CAN_SAVE_TO_DEVICE } from '@/lib/save-to-device';
@@ -35,11 +37,6 @@ const BACKGROUNDS: { value: ShareBackground; label: string; icon: IconName }[] =
   { value: 'photo', label: 'Photo', icon: 'image-outline' },
   { value: 'clear', label: 'Clear', icon: 'grid-outline' },
 ];
-/** Whether a #RRGGBB colour is light enough to need a dark mark on it. */
-const isLightHex = (hex: string) => {
-  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55;
-};
 const LOGO = require('@/assets/images/share-logo.png');
 const DEFAULT_LINES = 4;
 
@@ -66,6 +63,8 @@ export default function ShareLyricsScreen() {
     return { from, to: Math.min(lyrics.length - 1, from + DEFAULT_LINES - 1) };
   });
   const [look, setLook] = useState<ShareLook>(DEFAULT_LOOK);
+  /** The colour picker, open for the text or for the colour behind the lyrics. */
+  const [picking, setPicking] = useState<'text' | 'backing' | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const photo = useImage(photoUri);
   const [placement, setPlacement] = useState<StickerPlacement>(DEFAULT_PLACEMENT);
@@ -99,7 +98,7 @@ export default function ShareLyricsScreen() {
   const preview = useMemo(() => fonts && lines.length
     ? prepareCard({ ...PREVIEW, art, logo, ...meta, lines, fonts, mode, animated, ...cardOptions }) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly, cardOptions.align, cardOptions.textColor]);
+  [fonts, lines, art, logo, mode, animated, meta.title, meta.artist, cardOptions.clear, cardOptions.details, cardOptions.flow, cardOptions.nextOnly, cardOptions.align, cardOptions.textColor, cardOptions.textScale]);
   const previewFrame = useMemo(() => preview ? shareFrame(preview, background, photo, placement, boxOf(PREVIEW), backing) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [preview, background, photo, placement, backing?.color, backing?.opacity]);
@@ -270,6 +269,8 @@ export default function ShareLyricsScreen() {
             {background !== 'card' ? <View style={styles.option}>
               <Text style={styles.optionText}>Text</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.flex} contentContainerStyle={styles.swatches}>
+                <CustomSwatch color={look.textColor} selected={!swatches.some(({ value }) => value.toUpperCase() === look.textColor.toUpperCase())}
+                  label="Pick any text colour" onPress={() => setPicking('text')} disabled={busy != null} />
                 {swatches.map(({ name, value, album }) => {
                   const selected = look.textColor.toUpperCase() === value.toUpperCase();
                   return <NativeTouchable key={name} onPress={() => setLook((current) => ({ ...current, textColor: value }))} disabled={busy != null}
@@ -288,6 +289,9 @@ export default function ShareLyricsScreen() {
                   accessibilityRole="button" accessibilityLabel="No colour behind the lyrics" accessibilityState={{ selected: !look.backingColor }}>
                   <Ionicons name="close" size={15} color={Design.muted} />
                 </NativeTouchable>
+                <CustomSwatch color={look.backingColor}
+                  selected={Boolean(look.backingColor) && !backingSwatches.some(({ value }) => value.toUpperCase() === look.backingColor?.toUpperCase())}
+                  label="Pick any colour behind the lyrics" onPress={() => setPicking('backing')} disabled={busy != null} />
                 {backingSwatches.map(({ name, value, album }) => {
                   const selected = look.backingColor?.toUpperCase() === value.toUpperCase();
                   return <NativeTouchable key={name} onPress={() => setLook((current) => ({ ...current, backingColor: value }))} disabled={busy != null}
@@ -300,8 +304,13 @@ export default function ShareLyricsScreen() {
             </View> : null}
             {background !== 'card' && look.backingColor ? <View style={styles.option}>
               <Text style={styles.optionText}>Solid</Text>
-              <OpacitySlider value={look.backingOpacity} disabled={busy != null}
+              <PercentSlider value={look.backingOpacity} min={0} max={1} step={0.05} label="Colour behind the lyrics, solid" disabled={busy != null}
                 onChange={(backingOpacity) => setLook((current) => ({ ...current, backingOpacity }))} />
+            </View> : null}
+            {background !== 'card' ? <View style={styles.option}>
+              <Text style={styles.optionText}>Text size</Text>
+              <PercentSlider value={look.textScale} min={TEXT_SCALE.min} max={TEXT_SCALE.max} step={TEXT_SCALE.step} label="Lyrics size" disabled={busy != null}
+                onChange={(textScale) => setLook((current) => ({ ...current, textScale }))} />
             </View> : null}
             {hasTranslation ? <View style={styles.option}>
               <Text style={[styles.optionText, styles.flex]}>Translation</Text>
@@ -357,32 +366,44 @@ export default function ShareLyricsScreen() {
         <ActivityIndicator color={Design.text} />
       </View>
     </View> : null}
+    <ColorPicker open={picking != null} title={picking === 'backing' ? 'Colour behind the lyrics' : 'Text colour'}
+      value={(picking === 'backing' ? look.backingColor ?? fromAlbum : look.textColor) ?? '#FFFFFF'} onClose={() => setPicking(null)}
+      onDone={(hex) => { setLook((current) => (picking === 'backing' ? { ...current, backingColor: hex } : { ...current, textColor: hex })); setPicking(null); }} />
   </SafeAreaView></View>;
 }
 
-const OPACITY_STEP = 0.05;
-
-/** How solid the colour behind the lyrics is, 0% to 100% in 5% steps. */
-function OpacitySlider({ value, onChange, disabled }: { value: number; onChange: (opacity: number) => void; disabled?: boolean }) {
+/** A slider for a share of something (shown as a percentage): from `min` to `max` in `step`s. */
+function PercentSlider({ value, min, max, step, label, onChange, disabled }: {
+  value: number; min: number; max: number; step: number; label: string; onChange: (value: number) => void; disabled?: boolean;
+}) {
   const width = useRef(0);
   const set = (next: number) => {
-    const clamped = Number(Math.max(0, Math.min(1, Math.round(next / OPACITY_STEP) * OPACITY_STEP)).toFixed(2));
+    const clamped = Number(Math.max(min, Math.min(max, min + Math.round((next - min) / step) * step)).toFixed(2));
     if (clamped !== value) onChange(clamped);
   };
-  const pick = (x: number) => set(x / Math.max(1, width.current));
+  const pick = (x: number) => set(min + (x / Math.max(1, width.current)) * (max - min));
+  const fraction = (value - min) / (max - min);
   return <View style={[styles.flex, styles.sliderRow]}>
     <View style={[styles.slider, styles.flex]} onLayout={(event) => { width.current = event.nativeEvent.layout.width; }}
       onStartShouldSetResponder={() => !disabled} onMoveShouldSetResponder={() => !disabled} onResponderTerminationRequest={() => false}
       onResponderGrant={(event) => pick(event.nativeEvent.locationX)} onResponderMove={(event) => pick(event.nativeEvent.locationX)}
-      accessibilityRole="adjustable" accessibilityLabel={`Colour behind the lyrics ${Math.round(value * 100)} percent solid`}
+      accessibilityRole="adjustable" accessibilityLabel={`${label} ${Math.round(value * 100)} percent`}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(event) => set(value + (event.nativeEvent.actionName === 'increment' ? OPACITY_STEP : -OPACITY_STEP))}>
+      onAccessibilityAction={(event) => set(value + (event.nativeEvent.actionName === 'increment' ? step : -step))}>
       <View pointerEvents="none" style={styles.sliderTrack} />
-      <View pointerEvents="none" style={[styles.sliderFill, { width: `${value * 100}%` }]} />
-      <View pointerEvents="none" style={[styles.sliderThumb, { left: `${value * 100}%` }]} />
+      <View pointerEvents="none" style={[styles.sliderFill, { width: `${fraction * 100}%` }]} />
+      <View pointerEvents="none" style={[styles.sliderThumb, { left: `${fraction * 100}%` }]} />
     </View>
     <Text style={styles.sliderValue}>{Math.round(value * 100)}%</Text>
   </View>;
+}
+
+/** The swatch that opens the colour picker: it shows the colour in use when that is none of the swatches. */
+function CustomSwatch({ color, selected, label, onPress, disabled }: { color: string | null; selected: boolean; label: string; onPress: () => void; disabled?: boolean }) {
+  return <NativeTouchable onPress={onPress} disabled={disabled} style={[styles.swatch, styles.customSwatch, selected && color ? { backgroundColor: color } : null, selected && styles.swatchSelected]}
+    accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }}>
+    <Ionicons name="color-palette-outline" size={15} color={selected && color ? (isLightHex(color) ? '#111111' : '#FFFFFF') : Design.text} />
+  </NativeTouchable>;
 }
 
 const styles = StyleSheet.create({
@@ -406,6 +427,7 @@ const styles = StyleSheet.create({
   swatches: { gap: 10, paddingVertical: 4, paddingLeft: 6, paddingRight: 4, alignItems: 'center' },
   swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' },
   swatchSelected: { borderWidth: 3, borderColor: Design.accent },
+  customSwatch: { backgroundColor: 'rgba(255,255,255,0.1)', borderColor: Design.muted },
   noSwatch: { backgroundColor: 'transparent', borderColor: Design.muted },
   sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 6 },
   slider: { height: 32, justifyContent: 'center' },

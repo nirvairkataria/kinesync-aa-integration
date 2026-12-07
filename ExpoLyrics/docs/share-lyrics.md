@@ -45,14 +45,22 @@ next to it saves the file to a folder you pick instead.
 - **Text** (Photo and Clear): the colour of the lyrics, title, artist and app
   name. White, grey, black, red, orange, yellow, green, teal, blue, purple,
   pink and brown, plus the album art's most vivid colour (the swatch with a
-  note on it). The cover and the logo keep their own colours. Light text gets
+  note on it). The first swatch (the palette) opens a colour picker for any
+  colour: drag in the square for how vivid and how bright, along the bar for
+  the hue, or type a hex code like #FF8800. When the colour in use is none of
+  the swatches, the palette swatch shows it. The cover and the logo keep their own colours. Light text gets
   a dark shadow and dark text a light glow, so either reads on a busy photo.
 - **Behind** (Photo and Clear): a colour panel with rounded corners behind
   the lyrics, or none (the crossed swatch). The album art's colours mixed
   together (the swatch with a palette on it), its most vivid colour, or one
-  of the basic colours. **Solid** then sets how see-through the panel is,
+  of the basic colours, or any colour from the palette swatch (the same
+  colour picker as Text). **Solid** then sets how see-through the panel is,
   from 0% (none) to 100% (solid). On Clear, the panel's corners stay
   transparent, so it works as a sticker.
+- **Text size** (Photo and Clear): the lyrics from 60% to 160% of their usual
+  size. Bigger lyrics wrap sooner and make the lyrics taller (pinching on a
+  photo still makes the whole thing bigger or smaller). If every line no
+  longer fits, the lyrics are still shrunk to fit, as always.
 - **Translation**: each line's translation under it, on or off. It starts
   as the player shows translations and only appears when the picked lines
   have one.
@@ -81,8 +89,10 @@ restyled or replaced without touching it:
 - `components/share/share-scene.ts`: the look (`ShareLook`: background,
   details, flow, next lines only, alignment, text colour, the colour
   behind (`backingColor`, `backingOpacity`, drawn by `drawBacking`), the colour
-  presets, `albumColor` and `albumMix`) and `shareFrame`, which gives the card or the card over a
+  presets, `albumColor` and `albumMix`, and `textScale`) and `shareFrame`, which gives the card or the card over a
   photo.
+- `components/share/color-picker.tsx` and `lib/share/colors.ts`: the colour
+  picker and its colour maths (tested in `scripts/check-share-colors.mjs`).
 - `components/share/share-card.ts`: the card itself (`clear`, `details`,
   `flow`, `nextOnly`, `align` and `textColor` options) and `ShareFrame`, the one shape the preview and both
   exports draw.

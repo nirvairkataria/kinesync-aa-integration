@@ -68,9 +68,11 @@ export type ShareLook = {
   backingColor: string | null;
   /** How solid that panel is, 0 to 1. */
   backingOpacity: number;
+  /** Without the card: the lyrics' size, as a share of the usual (lib/share/colors.ts TEXT_SCALE). */
+  textScale: number;
 };
 export const DEFAULT_LOOK: ShareLook = { background: 'card', details: true, flow: 'stay', nextOnly: false, align: 'left', textColor: '#FFFFFF',
-  backingColor: null, backingOpacity: 0.6 };
+  backingColor: null, backingOpacity: 0.6, textScale: 1 };
 
 /** The colour panel a look asks for, on the background it ends up with (never on the card itself). */
 export const lookBacking = (look: Pick<ShareLook, 'backingColor' | 'backingOpacity'>, background: ShareBackground): ShareBacking =>
@@ -149,7 +151,8 @@ export function effectiveBackground(look: ShareLook, mode: 'picture' | 'video', 
 
 /** The card options for a look: everything but the card background draws the lyrics alone. */
 export const cardLook = (look: ShareLook, background: ShareBackground) =>
-  ({ clear: background !== 'card', details: look.details, flow: look.flow, nextOnly: look.flow === 'stay' && look.nextOnly, align: look.align, textColor: look.textColor });
+  ({ clear: background !== 'card', details: look.details, flow: look.flow, nextOnly: look.flow === 'stay' && look.nextOnly, align: look.align, textColor: look.textColor,
+    textScale: background === 'card' ? 1 : look.textScale });
 
 /** The frame to preview or export: the card itself, or the card over the photo. */
 export function shareFrame(card: PreparedCard, background: ShareBackground, photo: SkImage | null, placement: StickerPlacement, box: Size,

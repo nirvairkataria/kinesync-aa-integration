@@ -63,6 +63,11 @@ export type ShareCardInput = {
    * colours. Dark colours get a light glow instead of a dark shadow.
    */
   textColor?: string;
+  /**
+   * The lyrics' size as a share of the usual (1). Bigger lyrics wrap sooner
+   * and make the card taller; the card still shrinks them to fit if needed.
+   */
+  textScale?: number;
 };
 export type ShareFlow = 'stay' | 'scroll';
 export type ShareAlign = 'left' | 'center' | 'right';
@@ -354,17 +359,19 @@ export function prepareCard(input: ShareCardInput): PreparedCard | null {
   const nextOnly = input.mode === 'video' && Boolean(input.nextOnly);
   // Scrolling lines and next lines only: a few whole lines at a time, at full size.
   const windowed = nextOnly || flow === 'scroll';
-  let items = layoutLines(input, 72 * s, textWidth, s);
+  const scale = Math.max(0.3, Math.min(3, input.textScale ?? 1));
+  const full = 72 * s * scale;
+  let items = layoutLines(input, full, textWidth, s);
   // Every picked line stays on the card: shrink until they fit, right under the header.
   // Windowed: a few lines at a time, so the full size always fits.
   if (!windowed) {
-    for (let size = 68 * s; size >= 36 * s; size -= 4 * s) {
+    for (let size = full - 4 * s; size >= Math.min(36 * s, full * 0.5); size -= 4 * s) {
       const last = items.at(-1);
       if (!last || last.top + last.height <= room) break;
       items = layoutLines(input, size, textWidth, s);
     }
   }
-  const windowEnds = windowed ? lineWindows(items, nextOnly ? NEXT_ROWS : SCROLL_ROWS, 72 * s) : [];
+  const windowEnds = windowed ? lineWindows(items, nextOnly ? NEXT_ROWS : SCROLL_ROWS, full) : [];
   const last = items.at(-1);
   const content = windowed
     ? Math.max(0, ...windowEnds.map((end, start) => items[end].top + items[end].height - items[start].top))
