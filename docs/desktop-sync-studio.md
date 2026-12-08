@@ -100,7 +100,8 @@ settings…" shows the other stage's menu for the same line:
   letter or use ← → to place the cursor, then **Split here** (Enter). Guess
   the line or the whole song in the chosen language, or remove the splits of
   the word ("Remove splits in word") or of the whole line ("Remove splits in
-  line").
+  line"). With the cursor on a split, **Move split** (**Shift+← →**) moves it a
+  letter, as Craz·y to Cra·zy, and keeps its time: only letters change hands.
 - **Turn some words into an ad-lib**: click each word (bracketed words are
   picked already). They all move to one ad-lib below, even when they
   alternate with main words, timing kept. When the line appears elsewhere,

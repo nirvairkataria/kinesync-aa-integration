@@ -245,6 +245,8 @@
       const canSplit = letters.length > 1;
       const at = Math.max(1, Math.min(letters.length - 1, view.caret ?? 1));
       view.caret = at;
+      // The cursor on a split: it can move, keeping its time (Craz·y to Cra·zy).
+      const range = splits.has(at) ? K.splitRange(line, group, at) : null;
       const words = groups.map((entry, i) => {
         const text = line.words.slice(entry.from, entry.to + 1).map((word, k) => word.text.trimEnd() + (k < entry.to - entry.from ? K.unitSeparator(line, entry.from + k) : "")).join("");
         return `<button type="button" class="pick${i === g ? " picked" : ""}" data-action="pick-group" data-group="${i}">${escape(text)}</button>`;
@@ -261,8 +263,12 @@
           ${button("toggle-split", splits.has(at) ? "Remove split" : "Split here", { cls: "button primary", disabled: !canSplit, title: "Enter" })}
           ${button("caret-right", "›", { cls: "button", disabled: !canSplit, title: "Move right (→)" })}
         </div>
+        ${range ? `<div class="row-center">
+          ${button("split-left", "← Move split", { cls: "button", disabled: at <= range[0], title: "Move this split a letter left, keeping its time (Shift+←)" })}
+          ${button("split-right", "Move split →", { cls: "button", disabled: at >= range[1], title: "Move this split a letter right, keeping its time (Shift+→)" })}
+        </div>` : ""}
         <div class="row-left">${button("join-word", `Remove splits in word${group.to > group.from ? ` (${group.to - group.from})` : ""}`, { disabled: group.to === group.from })}</div>
-        <p class="muted small">Click a letter (or use ← →) to put the cursor after it, then split. Each part is synced on its own and still exported as one word. A synced word keeps its time, shared between the parts.</p>
+        <p class="muted small">Click a letter (or use ← →) to put the cursor after it, then split. Each part is synced on its own and still exported as one word. A synced word keeps its time, shared between the parts. With the cursor on a split, Move split (Shift+← →) moves it a letter, as Craz·y to Cra·zy, and keeps its time.</p>
         <div class="row-left">
           <label class="field">Guess in <select id="syllable-guess-language">${languages}</select></label>
           ${button("guess-line", "Guess this line")}${button("guess-song", "Whole song")}
@@ -429,6 +435,16 @@
       show("menu");
     };
 
+    /** Move the split under the cursor a letter left or right; its time stays (lib/sync-studio/engine.ts moveSplit). */
+    const moveSplitBy = (delta) => {
+      const line = row();
+      const group = K.wordGroups(line)[view.group ?? 0];
+      const at = view.caret;
+      const range = group ? K.splitRange(line, group, at) : null;
+      if (!range || at + delta < range[0] || at + delta > range[1]) return;
+      view.caret = at + delta;
+      apply((p) => K.moveSplit(p, view.index, group, at, at + delta));
+    };
     const actions = {
       close,
       back: () => show("menu"),
@@ -512,6 +528,8 @@
         render();
       },
       caret: (target) => { view.caret = Number(target.dataset.at); render(); },
+      "split-left": () => moveSplitBy(-1),
+      "split-right": () => moveSplitBy(1),
       "caret-left": () => { view.caret = Math.max(1, (view.caret ?? 1) - 1); render(); },
       "caret-right": () => { view.caret = (view.caret ?? 1) + 1; render(); },
       "toggle-split": () => {
@@ -608,7 +626,9 @@
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       // The syllable cursor by keyboard.
       if (view?.name === "syllables") {
-        if (event.key === "ArrowLeft") { event.preventDefault(); actions["caret-left"](); }
+        if (event.key === "ArrowLeft" && event.shiftKey) { event.preventDefault(); actions["split-left"](); }
+        else if (event.key === "ArrowRight" && event.shiftKey) { event.preventDefault(); actions["split-right"](); }
+        else if (event.key === "ArrowLeft") { event.preventDefault(); actions["caret-left"](); }
         else if (event.key === "ArrowRight") { event.preventDefault(); actions["caret-right"](); }
         else if (event.key === "Enter") { event.preventDefault(); actions["toggle-split"](); }
         return;

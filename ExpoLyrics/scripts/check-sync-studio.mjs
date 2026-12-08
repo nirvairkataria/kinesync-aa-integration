@@ -411,6 +411,31 @@ assert.equal(S.lineText(syl.lines[0]), 'say something', 'splitting never changes
 assert.equal(S.toggleSplit(syl, 0, { from: 1, to: 2 }, 4).lines[0].words.length, 2, 'toggling the same place joins it again');
 const sylTimed = S.splitUnit(S.setWordTiming(S.setWordTiming(S.projectFromPlainText('abcd', meta), 0, 0, { start: 1000 }), 0, 0, { end: 2000 }), 0, 0, 1);
 assert.deepEqual(words(sylTimed.lines[0]), [['a', 1000, 1250], ['bcd', 1250, 2000]], 'a timed word shares its time by letters');
+// Moving a split: Craz·y to Cra·zy, the times stay where they were sung.
+{
+  let crazy = S.projectFromPlainText('so crazy now', meta);
+  crazy = S.toggleSplit(crazy, 0, { from: 1, to: 1 }, 4);
+  crazy = { ...crazy, lines: [{ ...crazy.lines[0], words: crazy.lines[0].words.map((w, i) => ({ ...w, start: 14000 + i * 1110, end: 14000 + (i + 1) * 1110 })) }] };
+  const before = words(crazy.lines[0]);
+  assert.deepEqual(before[1], ['craz', 15110, 16220]);
+  const group = { from: 1, to: 2 };
+  assert.deepEqual(S.splitRange(crazy.lines[0], group, 4), [1, 4], 'the split can go after c, r, a or z');
+  const moved = S.moveSplit(crazy, 0, group, 4, 3);
+  assert.deepEqual(words(moved.lines[0]), [before[0], ['cra', 15110, 16220], ['zy', 16220, 17330], before[3]], 'cra·zy, the same times');
+  assert.equal(S.lineText(moved.lines[0]), 'so crazy now', 'the text never changes');
+  assert.equal(moved.lines[0].words[1].joinNext, true);
+  assert.equal(S.moveSplit(crazy, 0, group, 4, 5), crazy, 'not past the end of the word');
+  assert.equal(S.moveSplit(crazy, 0, group, 3, 2), crazy, 'no split there');
+  assert.equal(S.splitRange(crazy.lines[0], group, 3), null);
+  // Three syllables: a split moves only between its own two.
+  let three = S.projectFromPlainText('everything', meta);
+  three = S.toggleSplit(three, 0, { from: 0, to: 0 }, 2);
+  three = S.toggleSplit(three, 0, { from: 0, to: 1 }, 5);
+  assert.deepEqual(three.lines[0].words.map((w) => w.text), ['ev', 'ery', 'thing']);
+  assert.deepEqual(S.splitRange(three.lines[0], { from: 0, to: 2 }, 5), [3, 9]);
+  assert.deepEqual(S.moveSplit(three, 0, { from: 0, to: 2 }, 5, 4).lines[0].words.map((w) => w.text), ['ev', 'er', 'ything']);
+  assert.equal(S.moveSplit(three, 0, { from: 0, to: 2 }, 5, 2), three, 'not onto the split before it');
+}
 for (const t of [100, 400, 700]) syl = S.tapWord(syl, 0, t).project;
 const sylOut = S.lyricsFromProject(syl)[0].syllables;
 assert.deepEqual(sylOut.map((x) => [x.text, x.isPartOfWord]), [['say ', false], ['some', true], ['thing', false]]);

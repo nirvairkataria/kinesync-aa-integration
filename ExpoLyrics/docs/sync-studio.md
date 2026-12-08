@@ -103,7 +103,10 @@ syllable's start to its last one's end), to undo a guess or start that word over
 "Remove splits in line" at the top does that for every word in the line. Each part is then synced on its own by
 tap or slide, shows with a "·" between parts, and is exported as one word
 (Spicy's syllable spans, no space between them). Splitting a synced word
-shares its time between the parts by letter count. "Split similar lines" gives
+shares its time between the parts by letter count. With the cursor on a
+split, "Move split" (left or right) moves it a letter at a time, as Craz·y to
+Cra·zy, within the two syllables around it. Only letters change hands: the
+times stay, so a split sung at 15.11 s is still at 15.11 s. "Split similar lines" gives
 every line with exactly the same words (main lines with main lines, ad-libs
 with ad-libs) the same splits. Lines already split differently are left alone
 unless you tick "Include lines already split differently".

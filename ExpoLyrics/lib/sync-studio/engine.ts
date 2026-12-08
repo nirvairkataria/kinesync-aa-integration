@@ -335,6 +335,50 @@ export function toggleSplit(project: StudioProject, index: number, group: { from
 }
 
 /**
+ * Move an existing split in word group `group` from `from` letters into the
+ * word to `to` (Craz·y to Cra·zy: from 4 to 3). Only letters change hands
+ * between the two syllables on either side of the split: every time stays,
+ * so the split is still where it was sung (the first syllable's end and the
+ * second's start). `to` must stay inside those two syllables. Returns the
+ * project unchanged when there is no split at `from` or `to` is out of reach.
+ */
+export function moveSplit(project: StudioProject, index: number, group: { from: number; to: number }, from: number, to: number) {
+  const target = project.lines[index];
+  if (!target || from === to) return project;
+  let before = 0;
+  for (let u = group.from; u < group.to; u++) {
+    const left = characters(target.words[u].text);
+    const right = characters(target.words[u + 1].text);
+    if (before + left.length !== from) { before += left.length; continue; }
+    // The right syllable's trailing space (the word's end) stays at the end.
+    const trailing = /\s*$/.exec(target.words[u + 1].text)?.[0] ?? '';
+    const rightLetters = characters(target.words[u + 1].text.slice(0, target.words[u + 1].text.length - trailing.length));
+    const letters = [...left, ...rightLetters];
+    const cut = to - before;
+    if (cut < 1 || cut > letters.length - 1 || !right.length) return project;
+    const words = target.words.slice();
+    words[u] = { ...words[u], text: letters.slice(0, cut).join('') };
+    words[u + 1] = { ...words[u + 1], text: letters.slice(cut).join('') + trailing };
+    return replaceLine(project, index, { ...target, words });
+  }
+  return project;
+}
+
+/** How far a split at `from` can move: the letter positions it may go to, as [lowest, highest] (null when there is no split there). */
+export function splitRange(lineValue: StudioLine, group: { from: number; to: number }, from: number): [number, number] | null {
+  let before = 0;
+  for (let u = group.from; u < group.to; u++) {
+    const left = characters(lineValue.words[u].text).length;
+    if (before + left === from) {
+      const right = characters(lineValue.words[u + 1].text.trimEnd()).length;
+      return [before + 1, before + left + right - 1];
+    }
+    before += left;
+  }
+  return null;
+}
+
+/**
  * Tap mode, a unit picked in the pad to resync: it starts now. Its end opens
  * until Commit or End; the unit before it ends here if it ran on to here.
  */

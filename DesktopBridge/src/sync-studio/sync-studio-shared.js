@@ -52020,6 +52020,7 @@
     markLineStart: () => markLineStart,
     matchingAdLibWords: () => matchingAdLibWords,
     matchingLines: () => matchingLines,
+    moveSplit: () => moveSplit,
     newInstrumentalRow: () => newInstrumentalRow,
     newStudioLine: () => newStudioLine,
     nextIndexToSync: () => nextIndexToSync,
@@ -52055,6 +52056,7 @@
     shiftWords: () => shiftWords,
     slideLine: () => slideLine,
     snapWordEdge: () => snapWordEdge,
+    splitRange: () => splitRange,
     splitUnit: () => splitUnit,
     splitWords: () => splitWords,
     tapEnd: () => tapEnd,
@@ -52320,6 +52322,41 @@
       before += count;
     }
     return project;
+  }
+  function moveSplit(project, index, group, from, to) {
+    const target = project.lines[index];
+    if (!target || from === to) return project;
+    let before = 0;
+    for (let u = group.from; u < group.to; u++) {
+      const left = characters(target.words[u].text);
+      const right = characters(target.words[u + 1].text);
+      if (before + left.length !== from) {
+        before += left.length;
+        continue;
+      }
+      const trailing = /\s*$/.exec(target.words[u + 1].text)?.[0] ?? "";
+      const rightLetters = characters(target.words[u + 1].text.slice(0, target.words[u + 1].text.length - trailing.length));
+      const letters2 = [...left, ...rightLetters];
+      const cut = to - before;
+      if (cut < 1 || cut > letters2.length - 1 || !right.length) return project;
+      const words = target.words.slice();
+      words[u] = { ...words[u], text: letters2.slice(0, cut).join("") };
+      words[u + 1] = { ...words[u + 1], text: letters2.slice(cut).join("") + trailing };
+      return replaceLine(project, index, { ...target, words });
+    }
+    return project;
+  }
+  function splitRange(lineValue, group, from) {
+    let before = 0;
+    for (let u = group.from; u < group.to; u++) {
+      const left = characters(lineValue.words[u].text).length;
+      if (before + left === from) {
+        const right = characters(lineValue.words[u + 1].text.trimEnd()).length;
+        return [before + 1, before + left + right - 1];
+      }
+      before += left;
+    }
+    return null;
   }
   function restartUnit(project, index, unit, time) {
     const target = at(project, index);

@@ -20,7 +20,7 @@ import { getMobileLyricsSettings } from '@/lib/mobile-lyrics-settings';
 import { applyScript, convertScript, scriptLines, type ScriptTarget } from '@/lib/sync-studio/script-convert';
 import {
   bracketedUnits, extractAdLibWords, extractAdLibWordsInLines, matchingAdLibWords, clearLineWords, deleteLine, insertInstrumentalAfter, insertLineAfter, isLineWordSynced, lineAtTime, lineText,
-  canBeDuet, extractAllBracketed, joinWordGroup, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, snapWordEdge, previousEnd, nextStart, hasAdLibsAround, type SnapKind, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
+  canBeDuet, extractAllBracketed, joinWordGroup, moveSplit, splitRange, setDuet, toggleSplit, unitSeparator, wordGroups, nextIndexToSync, setLineTiming, nudgeFirstWord, snapWordEdge, previousEnd, nextStart, hasAdLibsAround, type SnapKind, parseTimeInput, setFlagged, setWordTiming, shiftWords, applyTimingFromLines, applyTimingToMatchingLines, shiftWordEdges, sameTextLines, setWordTextEverywhere, copySplitsToMatchingLines, matchingLines, rowStart, setBackground, setLineText, shiftAll,
   shiftLine, type StudioLine, type StudioProject, type StudioStage,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, guessSongSyllables, SYLLABLE_LANGUAGES, syllableLanguageLabel, type SyllableLanguage } from '@/lib/sync-studio/syllables';
@@ -1043,6 +1043,8 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
   units.reduce((sum, unit, k) => { if (k < units.length - 1) splits.add(sum + unit.length); return sum + unit.length; }, 0);
   const at = Math.max(1, Math.min(letters.length - 1, caret));
   const canSplit = letters.length > 1;
+  // The cursor on a split: it can move, keeping its time (Craz·y to Cra·zy).
+  const range = splits.has(at) ? splitRange(row, group, at) : null;
   const lineSplit = groups.some((entry) => entry.to > entry.from);
   const choose = (g: number) => {
     setPicked(g);
@@ -1092,12 +1094,22 @@ function SyllableModal({ index, project, apply, onClose, onSplitSimilar, onGuess
             <Ionicons name="chevron-forward" size={20} color={Design.text} />
           </Button>
         </View>
+        {range ? <View style={styles.row}>
+          <Button style={[styles.secondary, styles.flex, at <= range[0] && styles.disabled]} disabled={at <= range[0]}
+            onPress={() => { apply((p) => moveSplit(p, index, group, at, at - 1)); setCaret(at - 1); }} accessibilityLabel="Move this split one letter left, keeping its time">
+            <Ionicons name="arrow-back" size={17} color={Design.text} /><Text style={styles.buttonText}>Move split</Text>
+          </Button>
+          <Button style={[styles.secondary, styles.flex, at >= range[1] && styles.disabled]} disabled={at >= range[1]}
+            onPress={() => { apply((p) => moveSplit(p, index, group, at, at + 1)); setCaret(at + 1); }} accessibilityLabel="Move this split one letter right, keeping its time">
+            <Text style={styles.buttonText}>Move split</Text><Ionicons name="arrow-forward" size={17} color={Design.text} />
+          </Button>
+        </View> : null}
         <Button style={[styles.secondary, group.to === group.from && styles.disabled]} disabled={group.to === group.from}
           onPress={() => { apply((p) => joinWordGroup(p, index, group)); setCaret(1); }} accessibilityLabel="Remove all splits from this word">
           <Ionicons name="close-circle-outline" size={17} color={Design.text} />
           <Text style={styles.buttonText}>Remove splits in word{group.to > group.from ? ` (${group.to - group.from})` : ''}</Text>
         </Button>
-        <Text style={styles.dockHint}>Move the cursor with the arrows or tap a letter to put it after that letter. Each part is synced on its own (tap or slide) and still exported as one word. A synced word keeps its time, shared between the parts.</Text>
+        <Text style={styles.dockHint}>Move the cursor with the arrows or tap a letter to put it after that letter. Each part is synced on its own (tap or slide) and still exported as one word. A synced word keeps its time, shared between the parts. With the cursor on a split, Move split moves it a letter (Craz·y to Cra·zy) and keeps its time.</Text>
         <Pressable onPress={() => setPicking((open) => !open)} style={styles.languagePicker} accessibilityRole="button"
           accessibilityLabel={`Guess syllables in ${syllableLanguageLabel(language)}. Change language`} accessibilityState={{ expanded: picking }}>
           <Ionicons name="language-outline" size={18} color={Design.text} />
