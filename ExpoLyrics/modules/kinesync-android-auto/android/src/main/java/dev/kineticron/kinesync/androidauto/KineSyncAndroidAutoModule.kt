@@ -46,6 +46,10 @@ class KineSyncAndroidAutoModule : Module() {
       updateKeepAlive(connected)
     }
 
+    override fun onCarScreenChanged(showing: Boolean) {
+      sendEvent(EVENT_CAR_SCREEN, mapOf("showing" to showing))
+    }
+
     override fun onTransportCommand(command: String, positionMs: Long?) {
       sendEvent(EVENT_TRANSPORT, mapOf("command" to command, "positionMs" to positionMs?.toDouble()))
     }
@@ -54,7 +58,7 @@ class KineSyncAndroidAutoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("KineSyncAndroidAuto")
 
-    Events(EVENT_CONNECTION, EVENT_TRANSPORT, EVENT_TIMER, EVENT_SCREEN)
+    Events(EVENT_CONNECTION, EVENT_TRANSPORT, EVENT_TIMER, EVENT_SCREEN, EVENT_CAR_SCREEN)
 
     OnCreate {
       CarLyricsState.attachApp(bridge)
@@ -138,6 +142,10 @@ class KineSyncAndroidAutoModule : Module() {
     Function("isCarConnected") {
       CarLyricsState.carConnected
     }
+
+    Function("isCarScreenShowing") {
+      CarLyricsState.carShowing
+    }
   }
 
   /**
@@ -178,6 +186,7 @@ class KineSyncAndroidAutoModule : Module() {
     const val EVENT_TRANSPORT = "onTransportCommand"
     const val EVENT_TIMER = "onBackgroundTimer"
     const val EVENT_SCREEN = "onScreenChange"
+    const val EVENT_CAR_SCREEN = "onCarScreenChange"
     // Must match ANDROID_AUTO_KEEP_ALIVE_TASK in lib/android-auto.ts.
     const val KEEP_ALIVE_TASK = "KineSyncAndroidAutoKeepAlive"
   }

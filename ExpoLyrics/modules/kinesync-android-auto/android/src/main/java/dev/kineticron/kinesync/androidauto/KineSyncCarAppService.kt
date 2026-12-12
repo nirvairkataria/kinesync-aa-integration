@@ -93,8 +93,14 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(surface)
         CarLyricsState.addListener(onChange)
       }
-      override fun onStart(owner: LifecycleOwner) = surface.setVisible(true)
-      override fun onStop(owner: LifecycleOwner) = surface.setVisible(false)
+      override fun onStart(owner: LifecycleOwner) {
+        surface.setVisible(true)
+        CarLyricsState.setCarShowing(true)
+      }
+      override fun onStop(owner: LifecycleOwner) {
+        surface.setVisible(false)
+        CarLyricsState.setCarShowing(false)
+      }
       override fun onResume(owner: LifecycleOwner) {
         Log.i(TAG, "Screen resumed")
         surface.requestFrame()
@@ -104,6 +110,7 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
       }
       override fun onDestroy(owner: LifecycleOwner) {
         main.removeCallbacks(refreshButtons)
+        CarLyricsState.setCarShowing(false)
         CarLyricsState.removeListener(onChange)
         surface.release()
       }

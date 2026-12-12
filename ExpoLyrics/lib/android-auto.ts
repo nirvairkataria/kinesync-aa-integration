@@ -9,7 +9,7 @@ import {
   makeAndroidAutoLyrics,
   makeAndroidAutoPlayback,
 } from '@/lib/android-auto-snapshot';
-import { installBackupTimers } from '@/lib/android-auto-timers';
+import { carScreenTracker, installBackupTimers } from '@/lib/android-auto-timers';
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
 import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
 import { holdLrcRedLinesEnabled, onHoldLrcRedLinesChange } from '@/lib/line-hold/setting';
@@ -24,6 +24,7 @@ type TransportEvent = {
 
 declare class AndroidAutoModule extends NativeModule<{
   onCarConnectionChange: (event: { connected: boolean }) => void;
+  onCarScreenChange: (event: { showing: boolean }) => void;
   onTransportCommand: (event: TransportEvent) => void;
   onBackgroundTimer: (event: { id: number }) => void;
   onScreenChange: (event: { off: boolean }) => void;
@@ -32,6 +33,8 @@ declare class AndroidAutoModule extends NativeModule<{
   updateLyrics(json: string): void;
   updateArtwork(uri: string): void;
   isCarConnected(): boolean;
+  /** Missing on builds from before the car screen reported it: treated as showing. */
+  isCarScreenShowing?(): boolean;
   isScreenOff?(): boolean;
   startTimer(id: number, delayMs: number, repeat: boolean): void;
   consumeCarStart?(): boolean;
@@ -42,7 +45,12 @@ declare class AndroidAutoModule extends NativeModule<{
 // Must match KEEP_ALIVE_TASK in KineSyncAndroidAutoModule.kt.
 export const ANDROID_AUTO_KEEP_ALIVE_TASK = 'KineSyncAndroidAutoKeepAlive';
 
-export const useAndroidAutoStore = create<{ carConnected: boolean }>(() => ({ carConnected: false }));
+/**
+ * `carShowing`: the car display shows KineSync's lyrics, not another app
+ * (Waze, say) in front of them. The phone shows its own lyrics while it does not.
+ */
+export const useAndroidAutoStore = create<{ carConnected: boolean; carShowing: boolean }>(() => ({ carConnected: false, carShowing: false }));
+
 
 export function isAndroidAutoConnected() {
   return useAndroidAutoStore.getState().carConnected;
@@ -205,7 +213,10 @@ export function startAndroidAutoSync() {
   // stays as it was. JS keeps running for the car while it is connected.
   if (module.consumeCarStart?.()) setTimeout(() => module.moveAppToBack?.(), 500);
 
-  useAndroidAutoStore.setState({ carConnected: module.isCarConnected() });
+  const connectedNow = module.isCarConnected();
+  useAndroidAutoStore.setState({ carConnected: connectedNow, carShowing: module.isCarScreenShowing ? module.isCarScreenShowing() : connectedNow });
+  const carScreen = carScreenTracker((carShowing) => useAndroidAutoStore.setState({ carShowing }));
+  const screenChange = module.addListener('onCarScreenChange', ({ showing }) => carScreen.update(Boolean(showing)));
   // Lyrics first so the first playback snapshot already has its lines.
   publishLyrics();
   publishPlayback();
@@ -218,6 +229,8 @@ export function startAndroidAutoSync() {
   });
   const connection = module.addListener('onCarConnectionChange', ({ connected }) => {
     useAndroidAutoStore.setState({ carConnected: Boolean(connected) });
+    // Builds from before the car screen reported itself: showing whenever connected.
+    if (!module.isCarScreenShowing) carScreen.update(Boolean(connected));
     // Re-send the lyrics (with the Rust packet now) and re-anchor native timing on (re)connect.
     if (connected) { publishLyrics(); publishPlayback(); }
   });
@@ -234,6 +247,8 @@ export function startAndroidAutoSync() {
   return () => {
     unsubscribeStore();
     connection.remove();
+    screenChange.remove();
+    carScreen.stop();
     transport.remove();
     stopHoldWatch();
     stopModeWatch();

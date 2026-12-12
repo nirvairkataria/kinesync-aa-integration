@@ -307,9 +307,11 @@ export default function HomeScreen() {
   const tour = usePlayerTour(isScreenFocused);
   // While Android Auto shows the lyrics on the car screen, the phone shows a card
   // instead of drawing them too, unless asked to ("Show lyrics here", until the car leaves).
-  const carShowingLyrics = useAndroidAutoStore((s) => s.carConnected);
+  // With another app (Waze, say) in front on the car, the phone shows the lyrics by itself.
+  const carConnected = useAndroidAutoStore((s) => s.carConnected);
+  const carShowingLyrics = useAndroidAutoStore((s) => s.carConnected && s.carShowing);
   const [lyricsOnPhone, setLyricsOnPhone] = useState(false);
-  useEffect(() => { if (!carShowingLyrics) setLyricsOnPhone(false); }, [carShowingLyrics]);
+  useEffect(() => { if (!carConnected) setLyricsOnPhone(false); }, [carConnected]);
   const showCarPlaceholder = carShowingLyrics && !lyricsOnPhone && !tour.active;
   const showLyricsOnPhone = useCallback(() => setLyricsOnPhone(true), []);
   const liveTrack = usePlaybackStore((s) => s.currentTrack);

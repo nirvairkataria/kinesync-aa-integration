@@ -167,6 +167,13 @@ screen" card instead of drawing them too, with "Show lyrics here" to bring
 them back until the car disconnects. With the phone locked or KineSync in
 the background, the phone draws nothing anyway.
 
+When another app (Waze, say) takes the car screen, the car stops drawing and
+the phone shows the lyrics by itself. The card comes back when KineSync is on
+the car screen again. A switch to another app counts after 1.5 seconds, so a
+quick look elsewhere does not make the phone flicker. The car screen reports
+this from its lifecycle (`onStart` and `onStop` in `KineSyncCarAppService.kt`)
+as the `onCarScreenChange` event.
+
 ### Split screen
 
 Android Auto sends the same burst of drawing areas (the full screen's, then

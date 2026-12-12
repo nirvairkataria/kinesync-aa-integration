@@ -15,6 +15,8 @@ object CarLyricsState {
   /** The app side: told when a car connects or disconnects, and of the car's buttons. */
   interface AppBridge {
     fun onCarConnectionChanged(connected: Boolean)
+    /** KineSync's car screen came to the front of the car display, or another app (Waze, say) took it. */
+    fun onCarScreenChanged(showing: Boolean)
     fun onTransportCommand(command: String, positionMs: Long?)
   }
 
@@ -26,6 +28,9 @@ object CarLyricsState {
   @Volatile var artwork = ""
     private set
   @Volatile var carConnected = false
+    private set
+  /** Whether the car display shows KineSync's lyrics now (not another app in front of them). */
+  @Volatile var carShowing = false
     private set
 
   /** The car's text size, picked with its text size button: an index into TEXT_SCALES, kept between drives. */
@@ -93,8 +98,15 @@ object CarLyricsState {
   fun setCarConnected(connected: Boolean) {
     if (carConnected == connected) return
     carConnected = connected
+    if (!connected) setCarShowing(false)
     apps.forEach { it.onCarConnectionChanged(connected) }
     changed()
+  }
+
+  fun setCarShowing(showing: Boolean) {
+    if (carShowing == showing) return
+    carShowing = showing
+    apps.forEach { it.onCarScreenChanged(showing) }
   }
 
   fun sendTransport(command: String, positionMs: Long? = null) {

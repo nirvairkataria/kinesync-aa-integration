@@ -200,6 +200,27 @@ assert.match(detector, /\(AppState\.currentState !== 'background' \|\| isAndroid
 assert.match(detector, /if \(next === 'background'\) \{ if \(!isAndroidAutoConnected\(\)\) detector\.setEnabled\(false\); \}/);
 
 // The module's Android code is committed (android/ folders are ignored unless a module opts in).
+// The phone shows the lyrics while another app (Waze, say) is in front on the car:
+// shown again at once, hidden only after a moment so a quick switch does not flicker.
+{
+  let clock = 0; const due = new Map(); let nextId = 1;
+  const fake = { setTimeout: (fn, ms) => { const id = nextId++; due.set(id, [clock + ms, fn]); return id; }, clearTimeout: (id) => due.delete(id) };
+  const advance = (ms) => { clock += ms; for (const [id, [at, fn]] of [...due]) if (at <= clock) { due.delete(id); fn(); } };
+  const seen = [];
+  const car = T.carScreenTracker((showing) => seen.push(showing), fake);
+  car.update(false); advance(T.CAR_HIDDEN_DELAY_MS - 1);
+  assert.deepEqual(seen, [], 'not hidden straight away');
+  car.update(true); advance(T.CAR_HIDDEN_DELAY_MS);
+  assert.deepEqual(seen, [true], 'back before the delay: the lyrics never left the car');
+  car.update(false); advance(T.CAR_HIDDEN_DELAY_MS);
+  assert.deepEqual(seen, [true, false], 'another app stays in front: the phone shows the lyrics');
+  car.update(false); car.stop(); advance(T.CAR_HIDDEN_DELAY_MS);
+  assert.deepEqual(seen, [true, false], 'stopping cancels a pending switch');
+  const index = read('app/(tabs)/index.tsx');
+  assert.match(index, /useAndroidAutoStore\(\(s\) => s\.carConnected && s\.carShowing\)/, 'the card shows only while the car shows the lyrics');
+  assert.match(index, /if \(!carConnected\) setLyricsOnPhone\(false\)/, '"Show lyrics here" lasts until the car disconnects, not until the next app switch');
+}
+
 const { execFileSync } = await import('node:child_process');
 const tracked = execFileSync('git', ['ls-files', 'modules/kinesync-android-auto'], { cwd: root, encoding: 'utf8' });
 for (const file of ['android/consumer-rules.pro', 'android/build.gradle', 'android/src/main/AndroidManifest.xml', 'android/src/main/java/dev/kineticron/kinesync/androidauto/KineSyncCarAppService.kt',
@@ -207,4 +228,4 @@ for (const file of ['android/consumer-rules.pro', 'android/build.gradle', 'andro
   assert.ok(tracked.includes(`modules/kinesync-android-auto/${file}`), `${file} must be committed (see .gitignore)`);
 }
 
-console.log('Android Auto checks passed: lyrics with syllable ranges, projected playback, offline bridge, navigation-category car app with surface access, wiring and background detection.');
+console.log('Android Auto checks passed: lyrics with syllable ranges, projected playback, offline bridge, navigation-category car app with surface access, wiring, background detection and the phone taking the lyrics back while another app is on the car.');

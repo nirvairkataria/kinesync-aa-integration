@@ -126,3 +126,23 @@ export function installBackupTimers(
     screenTurnedOff: () => tracked.forEach(backup),
   };
 }
+
+/** How long another app must stay on the car screen before the phone shows the lyrics, so a quick switch does not flicker. */
+export const CAR_HIDDEN_DELAY_MS = 1500;
+
+/**
+ * The car screen's comings and goings, as the store's `carShowing`: shown at
+ * once, hidden only after CAR_HIDDEN_DELAY_MS. Returns the update and a cleanup.
+ */
+export function carScreenTracker(set: (showing: boolean) => void, timers: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout } = globalThis) {
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => { if (pending !== null) timers.clearTimeout(pending); pending = null; };
+  return {
+    update(showing: boolean) {
+      cancel();
+      if (showing) set(true);
+      else pending = timers.setTimeout(() => { pending = null; set(false); }, CAR_HIDDEN_DELAY_MS);
+    },
+    stop: cancel,
+  };
+}
