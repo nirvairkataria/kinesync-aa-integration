@@ -191,6 +191,8 @@ type PlaybackState = {
 };
 
 let lyricsStyleChanged = false;
+let playbackCompensationChanged = false;
+const PLAYBACK_COMPENSATION_KEY = 'kinesync_playback_compensation_ms';
 let translationSettingsChanged = false;
 let spotifyStatusBarSettingChanged = false;
 let rustDebugOverlaySettingChanged = false;
@@ -468,7 +470,18 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
     }),
   setPlaybackCompensationMs: (ms) => {
     const safe = Number.isFinite(ms) ? ms : 0;
-    set({ playbackCompensationMs: Math.max(-2000, Math.min(4000, Math.floor(safe))) });
+    const next = Math.max(-2000, Math.min(4000, Math.floor(safe)));
+    const prev = get();
+    playbackCompensationChanged = true;
+    void AsyncStorage.setItem(PLAYBACK_COMPENSATION_KEY, String(next)).catch(() => {});
+    if (next === prev.playbackCompensationMs) return;
+    // Move the lyrics now: the phone's own Spotify sources send a new position
+    // only on play, pause or seek, so waiting for the next packet could take a whole song.
+    const delta = next - prev.playbackCompensationMs;
+    set(prev.currentTrack
+      ? { playbackCompensationMs: next, anchorPositionMs: Math.max(0, prev.anchorPositionMs + delta),
+          playbackPosition: Math.max(0, prev.playbackPosition + delta) }
+      : { playbackCompensationMs: next });
   },
   setShowSpotifyStatusBar: (value) => {
     spotifyStatusBarSettingChanged = true;
@@ -542,6 +555,13 @@ void AsyncStorage.getItem('kinesync_lyrics_style').then(style => {
   // Older builds stored a renderer in the same field as the style.
   else if (style === 'native') usePlaybackStore.getState().setLyricsStyle('amll');
   else if (style === 'webview' || style === 'skia' || style === 'rust') usePlaybackStore.getState().setLyricsStyle('spicy');
+}).catch(() => {});
+
+// The lyrics timing nudge (Settings > Playback timing) is kept between launches.
+void AsyncStorage.getItem(PLAYBACK_COMPENSATION_KEY).then(value => {
+  const saved = Number(value);
+  if (value === null || playbackCompensationChanged || !Number.isFinite(saved)) return;
+  usePlaybackStore.setState({ playbackCompensationMs: Math.max(-2000, Math.min(4000, Math.floor(saved))) });
 }).catch(() => {});
 
 void AsyncStorage.getItem('kinesync_spotify_status_bar').then(value => {

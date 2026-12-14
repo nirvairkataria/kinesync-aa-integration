@@ -146,7 +146,7 @@ async function checkLyricsStylePersistence() {
     const writes = [];
     const create = initialize => {
       const set = patch => { state = { ...state, ...patch }; };
-      let state = initialize(set);
+      let state = initialize(set, () => state);
       return { getState: () => state, setState: set };
     };
     const { usePlaybackStore } = load('store/playback-store.ts', {

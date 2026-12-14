@@ -862,9 +862,13 @@ export default function BridgeSettingsScreen() {
                 </Pressable>
               </SettingSection> : null}
 
-              {playbackMode === 'desktop' ? <SettingSection title={__DEV__ ? 'Timing diagnostics' : 'Playback timing'} collapsible>
+              {/* This fork: the timing nudge works for the phone's own Spotify sources too (the store applies it to every source). */}
+              <SettingSection title={__DEV__ ? 'Timing diagnostics' : 'Playback timing'} collapsible>
                 {timingDiagnostics?.panel}
-                <Pressable
+                <Text style={styles.onboardingHint}>
+                  Lyrics behind the music? Enter how many milliseconds to move them earlier (try 200), then Apply timing. A negative number moves them later.
+                </Text>
+                {playbackMode === 'desktop' ? <Pressable
                   style={({ pressed }) => [
                     styles.secondaryButton,
                     pressed && styles.buttonPressed,
@@ -876,7 +880,7 @@ export default function BridgeSettingsScreen() {
                     Use bridge compensation hint (
                     {Math.max(0, Number(bridgeTiming.recommendedPhoneCompensationMs || 0))} ms)
                   </Text>
-                </Pressable>
+                </Pressable> : null}
                 <FieldRow
                   label="Playback Compensation"
                   value={compensationInput}
@@ -894,7 +898,7 @@ export default function BridgeSettingsScreen() {
                   <Ionicons name="speedometer" size={17} color="#FFFFFF" />
                   <Text style={styles.secondaryButtonText}>Apply timing</Text>
                 </Pressable>
-              </SettingSection> : null}
+              </SettingSection>
             </Animated.View>
 
             <View style={styles.card}>

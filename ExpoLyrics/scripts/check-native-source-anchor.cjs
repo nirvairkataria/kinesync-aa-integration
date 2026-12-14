@@ -277,6 +277,13 @@ async function main() {
     const r = runtime(); r.ingest(); r.at(3000); r.store.getState().setPlaybackCompensationMs(-1000);
     const p = r.packet(); r.ingest(p); near(r.position(), p.positionMs - 1000, 'changed user compensation applies');
   });
+  test('compensation-edit-moves-lyrics-at-once', () => {
+    // This fork: the phone's own Spotify sources send no new packet for a whole song, so the nudge applies now.
+    const r = runtime(); r.ingest(); r.at(3000); const before = r.position();
+    r.store.getState().setPlaybackCompensationMs(300);
+    near(r.position(), before + 300, 'a timing nudge moves the lyrics without waiting for the next packet');
+    const p = r.packet(); r.ingest(p); near(r.position(), p.positionMs + 300, 'and the next packet keeps it');
+  });
   test('pause-resume-and-stationary-missing-proof', () => {
     const r = runtime(); r.ingest(); r.at(1000);
     r.ingest(r.packet({ playing: false, positionMs: 10000, positionTimestampMs: epoch + 1000, sourceServerTimestampMs: epoch + 1000 }));

@@ -121,6 +121,11 @@ next merge:
   (`lyrics-packet-transition.tsx`). The car holds lrc.red lines too
   (`lib/android-auto.ts`). Before an instrumental break an lrc.red line
   stays lit 2 seconds after its last word.
+- Playback timing in Settings is shown in every mode, not only with the
+  Desktop Bridge, and is saved between launches. A change moves the lyrics at
+  once (`setPlaybackCompensationMs` in `ExpoLyrics/store/playback-store.ts`),
+  because the phone's own Spotify sources send a new position only on play,
+  pause or seek.
 - A few upstream checks were adapted to this fork's features (share screen,
   Android Auto, vault sync, the Chinese translation filter). Each change says
   why in a comment.
