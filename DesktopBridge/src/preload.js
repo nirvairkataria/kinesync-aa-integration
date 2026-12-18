@@ -105,6 +105,12 @@ contextBridge.exposeInMainWorld('bridgeLyricsView', {
     ipcRenderer.on('lyrics-view:lyrics', listener);
     return () => ipcRenderer.off('lyrics-view:lyrics', listener);
   },
+  /** This fork: the phone's translation language when it changes ({ phoneTranslationLanguage }). */
+  onSettings(callback) {
+    const listener = (_event, settings) => callback(settings);
+    ipcRenderer.on('lyrics-view:settings', listener);
+    return () => ipcRenderer.off('lyrics-view:settings', listener);
+  },
   setPinned(pinned) {
     return ipcRenderer.invoke('window:pin', Boolean(pinned));
   },

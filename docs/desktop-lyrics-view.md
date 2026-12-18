@@ -18,6 +18,13 @@ The Desktop Bridge can show the lyrics of the song playing in desktop Spotify, t
 - **Spicy** and **AMLL** switch the lyrics style.
 - **Translate** shows translations. When the lyrics have none yet it asks the bridge to translate them (English).
 - **A−** and **A+** change the text size, from 0.8× to 2.6×, in both the Spicy and AMLL styles. The main window and the pop-out share one text size: changing it in one changes the other.
+- **Options** (this fork) opens a small menu:
+  - **Translate automatically**: Off, Hindi and Urdu songs, or songs not in English. As on the phone, a matching song is translated once, two seconds after its lyrics arrive, and translations are turned on.
+  - **Translate into**: the phone's translation language (the phone tells the bridge when it connects and when the setting changes), or a language picked here. Translate and Translate automatically both use it.
+  - **Translations light up with their line**: in the Spicy style each translation brightens with its line in a quarter of a second, instead of staying dim. The AMLL style already lights it with its line.
+  - **Join syllables less than**: as in the app's Settings, syllables shorter than this join inside each word, so auto-split lrc.red words light up cleanly. Display only.
+
+  The main window and the pop-out share these options.
 - **Pin on top** keeps the bridge window above other windows.
 - **Focus** hides the sidebar so the lyrics fill the window. On Windows it also hides the title strip, the menu button and the minimize, maximize and close buttons. Move the cursor to the top edge to bring them back. The window keeps its size. Press Esc or click Focus again to leave.
 - **Pop out** opens the lyrics in their own window, so the bridge window can show its other pages. See below.

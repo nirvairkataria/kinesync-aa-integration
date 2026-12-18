@@ -140,3 +140,7 @@ next merge:
   Rust renderer's `translation_line` setting.
 - Sync Studio's "Join short syllables", with "Keep English compound words
   split" and its SCOWL word list (`ExpoLyrics/lib/sync-studio/compound-words-data.ts`).
+- The desktop lyrics view's Options menu (`DesktopBridge/src/lyrics-view/lyrics-view.js`,
+  `docs/desktop-lyrics-view.md`), the `settings:translation` bridge packet that
+  carries the phone's translation language, and "Join short syllables" in the
+  desktop Sync Studio (`DesktopBridge/src/sync-studio/advanced-panel.js`).

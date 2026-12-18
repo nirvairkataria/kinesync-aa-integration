@@ -69,6 +69,236 @@
     };
   }
 
+  // lib/active-lyric-line.ts
+  function isCensorshipBoundary(leftText, rightText) {
+    const left = String(leftText || "").trim();
+    const right = String(rightText || "").trim();
+    if (!left || !right) {
+      return false;
+    }
+    const censorRun = /^[*＊•·]+$/;
+    return censorRun.test(left) && /^[A-Za-z0-9]/.test(right) || /[A-Za-z0-9]$/.test(left) && censorRun.test(right);
+  }
+  function lyricTextWithRanges(syllables) {
+    let text = "";
+    const ranges = [];
+    (syllables || []).forEach((current, index) => {
+      const currentText = String(current?.text || "");
+      const prev = syllables[index - 1];
+      if (index > 0 && currentText) {
+        const hasWhitespaceBoundary = /\s$/.test(text) || /^\s/.test(currentText);
+        const boundaryFromWordFlag = prev?.isPartOfWord === false;
+        const boundaryFromCensorship = isCensorshipBoundary(String(prev?.text || "").trim(), currentText.trim());
+        const boundaryFromHeuristic = typeof prev?.isPartOfWord !== "boolean" && /[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(currentText);
+        if (!hasWhitespaceBoundary && (boundaryFromWordFlag || boundaryFromCensorship || boundaryFromHeuristic)) {
+          text += " ";
+        }
+      }
+      const start = text.length + (currentText.length - currentText.trimStart().length);
+      text += currentText;
+      ranges.push([start, Math.max(start, text.length - (currentText.length - currentText.trimEnd().length))]);
+    });
+    const lead = text.length - text.trimStart().length;
+    const trimmed = text.trim();
+    return {
+      text: trimmed,
+      ranges: ranges.map(([start, end]) => [
+        Math.max(0, Math.min(trimmed.length, start - lead)),
+        Math.max(0, Math.min(trimmed.length, end - lead))
+      ])
+    };
+  }
+
+  // lib/hindi-script.ts
+  var DEVANAGARI = /[ऀ-ॿ]/;
+  var LATIN = /[A-Za-z]/;
+  var KEEP = {
+    english: new Set("\u0939\u0948 \u0939\u0948\u0902 \u0925\u093E \u0925\u0940 \u0925\u0947 \u0939\u094B \u0939\u0942\u0901 \u0939\u0942\u0902 \u092E\u0948\u0902 \u092E\u0948 \u0924\u0942 \u0924\u0941\u092E \u0924\u0941\u091D\u0947 \u0924\u0941\u091D\u0915\u094B \u092E\u0941\u091D\u0947 \u092E\u0941\u091D\u0915\u094B \u092E\u0947\u0930\u093E \u092E\u0947\u0930\u0940 \u092E\u0947\u0930\u0947 \u0924\u0947\u0930\u093E \u0924\u0947\u0930\u0940 \u0924\u0947\u0930\u0947 \u0939\u092E \u0939\u092E\u0947\u0902 \u0939\u092E\u093E\u0930\u093E \u0935\u094B \u0935\u0939 \u092F\u0947 \u092F\u0939 \u0915\u093E \u0915\u0940 \u0915\u0947 \u0915\u094B \u0938\u0947 \u092E\u0947\u0902 \u092A\u0947 \u092A\u0930 \u0928\u0947 \u0928\u093E \u0928 \u0928\u0939\u0940\u0902 \u0914\u0930 \u092D\u0940 \u0924\u094B \u0939\u0940 \u091C\u094B \u0915\u094D\u092F\u093E \u0915\u0948\u0938\u0947 \u0915\u0939\u093E\u0901 \u0915\u092C \u092F\u0939\u093E\u0901 \u0935\u0939\u093E\u0901 \u0926\u093F\u0932 \u091C\u093E\u0928 \u092A\u094D\u092F\u093E\u0930 \u0907\u0936\u094D\u0915\u093C \u0907\u0936\u094D\u0915 \u0930\u093E\u0924 \u0926\u093F\u0928 \u092C\u093E\u0924 \u0938\u093E\u0925 \u0906\u091C \u0915\u0932 \u0905\u092C \u092B\u093F\u0930 \u0938\u092C \u0915\u0941\u091B \u0915\u094B\u0908 \u090F\u0915 \u0926\u094B \u0939\u093E\u0901 \u091C\u092C \u0924\u0915 \u092C\u0938 \u092F\u093E\u0930 \u0938\u094B\u0928\u093E".split(" ")),
+    // Not here: English words that are also common Hinglish spellings, which a
+    // Hinglish song means in Hindi (me = में, to = तो, the = थे, he = है,
+    // is = इस, are = अरे, do = दो, so = सो, in = इन, a = आ).
+    devanagari: new Set("i my you your we our they she it am was were be an and or but of on at for with love baby oh yeah no yes don't can just like all this that what when where why how night heart girl boy one time".split(" ")),
+    roman: /* @__PURE__ */ new Set()
+  };
+  var bare = (word) => word.toLowerCase().replace(/[^\p{L}\p{M}']/gu, "");
+  var ROMAN_HINDI = new Set("hai hain mera meri mere tera teri tere tu tum tujhe tujhko mujhe mujhko hum humein hamara dil pyaar pyar ishq nahi nahin nai kya kyun kyon kaise kahan kahaan jab tab sab kuch kuchh koi aur bhi toh ke ki ka ko se mein mai ne raat baat saath aaj phir yaar jaana jaan zindagi mohabbat sanam chal karo hoga hogi tha thi kabhi tujhse mujhse humko tumko apna apni apne yahan wahan sapna sapne ankhein aankhein hoon hun rahi raha rahe gaya gayi diya liya kar ke liye bina jaise waise mujhpe tujhpe".split(" "));
+  function looksLikeRomanHindi(lines) {
+    let latinLines = 0;
+    let hindiLines = 0;
+    for (const words of lines) {
+      if (!words.some((word) => LATIN.test(word)) || words.some((word) => DEVANAGARI.test(word))) continue;
+      latinLines++;
+      const found = new Set(words.map(bare).filter((word) => ROMAN_HINDI.has(word)));
+      if (found.size >= 2) hindiLines++;
+    }
+    return hindiLines >= 3 && hindiLines >= latinLines * 0.25;
+  }
+  var VOCABLES = new Set("oh ohh ooh oo woah whoa ah aah aa ha hey ho yeah yeh ya yo uh huh mm mmm hmm na la da".split(" "));
+  var PROMPTS = {
+    english: [
+      "Each item is one line of a Hindi or Hinglish song, given as a list of words.",
+      "Some words are English words written in Devanagari script (for example \u092C\u0947\u092C\u0940 = baby, \u0932\u0935 = love, \u0906\u0908 = I, \u092B\u093C\u094B\u0928 = phone, \u092A\u093E\u0930\u094D\u091F\u0940 = party).",
+      "Words with the vowel sign \u0949 or the letter \u0911 are almost always English words (\u0915\u0949\u0932 = call, \u092C\u0949\u0921\u0940 = body, \u0936\u0949\u091F = shot, \u0911\u0928 = on, \u0921\u0949\u0915\u094D\u091F\u0930 = doctor): convert every one of them.",
+      "Rewrite only those English words in normal English spelling with Latin letters.",
+      "Leave every Hindi, Urdu or Punjabi word exactly as it is, in Devanagari, even if it sounds like an English word.",
+      "Keep any punctuation that is attached to a word."
+    ].join(" "),
+    devanagari: [
+      "Each item is one line of a Hindi or Hinglish song, given as a list of words.",
+      "Some words are Hindi, Urdu or Punjabi words written in Latin letters (for example dil = \u0926\u093F\u0932, hai = \u0939\u0948, pyaar = \u092A\u094D\u092F\u093E\u0930, tujhe = \u0924\u0941\u091D\u0947).",
+      "Rewrite only those words in standard Hindi Devanagari spelling.",
+      "Use chandrabindu (\u0901) for a nasalized vowel, not bindu (\u0902): \u0939\u0942\u0901, \u092E\u093E\u0901, \u092F\u0939\u093E\u0901, \u0935\u0939\u093E\u0901, \u0915\u0939\u093E\u0901, \u091C\u0939\u093E\u0901, \u0906\u0901\u0916\u0947\u0902, \u0906\u0901\u0938\u0942, \u091A\u093E\u0901\u0926, \u0917\u093E\u0901\u0935, \u092A\u093E\u0901\u091A, \u0938\u093E\u0901\u0938, \u0939\u0901\u0938\u0940, \u091C\u093E\u0901 (not \u0939\u0942\u0902, \u092E\u093E\u0902, \u092F\u0939\u093E\u0902, \u0915\u0939\u093E\u0902, \u0906\u0902\u0916\u0947\u0902).",
+      "Use bindu (\u0902) only where standard spelling does: when the vowel sign goes above the letter (\u092E\u0948\u0902, \u092E\u0947\u0902, \u0939\u0948\u0902, \u0928\u0939\u0940\u0902, \u0924\u0941\u092E\u094D\u0939\u0947\u0902, \u0915\u094D\u092F\u094B\u0902) and for a nasal consonant before another consonant (\u0930\u0902\u0917, \u0905\u0902\u0926\u0930, \u0938\u0902\u0917, \u091C\u093C\u093F\u0902\u0926\u0917\u0940).",
+      "Leave every English word exactly as it is, in Latin letters, and leave words already in Devanagari unchanged.",
+      "Keep any punctuation that is attached to a word."
+    ].join(" "),
+    roman: [
+      "Each item is one line of a Hindi or Hinglish song, given as a list of words.",
+      "Write every word in Latin letters.",
+      "English words written in Devanagari get their normal English spelling (\u092C\u0947\u092C\u0940 = baby, \u0932\u0935 = love).",
+      "Hindi, Urdu or Punjabi words get the romanization Indian listeners commonly use, without diacritics (\u0926\u093F\u0932 = dil, \u0939\u0948 = hai, \u092A\u094D\u092F\u093E\u0930 = pyaar, \u092E\u0948\u0902 = main, \u0915\u094D\u092F\u093E = kya).",
+      "Words already in Latin letters stay as they are. Keep any punctuation that is attached to a word."
+    ].join(" ")
+  };
+
+  // lib/auto-translate/detect.ts
+  var ARABIC_SCRIPT = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  var LETTER = new RegExp("\\p{L}", "u");
+  var LATIN_LETTER = /[A-Za-z\u00C0-\u024F]/;
+  var ENGLISH = new Set("i you me my your we us our he she it its they them their the a an and or but if to of in on at for with from by up down out off so not no is am are was were be been do does did don't can't won't i'm you're it's that's what when where why how who this that these those all just like know love want need feel say said go got get make take come time now never ever baby night day heart way one back can will would could should gonna wanna there here 'cause cause".split(" "));
+  var MIN_WORDS = 20;
+  var ENGLISH_SHARE = 0.15;
+  var OTHER_SCRIPT_SHARE = 0.3;
+  function songLines(lyrics) {
+    return lyrics.map((line) => lyricTextWithRanges(line.syllables).text.split(/\s+/).filter(Boolean));
+  }
+  function letterShares(lines) {
+    let letters = 0, devanagari = 0, arabic = 0, latin = 0;
+    for (const words of lines) for (const word of words) for (const char of word) {
+      if (!LETTER.test(char)) continue;
+      letters++;
+      if (DEVANAGARI.test(char)) devanagari++;
+      else if (ARABIC_SCRIPT.test(char)) arabic++;
+      else if (LATIN_LETTER.test(char)) latin++;
+    }
+    const share = (count) => letters ? count / letters : 0;
+    return { letters, devanagari: share(devanagari), arabic: share(arabic), latin: share(latin) };
+  }
+  function looksHindiOrUrdu(lines) {
+    const shares = letterShares(lines);
+    return shares.devanagari >= OTHER_SCRIPT_SHARE || shares.arabic >= OTHER_SCRIPT_SHARE || looksLikeRomanHindi(lines);
+  }
+  function looksNotEnglish(lines) {
+    const shares = letterShares(lines);
+    if (!shares.letters) return false;
+    if (shares.latin < 1 - OTHER_SCRIPT_SHARE) return true;
+    if (looksLikeRomanHindi(lines)) return true;
+    const words = lines.flat().map((word) => word.toLowerCase().replace(/[^\p{L}']/gu, "")).filter(Boolean);
+    if (words.length < MIN_WORDS) return false;
+    return words.filter((word) => ENGLISH.has(word)).length / words.length < ENGLISH_SHARE;
+  }
+  function shouldAutoTranslate(lyrics, mode, targetLanguage) {
+    if (mode === "off" || !lyrics.length) return false;
+    if (lyrics.some((line) => String(line.translatedText || "").trim())) return false;
+    const lines = songLines(lyrics);
+    if ((targetLanguage === "Hindi" || targetLanguage === "Urdu") && looksHindiOrUrdu(lines)) return false;
+    if (mode === "hindi-urdu") return looksHindiOrUrdu(lines);
+    return looksNotEnglish(lines);
+  }
+
+  // lib/join-syllables/join.ts
+  var length = (syllable) => syllable.endTime - syllable.startTime;
+  function continuesWord(syllable, next) {
+    const text = String(syllable.text ?? "");
+    const nextText = String(next.text ?? "");
+    if (/\s$/.test(text) || /^\s/.test(nextText) || !text || !nextText) return false;
+    if (syllable.isPartOfWord === false) return false;
+    if (syllable.isPartOfWord === true) return true;
+    return !(/[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(nextText));
+  }
+  function merge(first, second) {
+    const joined = {
+      ...first,
+      text: `${first.text}${second.text}`,
+      startTime: Math.min(first.startTime, second.startTime),
+      endTime: Math.max(first.endTime, second.endTime)
+    };
+    if (typeof second.isPartOfWord === "boolean") joined.isPartOfWord = second.isPartOfWord;
+    else delete joined.isPartOfWord;
+    if (first.graphemes && second.graphemes) joined.graphemes = [...first.graphemes, ...second.graphemes];
+    else delete joined.graphemes;
+    return joined;
+  }
+  function joinShortPieces(pieces, thresholdMs, length2, merge2) {
+    const short = (piece) => length2(piece) < thresholdMs;
+    const out = [];
+    let runShort = false;
+    for (const piece of pieces) {
+      if (out.length && runShort && short(piece)) out[out.length - 1] = merge2(out[out.length - 1], piece);
+      else {
+        out.push(piece);
+        runShort = short(piece);
+      }
+    }
+    while (out.length > 1) {
+      let shortest = -1;
+      out.forEach((piece, index) => {
+        if (short(piece) && (shortest < 0 || length2(piece) < length2(out[shortest]))) shortest = index;
+      });
+      if (shortest < 0) break;
+      const before = shortest - 1;
+      const after = shortest + 1;
+      const partner = before < 0 ? after : after >= out.length ? before : length2(out[before]) < length2(out[after]) ? before : after;
+      const [a, b] = partner < shortest ? [partner, shortest] : [shortest, partner];
+      out.splice(a, 2, merge2(out[a], out[b]));
+    }
+    return out;
+  }
+  var joinWord = (pieces, thresholdMs) => joinShortPieces(pieces, thresholdMs, length, merge);
+  function joinShortSyllables(syllables, thresholdMs) {
+    if (!(thresholdMs > 0) || !syllables || syllables.length < 2) return syllables;
+    const out = [];
+    let word = [];
+    let changed = false;
+    const flush = () => {
+      if (!word.length) return;
+      const joined = word.length > 1 ? joinWord(word, thresholdMs) : word;
+      if (joined.length !== word.length) changed = true;
+      out.push(...joined);
+      word = [];
+    };
+    syllables.forEach((syllable, index) => {
+      word.push(syllable);
+      const next = syllables[index + 1];
+      if (!next || !continuesWord(syllable, next)) flush();
+    });
+    return changed ? out : syllables;
+  }
+  function joinShortSyllablesInLyrics(lyrics, thresholdMs) {
+    if (!(thresholdMs > 0) || !lyrics.length) return lyrics;
+    let changed = false;
+    const out = lyrics.map((line) => {
+      const syllables = joinShortSyllables(line.syllables, thresholdMs);
+      const background = line.backgroundSyllables && joinShortSyllables(line.backgroundSyllables, thresholdMs);
+      let blocksChanged = false;
+      const blocks = line.spicyBackgrounds?.map((block) => {
+        const joined = joinShortSyllables(block.syllables, thresholdMs);
+        if (joined === block.syllables) return block;
+        blocksChanged = true;
+        return { ...block, syllables: joined };
+      });
+      if (syllables === line.syllables && background === line.backgroundSyllables && !blocksChanged) return line;
+      changed = true;
+      return {
+        ...line,
+        syllables,
+        ...line.backgroundSyllables ? { backgroundSyllables: background } : {},
+        ...blocksChanged ? { spicyBackgrounds: blocks } : {}
+      };
+    });
+    return changed ? out : lyrics;
+  }
+
   // lib/lyrics-timing.ts
   function hasMeaningfulTiming(lyrics) {
     return lyrics.some((line) => {
@@ -135,6 +365,52 @@
     return nonUniformLines > 0 ? "karaoke" : "interpolated";
   }
 
+  // lib/translation-settings.ts
+  var TRANSLATION_LANGUAGES = [
+    "English",
+    "Arabic",
+    "Bengali",
+    "Chinese (Simplified)",
+    "Chinese (Traditional)",
+    "Czech",
+    "Danish",
+    "Dutch",
+    "Finnish",
+    "French",
+    "German",
+    "Greek",
+    "Hebrew",
+    "Hindi",
+    "Hungarian",
+    "Indonesian",
+    "Italian",
+    "Japanese",
+    "Korean",
+    "Malay",
+    "Norwegian",
+    "Persian",
+    "Polish",
+    "Portuguese",
+    "Romanian",
+    "Russian",
+    "Spanish",
+    "Swedish",
+    "Tamil",
+    "Telugu",
+    "Thai",
+    "Turkish",
+    "Ukrainian",
+    "Urdu",
+    "Vietnamese"
+  ];
+
   // scripts/desktop-lyrics-entry.ts
-  globalThis.KineSyncLyricsShared = { detectLyricsTimingMode, toSpicyWebLine, toAmllWebLine };
+  globalThis.KineSyncLyricsShared = {
+    detectLyricsTimingMode,
+    toSpicyWebLine,
+    toAmllWebLine,
+    joinShortSyllablesInLyrics,
+    shouldAutoTranslate,
+    TRANSLATION_LANGUAGES
+  };
 })();

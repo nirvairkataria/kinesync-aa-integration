@@ -77,6 +77,39 @@
     }
   };
 
+  // ---- This fork's lyrics options (the Options menu): one set for the main window and the pop-out ----
+
+  const OPTIONS_KEY = "kinesync.lyricsView.options";
+  const PHONE_LANGUAGE_KEY = "kinesync.lyricsView.phoneTranslationLanguage";
+  const DEFAULT_OPTIONS = { autoTranslate: "off", language: "phone", wholeLine: false, joinMs: 0 };
+  const MAX_JOIN_MS = 2000;
+  // Like the phone's "Translate automatically": wait for the lyrics to settle, then translate once per song.
+  const AUTO_TRANSLATE_SETTLE_MS = 2000;
+  const LANGUAGES = Array.isArray(shared.TRANSLATION_LANGUAGES) ? shared.TRANSLATION_LANGUAGES : ["English"];
+  const clampJoin = (value) => {
+    const ms = Math.round(Number(value));
+    return Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_JOIN_MS) : 0;
+  };
+  const readOptions = () => {
+    let stored = {};
+    try { stored = JSON.parse(localStorage.getItem(OPTIONS_KEY) || "{}") || {}; } catch { stored = {}; }
+    const options = { ...DEFAULT_OPTIONS, ...stored };
+    if (!["off", "hindi-urdu", "not-english"].includes(options.autoTranslate)) options.autoTranslate = "off";
+    if (options.language !== "phone" && !LANGUAGES.includes(options.language)) options.language = "phone";
+    options.wholeLine = options.wholeLine === true;
+    options.joinMs = clampJoin(options.joinMs);
+    return options;
+  };
+  let options = readOptions();
+  const saveOptions = () => {
+    try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(options)); } catch { /* the options still apply here */ }
+  };
+  let phoneLanguage = (() => {
+    try { return localStorage.getItem(PHONE_LANGUAGE_KEY) || ""; } catch { return ""; }
+  })();
+  /** The language translations are asked in: the phone's (as it last said), or the one picked here. */
+  const translationLanguage = () => (options.language === "phone" ? phoneLanguage || "English" : options.language);
+
   const state = {
     open: false,
     ready: false,
@@ -121,7 +154,11 @@
 
   const sendLyrics = () => {
     const packet = currentLyrics();
-    const lyrics = Array.isArray(packet?.lyrics) ? packet.lyrics : [];
+    const original = Array.isArray(packet?.lyrics) ? packet.lyrics : [];
+    // "Join syllables less than", as the phone shows it (display only). Line indices stay the same.
+    const lyrics = options.joinMs && typeof shared.joinShortSyllablesInLyrics === "function"
+      ? shared.joinShortSyllablesInLyrics(original, options.joinMs)
+      : original;
     const source = String(packet?.source || "");
     const metadata = packet?.metadata || {};
     const exact = source.toLowerCase().includes("spicy-lyrics-syllable");
@@ -145,6 +182,8 @@
     send({
       type: "options",
       showTranslatedText: prefs.translate,
+      // This fork: the Spicy style lights each translation with its line (spicy-frame.html).
+      translationWholeLine: options.wholeLine,
       tapToSeekEnabled: true,
       landscapeMode: false,
       fontScale: prefs.fontScale,
@@ -288,6 +327,7 @@
       renderTrack();
       sendLyrics();
       renderStatus();
+      scheduleAutoTranslate();
     } else if (artworkChanged) renderArtwork();
     backdrop?.setPlaying(state.open && state.playing);
     renderPlayState();
@@ -298,7 +338,36 @@
     state.lyrics = packet;
     sendLyrics();
     renderStatus();
+    scheduleAutoTranslate();
   };
+
+  // "Translate automatically", as on the phone (lib/auto-translate): once per song, in the window showing the lyrics.
+  const autoTried = new Set();
+  let autoTimer = 0;
+  const hasTranslations = (packet) => Boolean(packet?.lyrics?.some((line) => line.translatedText || line.backgroundTranslatedText));
+  const requestTranslation = () => {
+    api.command({ type: "lyrics:refresh", immediateTranslation: true, translationLanguage: translationLanguage() });
+  };
+  const autoTranslateNow = () => {
+    autoTimer = 0;
+    const packet = currentLyrics();
+    const trackId = state.trackId;
+    if (!state.open || !trackId || autoTried.has(trackId) || options.autoTranslate === "off" || typeof shared.shouldAutoTranslate !== "function") return;
+    if (!packet?.lyrics?.length || hasTranslations(packet)) return;
+    if (!shared.shouldAutoTranslate(packet.lyrics, options.autoTranslate, translationLanguage())) return;
+    autoTried.add(trackId);
+    if (!prefs.translate) {
+      prefs.translate = true;
+      savePrefs();
+      $("lv-translate").setAttribute("aria-pressed", "true");
+      sendOptions();
+    }
+    requestTranslation();
+  };
+  function scheduleAutoTranslate() {
+    clearTimeout(autoTimer);
+    autoTimer = options.autoTranslate === "off" ? 0 : setTimeout(autoTranslateNow, AUTO_TRANSLATE_SETTLE_MS);
+  }
 
   const renderTrack = () => {
     const packet = state.playback || {};
@@ -416,9 +485,7 @@
     translateButton.setAttribute("aria-pressed", String(prefs.translate));
     // Like the app's translate button: ask for translations when the lyrics have none yet.
     const translated = currentLyrics()?.lyrics?.some((line) => line.translatedText || line.backgroundTranslatedText);
-    if (prefs.translate && !translated && state.trackId) {
-      api.command({ type: "lyrics:refresh", immediateTranslation: true, translationLanguage: "English" });
-    }
+    if (prefs.translate && !translated && state.trackId) requestTranslation();
     sendOptions();
   });
 
@@ -464,6 +531,94 @@
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && prefs.focus) setFocus(false);
   });
+
+  // ---- The Options menu (this fork) ----
+
+  const optionsButton = document.createElement("button");
+  optionsButton.type = "button";
+  optionsButton.className = "lv-chip";
+  optionsButton.id = "lv-options";
+  optionsButton.textContent = "Options";
+  optionsButton.title = "Translation and syllable options";
+  optionsButton.setAttribute("aria-expanded", "false");
+  optionsButton.setAttribute("aria-controls", "lv-options-panel");
+  translateButton.insertAdjacentElement("afterend", optionsButton);
+  const panel = document.createElement("div");
+  panel.id = "lv-options-panel";
+  panel.className = "lv-options";
+  panel.hidden = true;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "Lyrics options");
+  const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  panel.innerHTML = `
+    <label class="lv-option"><span>Translate automatically</span>
+      <select id="lv-opt-auto" class="lv-select">
+        <option value="off">Off</option><option value="hindi-urdu">Hindi and Urdu songs</option><option value="not-english">Songs not in English</option>
+      </select></label>
+    <label class="lv-option"><span>Translate into</span>
+      <select id="lv-opt-language" class="lv-select"><option value="phone" id="lv-opt-language-phone"></option>
+        ${LANGUAGES.map((language) => `<option value="${escapeHtml(language)}">${escapeHtml(language)}</option>`).join("")}
+      </select></label>
+    <label class="lv-option lv-option-check"><input type="checkbox" id="lv-opt-whole-line" /><span>Translations light up with their line (Spicy)</span></label>
+    <label class="lv-option"><span>Join syllables less than</span>
+      <span class="lv-option-row"><input type="number" id="lv-opt-join" class="lv-select" min="0" max="${MAX_JOIN_MS}" step="10" placeholder="Off" /> ms</span></label>
+    <p class="lv-option-hint">Inside each word, syllables shorter than this join, so auto-split lrc.red words light up cleanly. Empty or 0 is off. Try 150.</p>`;
+  // Floats under the Options button, over the lyrics (its place is set when it opens).
+  view.appendChild(panel);
+  const autoSelect = panel.querySelector("#lv-opt-auto");
+  const languageSelect = panel.querySelector("#lv-opt-language");
+  const wholeLineBox = panel.querySelector("#lv-opt-whole-line");
+  const joinInput = panel.querySelector("#lv-opt-join");
+  const renderOptions = () => {
+    autoSelect.value = options.autoTranslate;
+    panel.querySelector("#lv-opt-language-phone").textContent = `Same as the phone (${phoneLanguage || "not known yet, English"})`;
+    languageSelect.value = options.language;
+    wholeLineBox.checked = options.wholeLine;
+    if (document.activeElement !== joinInput) joinInput.value = options.joinMs ? String(options.joinMs) : "";
+  };
+  const changeOptions = (next) => {
+    const before = options;
+    options = { ...options, ...next };
+    saveOptions();
+    renderOptions();
+    if (before.wholeLine !== options.wholeLine) sendOptions();
+    if (before.joinMs !== options.joinMs) sendLyrics();
+    if (before.autoTranslate !== options.autoTranslate || before.language !== options.language) scheduleAutoTranslate();
+  };
+  autoSelect.addEventListener("change", () => changeOptions({ autoTranslate: autoSelect.value }));
+  languageSelect.addEventListener("change", () => changeOptions({ language: languageSelect.value }));
+  wholeLineBox.addEventListener("change", () => changeOptions({ wholeLine: wholeLineBox.checked }));
+  joinInput.addEventListener("change", () => changeOptions({ joinMs: clampJoin(joinInput.value) }));
+  const showPanel = (show) => {
+    panel.hidden = !show;
+    optionsButton.setAttribute("aria-expanded", String(show));
+    optionsButton.setAttribute("aria-pressed", String(show));
+    if (!show) return;
+    renderOptions();
+    const button = optionsButton.getBoundingClientRect();
+    panel.style.top = `${Math.round(button.bottom + 8)}px`;
+    panel.style.right = `${Math.max(8, Math.round(window.innerWidth - button.right))}px`;
+  };
+  optionsButton.addEventListener("click", () => showPanel(panel.hidden));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !panel.hidden) showPanel(false);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!panel.hidden && !panel.contains(event.target) && event.target !== optionsButton) showPanel(false);
+  });
+  // Changed in the other window (the main window and the pop-out share their storage).
+  window.addEventListener("storage", (event) => {
+    if (event.key === OPTIONS_KEY) changeOptions(readOptions());
+    if (event.key === PHONE_LANGUAGE_KEY) { phoneLanguage = event.newValue || ""; renderOptions(); }
+  });
+  const applySettings = (settings) => {
+    const language = String(settings?.phoneTranslationLanguage || "");
+    if (!language || language === phoneLanguage) return;
+    phoneLanguage = language;
+    try { localStorage.setItem(PHONE_LANGUAGE_KEY, language); } catch { /* still known in this window */ }
+    renderOptions();
+  };
+  api.onSettings?.(applySettings);
 
   // ---- Showing and hiding the view ----
 
@@ -556,6 +711,7 @@
   api.onPlayback(applyPlayback);
   api.onLyrics(applyLyrics);
   void api.getCurrent().then((current) => {
+    applySettings(current);
     if (current?.playback) applyPlayback(current.playback);
     if (current?.lyrics) applyLyrics(current.lyrics);
   });

@@ -19,6 +19,8 @@ const CLIENT_TYPES = new Set([
   "playback:previous",
   "playback:seek",
   "playback:seek:guarded",
+  // This fork: the phone's translation language, for the bridge's lyrics view.
+  "settings:translation",
 ]);
 
 const DESKTOP_TYPES = new Set(["playback", "lyrics", "share:gif:result", "vault:save:result", "vault:list:result", "vault:get:result", "vault:put:result"]);
@@ -93,6 +95,11 @@ function sanitizeClientPacket(packet) {
     return { type: packet.type, requestId: packet.requestId, query: typeof packet.query === "string" ? packet.query.slice(0, 200) : "", offset: Math.max(0, Math.floor(Number(packet.offset) || 0)) };
   }
   if (packet.type === "vault:put") return sanitizeVaultPut(packet);
+  if (packet.type === "settings:translation") {
+    const language = packet.translationLanguage;
+    if (typeof language !== "string" || !language.trim() || language.length > 64) return null;
+    return { type: packet.type, translationLanguage: language.trim() };
+  }
   if (packet.type.startsWith("playback:")) {
     const safe = { type: packet.type };
     if (packet.expiresAtMs !== undefined) {
@@ -132,6 +139,7 @@ const handlers = {
   hello: () => true,
   "lyrics:refresh": (e, p) => e.emit("lyricsRefreshRequested", { preferredSource: typeof p.preferredSource === "string" ? p.preferredSource : "auto", immediateTranslation: Boolean(p.immediateTranslation), translationLanguage: typeof p.translationLanguage === "string" && p.translationLanguage.length <= 64 ? p.translationLanguage : "English" }) || true,
   "lyrics:refetch": (e) => e.emit("lyricsRefetchRequested") || true,
+  "settings:translation": (e, p) => e.emit("translationSettingsChanged", { translationLanguage: p.translationLanguage }) || true,
   "vault:save": (e, p, r) => e.emit("vaultSaveRequested", { includeTranslations: Boolean(p.includeTranslations), reply: r }) || true,
   "vault:list": (e, p, r) => e.emit("vaultListRequested", { ...p, reply: r }) || true,
   "vault:get": (e, p, r) => e.emit("vaultGetRequested", { ...p, reply: r }) || true,

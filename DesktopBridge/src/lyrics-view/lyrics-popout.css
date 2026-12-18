@@ -162,6 +162,7 @@ body.lyrics-popout {
 /* Very narrow: only the source, translation, text size and the window buttons. */
 @media (max-width: 420px) {
   .lyrics-popout .lv-segment,
+  .lyrics-popout #lv-options,
   .lyrics-popout #lv-pin {
     display: none;
   }

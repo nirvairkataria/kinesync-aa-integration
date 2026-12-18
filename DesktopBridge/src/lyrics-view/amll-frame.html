@@ -248,6 +248,10 @@ html[style*="--ks-desktop-font-scale"] [style*="--ks-font-scale"] {
     var scale = range && typeof message.fontScale === 'number' && isFinite(message.fontScale)
       ? String(Math.max(range[0], Math.min(range[1], message.fontScale))) : '';
     var resized = Boolean(scale) && desktopScale !== '' && scale !== desktopScale;
+    // This fork's "Translations light up with their line" (FRAME_STYLE).
+    if (message && message.type === 'options') {
+      document.documentElement.classList.toggle('ks-whole-line-translations', message.translationWholeLine === true);
+    }
     if (scale) {
       desktopScale = scale;
       document.documentElement.style.setProperty('--ks-desktop-font-scale', scale);

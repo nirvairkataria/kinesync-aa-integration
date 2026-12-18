@@ -218,6 +218,8 @@ app.whenReady().then(() => {
   });
   mainWindow.webContents.once("did-finish-load", () => lyricsPopout.restore());
   // The window's own lyrics view (and the pop-out) get what the phone gets (see lyricsViewTransport.js).
+  // This fork: the phone's translation language, as it last said (settings:translation).
+  let phoneTranslationLanguage = "";
   const lyricsViewTransport = createLyricsViewTransport({
     send: (channel, packet) => {
       sendToMain(channel, packet);
@@ -1500,6 +1502,8 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("lyrics-view:current", () => ({
+    // This fork: the phone's translation language, when a phone has said it.
+    phoneTranslationLanguage,
     // Snapshots carry artwork only when it changes: add the detector's current one.
     playback: latestSnapshot
       ? { ...latestSnapshot, artworkUrl: latestSnapshot.artworkUrl || detector.getStatus().artworkUrl || undefined }
@@ -1629,11 +1633,22 @@ app.whenReady().then(() => {
 
   const wireBridgeTransport = (transport) => {
     transport.on("clientCountChanged", () => pushStatus());
+    // This fork: the phone's translation language, for the lyrics view ("Translate into").
+    transport.on("translationSettingsChanged", ({ translationLanguage } = {}) => {
+      if (!translationLanguage || translationLanguage === phoneTranslationLanguage) return;
+      phoneTranslationLanguage = translationLanguage;
+      lyricsViewTransport.broadcastSettings({ phoneTranslationLanguage });
+    });
     transport.on("lyricsRefreshRequested", (request = {}) => {
       if (!latestSnapshot?.trackId) {
         return;
       }
       const immediateTranslation = Boolean(request.immediateTranslation);
+      // A phone translating says its language too (phones without settings:translation).
+      if (immediateTranslation && transport !== lyricsViewTransport && request.translationLanguage && request.translationLanguage !== phoneTranslationLanguage) {
+        phoneTranslationLanguage = request.translationLanguage;
+        lyricsViewTransport.broadcastSettings({ phoneTranslationLanguage });
+      }
       console.log(
         `[bridge-lyrics] lyricsRefreshRequested source=${String(request?.preferredSource || "auto")} immediateTranslation=${immediateTranslation} track=${String(latestSnapshot.trackId || "")}`,
       );

@@ -160,6 +160,16 @@ body {
 }
 </style>
 <style>
+/* This fork's "Translations light up with their line": the whole translation
+   brightens with its line in a quarter of a second, and dims again after,
+   instead of staying dim. The AMLL style already lights it with its line. */
+html.ks-whole-line-translations #SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .line .ks-translation {
+  transition: color 250ms cubic-bezier(0.37, 0, 0.63, 1), -webkit-text-fill-color 250ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+html.ks-whole-line-translations #SpicyLyricsPage.SpicyRenderer .LyricsContainer .LyricsContent .line.Active .ks-translation {
+  color: rgba(255, 255, 255, 0.85);
+  -webkit-text-fill-color: rgba(255, 255, 255, 0.85);
+}
 /* Text-clipped paint on the interlude line repeats its dots at their resting
    place behind the animated ones, as the app's CSS already prevents for the
    other lines. */
@@ -218,6 +228,10 @@ html[style*="--ks-desktop-font-scale"] [style*="--ks-font-scale"] {
     var scale = range && typeof message.fontScale === 'number' && isFinite(message.fontScale)
       ? String(Math.max(range[0], Math.min(range[1], message.fontScale))) : '';
     var resized = Boolean(scale) && desktopScale !== '' && scale !== desktopScale;
+    // This fork's "Translations light up with their line" (FRAME_STYLE).
+    if (message && message.type === 'options') {
+      document.documentElement.classList.toggle('ks-whole-line-translations', message.translationWholeLine === true);
+    }
     if (scale) {
       desktopScale = scale;
       document.documentElement.style.setProperty('--ks-desktop-font-scale', scale);

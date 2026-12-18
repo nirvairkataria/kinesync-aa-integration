@@ -385,3 +385,31 @@ body.lyrics-focus .lv-stage iframe {
     justify-content: flex-start;
   }
 }
+
+/* This fork: the Options menu (translation and syllable options), under its button. */
+.lv-options {
+  position: fixed;
+  z-index: 40;
+  width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 14px;
+  background: rgba(24, 24, 28, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 13px;
+}
+.lv-options[hidden] { display: none; }
+.lv-option { display: flex; flex-direction: column; gap: 6px; }
+.lv-option > span:first-child { color: rgba(255, 255, 255, 0.72); }
+.lv-option .lv-select { width: 100%; }
+.lv-option-row { display: flex; align-items: center; gap: 8px; }
+.lv-option-row .lv-select { width: 110px; }
+.lv-option-check { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+.lv-option-check > span { color: #fff; }
+.lv-option-hint { margin: 0; color: rgba(255, 255, 255, 0.55); line-height: 1.4; }

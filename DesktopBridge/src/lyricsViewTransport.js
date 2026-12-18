@@ -28,6 +28,10 @@ function createLyricsViewTransport({ send }) {
     broadcastLyrics(packet) {
       send("lyrics-view:lyrics", packet);
     },
+    /** This fork: settings the view follows (the phone's translation language). */
+    broadcastSettings(settings) {
+      send("lyrics-view:settings", settings);
+    },
     /** A command from the view. Returns false for anything it may not send. */
     receive(packet) {
       if (!packet || typeof packet !== "object" || !VIEW_COMMANDS.has(packet.type)) return false;

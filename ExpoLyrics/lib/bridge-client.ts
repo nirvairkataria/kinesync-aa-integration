@@ -189,6 +189,7 @@ class BridgeClient {
           startPlaybackClock();
           this.requestLyricsRefetch();
           this.requestArtworkRefetch();
+          this.sendTranslationSettings();
           return;
         }
         if (!this.authenticated) return;
@@ -340,6 +341,16 @@ class BridgeClient {
         }),
       );
     }
+  }
+
+  /**
+   * This fork: tell the bridge the phone's translation language, so the
+   * Desktop Bridge's lyrics view translates into it too. Bridges without this
+   * packet type ignore it.
+   */
+  sendTranslationSettings() {
+    const ws = this.getAuthenticatedSocket();
+    if (ws) ws.send(JSON.stringify({ type: "settings:translation", translationLanguage: usePlaybackStore.getState().translationLanguage }));
   }
 
   requestLyricsRefetch() {
@@ -680,3 +691,9 @@ class BridgeClient {
 }
 
 export const bridgeClient = new BridgeClient();
+
+// This fork: a new translation language reaches the bridge's lyrics view at once.
+// (Optional call: some tests load this file with a store stub that has no subscribe.)
+usePlaybackStore.subscribe?.((state, previous) => {
+  if (previous && state.translationLanguage !== previous.translationLanguage) bridgeClient.sendTranslationSettings();
+});
