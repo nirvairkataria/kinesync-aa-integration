@@ -1,8 +1,9 @@
 /**
  * "Join syllables less than": auto-syllabled syncs (often lrc.red) split words
- * into pieces too short to light up cleanly. Inside each word, a piece shorter
- * than the threshold joins its shorter neighbour, again and again, until every
- * piece is long enough or the word is whole again. A joined piece runs from the
+ * into pieces too short to light up cleanly. Inside each word, pieces next to
+ * each other that are each shorter than the threshold join into one, and a
+ * piece still too short joins its shorter neighbour, until every piece is long
+ * enough or the word is whole again. A joined piece runs from the
  * first part's start to the last part's end. Words never join each other.
  *
  * Display only: the lyrics in the store, the vault and exports keep their timing.
@@ -41,12 +42,26 @@ function merge(first: LyricSyllable, second: LyricSyllable): LyricSyllable {
   return joined;
 }
 
-function joinWord(pieces: LyricSyllable[], thresholdMs: number): LyricSyllable[] {
-  const out = [...pieces];
+/**
+ * One word's pieces with the short ones joined (shared with Sync Studio's
+ * "Join short syllables", lib/sync-studio/advanced.ts). First every run of
+ * pieces that are each under `thresholdMs` becomes one piece, so three 140 ms
+ * syllables at 150 all join. Then a piece still under it (a lone short one,
+ * or a short run that adds up to less) joins its shorter neighbour (the later
+ * one on a tie), until none is under it or one piece is left.
+ */
+export function joinShortPieces<T>(pieces: T[], thresholdMs: number, length: (piece: T) => number, merge: (first: T, second: T) => T): T[] {
+  const short = (piece: T) => length(piece) < thresholdMs;
+  const out: T[] = [];
+  let runShort = false;
+  for (const piece of pieces) {
+    if (out.length && runShort && short(piece)) out[out.length - 1] = merge(out[out.length - 1], piece);
+    else { out.push(piece); runShort = short(piece); }
+  }
   while (out.length > 1) {
     let shortest = -1;
     out.forEach((piece, index) => {
-      if (length(piece) < thresholdMs && (shortest < 0 || length(piece) < length(out[shortest]))) shortest = index;
+      if (short(piece) && (shortest < 0 || length(piece) < length(out[shortest]))) shortest = index;
     });
     if (shortest < 0) break;
     const before = shortest - 1;
@@ -59,6 +74,8 @@ function joinWord(pieces: LyricSyllable[], thresholdMs: number): LyricSyllable[]
   }
   return out;
 }
+
+const joinWord = (pieces: LyricSyllable[], thresholdMs: number) => joinShortPieces(pieces, thresholdMs, length, merge);
 
 /** The syllables with short pieces joined, or the same array when nothing changes. */
 export function joinShortSyllables(syllables: LyricSyllable[], thresholdMs: number): LyricSyllable[] {

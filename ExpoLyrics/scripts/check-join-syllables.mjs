@@ -28,6 +28,12 @@ assert.equal(J.joinShortSyllables(beautiful, 1000)[0].isPartOfWord, false, 'the 
 assert.equal(J.joinShortSyllables(beautiful, 0), beautiful, 'off: the same syllables');
 assert.equal(J.joinShortSyllables(beautiful, 30), beautiful, 'nothing below the threshold: the same syllables');
 
+// Back-to-back syllables each under the threshold all join, not just a pair.
+assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 140, true), s('b', 140, 280, true), s('c', 280, 420, false)], 150)), ['abc'], 'three 140 ms syllables at 150 all join');
+assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 100, true), s('b', 100, 200, true), s('c', 200, 300, true), s('d', 300, 400, false)], 150)), ['abcd'], 'four 100 ms syllables become one, not two of 200 ms');
+assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 140, true), s('b', 140, 280, true), s('c', 280, 420, true), s('long', 420, 800, false)], 150)), ['abc', 'long'], 'a long syllable after the short run stays its own');
+assert.deepEqual(texts(J.joinShortSyllables([s('long', 0, 400, true), s('x', 400, 450, true), s('y', 450, 500, true), s('end', 500, 1000, false)], 150)), ['longxy', 'end'], 'a run that adds up to less still joins a neighbour');
+
 const words = [s('hi ', 0, 20), s('yo', 20, 40), s('beau', 40, 60), s('ti', 60, 80)];
 assert.equal(J.joinShortSyllables(words, 500), words, 'spaces and unflagged Latin letters meeting are word ends, as the player reads them');
 assert.deepEqual(texts(J.joinShortSyllables([s('न', 0, 40), s('मस्', 40, 150), s('ते', 150, 400)], 100)), ['नमस्', 'ते'], 'unflagged Devanagari pieces are one word');
@@ -74,4 +80,34 @@ assert.match(view, /showTranslation, credits, empty, translationWholeLine\)/, 't
 const rust = fs.readFileSync(path.join(root, '../native/lyrics-renderer/src/scene.rs'), 'utf8');
 assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_line\)/, 'Rust gives the translation no word timing when whole-line is on');
 
-console.log('Syllable joining and translation lighting checks passed: short pieces join inside their word, words stay apart, backgrounds too, the car follows, and whole-line translations reach Rust.');
+// Sync Studio's "Join short syllables": the same rule, saved into the project, in the picked lines or the whole song.
+{
+  const A = await load('lib/sync-studio/advanced.ts');
+  const u = (text, start, end, joinNext) => ({ text, start, end, ...(joinNext ? { joinNext: true } : {}) });
+  const row = (id, words) => ({ id, words, start: words[0].start, end: words.at(-1).end, background: false });
+  const project = { version: 1, title: 't', artist: 'a', updatedAt: 0, lines: [
+    row('a', [u('beau', 0, 80, true), u('ti', 80, 120, true), u('ful', 120, 400), u('day', 400, 700)]),
+    row('b', [u('o', 1000, 1030, true), u('oh', 1030, 1300)]),
+    row('c', [u('un', 2000, 2020, true), u('synced', null, null)]),
+  ] };
+  const all = A.joinShortSyllablesIn(project, null, 100);
+  assert.deepEqual(all.project.lines[0].words.map((w) => w.text), ['beauti', 'ful', 'day']);
+  assert.deepEqual([all.project.lines[0].words[0].start, all.project.lines[0].words[0].end, all.project.lines[0].words[0].joinNext], [0, 120, true]);
+  assert.equal(all.project.lines[0].words[1].joinNext, undefined, 'the word still ends where it did');
+  assert.deepEqual(all.project.lines[1].words.map((w) => w.text), ['ooh']);
+  assert.equal(all.project.lines[2], project.lines[2], 'a word with an unsynced syllable is left alone');
+  assert.deepEqual([all.words, all.joins], [2, 2]);
+  const picked = A.joinShortSyllablesIn(project, [1], 100);
+  assert.equal(picked.project.lines[0], project.lines[0], 'only the picked lines');
+  assert.deepEqual(picked.project.lines[1].words.map((w) => w.text), ['ooh']);
+  const none = A.joinShortSyllablesIn(project, null, 10);
+  assert.equal(none.project, project, 'nothing short enough: the same project');
+  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, ms\)/, 'the Advanced panel offers it');
+}
+
+// The car keeps the phone's packet settings (whole-line translations) and only adds its own.
+const car = fs.readFileSync(path.join(root, 'modules/kinesync-android-auto/android/src/main/java/dev/kineticron/kinesync/androidauto/CarRustLyrics.kt'), 'utf8');
+assert.match(car, /root\.optJSONObject\("settings"\)\?\.let \{/, 'the car edits the settings in place, so translation_line reaches Rust');
+assert.doesNotMatch(car, /put\("settings"/, 'the car never replaces the settings');
+
+console.log('Syllable joining and translation lighting checks passed: short pieces join inside their word, words stay apart, backgrounds too, the Sync Studio tool, the car follows, and whole-line translations reach Rust on the phone and the car.');

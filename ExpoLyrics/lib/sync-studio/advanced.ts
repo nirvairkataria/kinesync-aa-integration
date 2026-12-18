@@ -10,6 +10,7 @@ import {
   type StudioLine, type StudioProject, type StudioWord,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, type SyllableLanguage } from '@/lib/sync-studio/syllables';
+import { joinShortPieces } from '@/lib/join-syllables/join';
 
 const round = (value: number) => Math.max(0, Math.round(value));
 const sorted = (indices: number[]) => Array.from(new Set(indices)).sort((a, b) => a - b);
@@ -311,6 +312,38 @@ export function splitSyllablesIn(project: StudioProject, indices: number[] | nul
     return result.project;
   }, project);
   return { project: out, words };
+}
+
+/**
+ * "Join short syllables": inside each word of these rows (or the whole song),
+ * a syllable shorter than `thresholdMs` joins its shorter neighbour, again and
+ * again, until every syllable is long enough or the word is whole. A joined
+ * syllable runs from the first part's start to the last part's end. Words with
+ * an unsynced syllable are left alone. The same rule as the player's "Join
+ * syllables less than" setting (lib/join-syllables/join.ts), saved this time.
+ */
+export function joinShortSyllablesIn(project: StudioProject, indices: number[] | null, thresholdMs: number) {
+  const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
+  let words = 0;
+  let joins = 0;
+  if (!(thresholdMs > 0)) return { project, words, joins };
+  const length = (unit: StudioWord) => (unit.end ?? 0) - (unit.start ?? 0);
+  const merge = (a: StudioWord, b: StudioWord): StudioWord => ({ text: a.text + b.text, start: Math.min(a.start!, b.start!), end: Math.max(a.end!, b.end!),
+    ...(b.joinNext ? { joinNext: true } : {}) });
+  const lines = project.lines.map((row, index) => {
+    if (!targets.includes(index) || !isLyric(row)) return row;
+    const units: StudioWord[] = [];
+    let changed = false;
+    for (const group of wordGroups(row)) {
+      const pieces = row.words.slice(group.from, group.to + 1);
+      const timed = pieces.every((unit) => unit.start != null && unit.end != null);
+      const joined = pieces.length > 1 && timed ? joinShortPieces(pieces, thresholdMs, length, merge) : pieces;
+      if (joined.length !== pieces.length) { changed = true; words++; joins += pieces.length - joined.length; }
+      units.push(...joined);
+    }
+    return changed ? { ...row, words: units } : row;
+  });
+  return { project: joins ? withLines(project, lines) : project, words, joins };
 }
 
 // ---------- Text ----------

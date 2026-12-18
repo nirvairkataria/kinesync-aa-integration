@@ -11,8 +11,9 @@ import {
   addBreaks, capitalizeLineStarts, checkSong, clearWordTiming, closeGaps, combineLines, deleteLines, editLyricsText, extendLastWords, extendLineEnds, findReplace, fixLastWords, INSTANT_MS, instantLastUnits, instantLastWordLines, lastWordRoom, lineStartOf, nudgeLineEdge, pushNextLine, rowEnd, joinSplitWords, splitWordsInSong,
   type SplitWordPlace,
   parseSignedTime, projectAsText, removeTrailingPunctuation, setAdLibs, shiftLines, splitLineAt, splitSyllablesIn, spreadWordsEvenly,
-  lowercaseInnerWords, resplitSplitWords, splitPositions, stretchTiming,
+  lowercaseInnerWords, resplitSplitWords, splitPositions, stretchTiming, joinShortSyllablesIn,
 } from '@/lib/sync-studio/advanced';
+import { clampJoinThreshold, joinSyllablesMs } from '@/lib/join-syllables/setting';
 import { canBeDuet, lineText, parseTimeInput, setDuet, setWordTiming, type StudioProject } from '@/lib/sync-studio/engine';
 import {
   applySuggestionAt, COMMAND_EXAMPLE_GROUPS, COMMAND_GROUPS, completeAt, previewScript, runCommand, scriptEdits, scriptLines,
@@ -189,6 +190,13 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             apply((p) => resplitSplitWords(p, places, positions).project);
             done(`“${shown.replace(/·/g, '')}” split the new way in ${plural(out.changed, 'line')}. Timing kept.`);
           }} />)}
+        {section('joinsyllables', 'git-merge-outline', 'Join short syllables', `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, inside each word, a syllable shorter than this joins its neighbour until long enough or the word is whole. Joined syllables run from the first start to the last end.`,
+          <JoinSyllablesTool onJoin={(ms) => {
+            const out = joinShortSyllablesIn(project, scope, ms);
+            if (!out.joins) { done(`No synced syllables under ${ms} ms in ${scopeLabel}.`); return; }
+            apply((p) => joinShortSyllablesIn(p, scope, ms).project);
+            done(`Joined ${plural(out.joins, 'syllable')} in ${plural(out.words, 'word')}.`);
+          }} />)}
         {section('syllables', 'cut-outline', 'Split syllables', `Guess ${syllableLanguageLabel(syllableLanguage).split(' · ')[0]} syllables in ${scopeLabel}. Words you split already stay.`,
           <View style={styles.stack}>
             <Text style={styles.hint}>Language</Text>
@@ -348,6 +356,21 @@ function BreaksTool({ onAdd }: { onAdd: (gapMs: number) => void }) {
     </View>
     {!valid ? <Text style={styles.hint}>At least 3 seconds (KineSync shows shorter gaps without a break).</Text> : null}
     <Button style={[styles.primary, !valid && styles.disabled]} disabled={!valid} onPress={() => onAdd(gap!)}><Text style={styles.primaryText}>Add breaks</Text></Button>
+  </View>;
+}
+
+function JoinSyllablesTool({ onJoin }: { onJoin: (ms: number) => void }) {
+  // Starts from the player's "Join syllables less than" (Settings, Advanced) when one is set.
+  const [text, setText] = useState(() => String(joinSyllablesMs() || 150));
+  const ms = clampJoinThreshold(text);
+  return <View style={styles.stack}>
+    <View style={styles.timeRow}>
+      <Text style={[styles.hint, styles.timeLabel]}>Syllables under</Text>
+      <TextInput style={[styles.input, styles.flex]} value={text} onChangeText={setText} keyboardType="numbers-and-punctuation"
+        accessibilityLabel="Shortest syllable, in milliseconds" />
+      <Text style={styles.hint}>ms</Text>
+    </View>
+    <Button style={[styles.primary, !ms && styles.disabled]} disabled={!ms} onPress={() => onJoin(ms)}><Text style={styles.primaryText}>Join syllables</Text></Button>
   </View>;
 }
 
