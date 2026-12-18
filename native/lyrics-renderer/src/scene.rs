@@ -1188,7 +1188,7 @@ impl TrackScene {
                     // logical Start/End alignment. AMLL keeps its logical flag.
                     let right = voice_box.geometry.right
                         ^ (settings.style == crate::typography::Style::Spicy && layout.is_rtl());
-                    let t = crate::auxiliary::Translation::prepare(
+                    let mut t = crate::auxiliary::Translation::prepare(
                         text,
                         &policy,
                         right,
@@ -1199,6 +1199,9 @@ impl TrackScene {
                         collect_diagnostics,
                         line.voice(index).filter(|_| !settings.translation_line),
                     );
+                    if settings.translation_line {
+                        t.set_whole_line();
+                    }
                     #[cfg(any(test, feature = "dev-render-metrics"))]
                     {
                         glyph_count += t.glyph_count;

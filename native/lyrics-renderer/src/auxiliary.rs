@@ -402,8 +402,14 @@ enum Ink {
         background: bool,
         words: Option<WordFill>,
         settled: Option<Box<[Scene; 2]>>,
+        /// This fork's whole-line translations (`Settings::translation_line`):
+        /// the whole line brightens at once, quickly, instead of a fill moving down.
+        whole_line: bool,
     },
 }
+
+/// How long a whole-line translation takes to brighten, from its line's start.
+const WHOLE_LINE_MS: f64 = 250.0;
 
 pub(crate) struct Translation {
     ink: Ink,
@@ -577,6 +583,7 @@ impl Translation {
                 background: p.background,
                 words,
                 settled: None,
+                whole_line: false,
             }
         } else {
             Ink::Amll {
@@ -695,6 +702,7 @@ impl Translation {
                 background,
                 words,
                 settled,
+                whole_line,
             } => {
                 let (start, end) = interval;
                 if let Some(scenes) = settled
@@ -738,6 +746,26 @@ impl Translation {
                     );
                     return;
                 }
+                if *whole_line {
+                    // Every line of the translation brightens together.
+                    let ease = bezier(
+                        ((time - start) / WHOLE_LINE_MS).clamp(0.0, 1.0),
+                        0.37,
+                        0.0,
+                        0.63,
+                        1.0,
+                    );
+                    let brush = mask(dim + (bright - dim) * ease);
+                    paint_mask(
+                        scene,
+                        transform,
+                        *bounds,
+                        brush.into(),
+                        runs,
+                        fallback.as_deref(),
+                    );
+                    return;
+                }
                 let reveal = crate::progress(time, interval.0, interval.1);
                 let gradient;
                 let brush: BrushRef<'_> = if reveal == 0.0 || height <= 0.0 {
@@ -753,6 +781,13 @@ impl Translation {
                 };
                 paint_mask(scene, transform, *bounds, brush, runs, fallback.as_deref());
             }
+        }
+    }
+
+    /// Light the whole translated line at once (this fork's "Whole line" choice).
+    pub(crate) fn set_whole_line(&mut self) {
+        if let Ink::Spicy { whole_line, .. } = &mut self.ink {
+            *whole_line = true;
         }
     }
 
@@ -1174,7 +1209,7 @@ mod tests {
         assert!((spicy_levels(1100.001, short).0 - boundary.0).abs() < 0.000001);
     }
 
-    /// This fork's "whole line" choice: no word fill, the line's own gradient instead.
+    /// This fork's "whole line" choice: no word fill, the whole line brightening at once instead.
     #[test]
     fn translation_line_setting_lights_the_whole_line() {
         let d = data();
@@ -1191,10 +1226,15 @@ mod tests {
                 TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts).unwrap();
             track.prepare(time).unwrap();
             let translation = track.cached[0].lead().translation.as_ref().unwrap();
-            let Ink::Spicy { words, .. } = &translation.ink else {
+            let Ink::Spicy {
+                words, whole_line, ..
+            } = &translation.ink
+            else {
                 panic!("expected a Spicy translation");
             };
             assert_eq!(words.is_none(), whole);
+            // Whole line: every line of the translation brightens together, quickly.
+            assert_eq!(*whole_line, whole);
         }
     }
 
