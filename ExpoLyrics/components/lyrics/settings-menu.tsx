@@ -18,6 +18,8 @@ import type { PlaybackMode } from "@/lib/playback-source";
 import type { LyricsSourcePreference } from "@/lib/lyrics-sync";
 import { usePlaybackStore, type LyricsStyle } from "@/store/playback-store";
 import { setBilingualMode, useBilingualMode, useScriptDisplayStatus, type BilingualMode } from "@/lib/script-display/setting";
+import { setAutoTranslateMode, useAutoTranslateMode } from "@/lib/auto-translate/setting";
+import type { AutoTranslateMode } from "@/lib/auto-translate/detect";
 import { setHoldLrcRedLines, useHoldLrcRedLines } from "@/lib/line-hold/setting";
 import type { BridgeTimingDiagnostics, ConnectionStatus, LyricLine } from "@/types/bridge";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -76,6 +78,12 @@ type SourceOption = {
 };
 
 /** How songs with Hindi (in Devanagari or Hinglish) are shown (lib/script-display). */
+const AUTO_TRANSLATE_OPTIONS: { id: AutoTranslateMode; label: string; icon: IoniconName }[] = [
+  { id: "off", label: "Off", icon: "close-circle-outline" },
+  { id: "hindi-urdu", label: "Hindi and Urdu", icon: "language-outline" },
+  { id: "not-english", label: "Not in English", icon: "globe-outline" },
+];
+
 const BILINGUAL_OPTIONS: { id: BilingualMode; label: string; icon: IoniconName }[] = [
   { id: "original", label: "Original", icon: "document-text-outline" },
   { id: "mixed", label: "Mixed", icon: "swap-horizontal-outline" },
@@ -499,6 +507,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   const isLandscape = width > height;
   const bilingualMode = useBilingualMode();
   const holdLrcRedLines = useHoldLrcRedLines();
+  const autoTranslate = useAutoTranslateMode();
   const bilingualStatus = useScriptDisplayStatus();
   const landscapeOverlayStyle = isLandscape
     ? {
@@ -619,6 +628,18 @@ export const SettingsMenu = memo(function SettingsMenu({
                   ))}
                 </View>
                 {bilingualMode !== "original" && bilingualStatus ? <Text style={styles.rendererDescription}>{bilingualStatus}</Text> : null}
+              </MenuSection>
+
+              <MenuSection title="Translate automatically">
+                <View style={[styles.sourceGrid, isLandscape && styles.sourceGridLandscape]}>
+                  {AUTO_TRANSLATE_OPTIONS.map((option) => (
+                    <SourceChip key={option.id} icon={option.icon} label={option.label} active={autoTranslate === option.id}
+                      onPress={() => setAutoTranslateMode(option.id)} compact={isLandscape} />
+                  ))}
+                </View>
+                <Text style={styles.rendererDescription}>
+                  Translates a song into your translation language as its lyrics load, like tapping the translate button. Needs a Gemini API key (or the Desktop Bridge).
+                </Text>
               </MenuSection>
 
               <MenuSection title="Hold lrc.red lines">

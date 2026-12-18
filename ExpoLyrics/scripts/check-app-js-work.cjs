@@ -350,6 +350,7 @@ function checkClosedMenu() {
     '@/lib/lyrics-timing': { getLyricsTimingLabel: () => 'Line' }, '@/lib/network': {}, '@/lib/bridge-settings': {}, '@/lib/bridge-client': {},
     '@/lib/script-display/setting': { useBilingualMode: () => 'original', setBilingualMode: () => {}, useScriptDisplayStatus: () => '' },
     '@/lib/line-hold/setting': { useHoldLrcRedLines: () => true, setHoldLrcRedLines: () => {} },
+    '@/lib/auto-translate/setting': { useAutoTranslateMode: () => 'off', setAutoTranslateMode: () => {} },
     './fast-lyric-loading-switch': { FastLyricLoadingSwitch: 'FastLyricLoadingSwitch' },
     '@/components/ui/motion-pressable': { MotionPressable: 'Button' },
     'expo-camera': { CameraView: 'Camera', useCameraPermissions: () => [{ granted: false }, () => {}] },

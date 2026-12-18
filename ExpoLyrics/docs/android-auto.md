@@ -17,7 +17,11 @@ shrink away before the next line.
 On the whole screen the cover, title and artist sit in the top row, left of
 the buttons, and the lyrics use the rest. In split screen they are left out,
 because the media card beside it shows them. The buttons are previous,
-play/pause, next and text size (four sizes, kept between drives).
+play/pause, next and translate. Translate works as the phone's translate
+button: it fetches a translation, or shows and hides one already there. It
+needs KineSync open on the phone. A car shows at most four buttons in that
+row, so text size (four sizes, kept between drives) sits with the buttons on
+the right side of the screen. Cars too old for those buttons go without it.
 
 Swiping scrolls the lyrics, with every line clear and evenly lit to read.
 Scrolling also picks the place in the song: when the lyrics have rested for

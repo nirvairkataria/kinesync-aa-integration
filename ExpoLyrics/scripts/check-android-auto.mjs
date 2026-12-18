@@ -221,6 +221,17 @@ assert.match(detector, /if \(next === 'background'\) \{ if \(!isAndroidAutoConne
   assert.match(index, /if \(!carConnected\) setLyricsOnPhone\(false\)/, '"Show lyrics here" lasts until the car disconnects, not until the next app switch');
 }
 
+// Translate sits beside the playback buttons (an action strip holds four), so text size moved to the map buttons.
+{
+  const service = read('modules/kinesync-android-auto/android/src/main/java/dev/kineticron/kinesync/androidauto/KineSyncCarAppService.kt');
+  assert.match(service, /button\(R\.drawable\.ic_car_translate\) \{ translate\(\) \}/, 'the car has a translate button');
+  assert.match(service, /sendTransport\("translate"\)/, 'the translate button reaches the app');
+  assert.match(service, /carAppApiLevel >= 2\) setMapActionStrip\(textSize\)/, 'text size is on the map buttons where the car supports them');
+  const auto = read('lib/android-auto.ts');
+  assert.match(auto, /event\.command === 'translate'\) \{\s*translateHandler\?\.\(\)/, 'the app handles the translate command');
+  assert.match(read('app/(tabs)/index.tsx'), /setAndroidAutoTranslateHandler\(handleTranslate\)/, 'the car button works as the phone\'s translate button');
+}
+
 const { execFileSync } = await import('node:child_process');
 const tracked = execFileSync('git', ['ls-files', 'modules/kinesync-android-auto'], { cwd: root, encoding: 'utf8' });
 for (const file of ['android/consumer-rules.pro', 'android/build.gradle', 'android/src/main/AndroidManifest.xml', 'android/src/main/java/dev/kineticron/kinesync/androidauto/KineSyncCarAppService.kt',

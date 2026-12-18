@@ -132,3 +132,5 @@ next merge:
 - Builds: `android-test-apk.yml`, `android-development-build.yml` and
   `scripts/build-android-dev.ps1` build the Rust renderer for arm64-v8a
   before Gradle, as upstream's `android-apk.yml` does.
+- Automatic translation (`ExpoLyrics/docs/auto-translate.md`) and the
+  Android Auto translate button.

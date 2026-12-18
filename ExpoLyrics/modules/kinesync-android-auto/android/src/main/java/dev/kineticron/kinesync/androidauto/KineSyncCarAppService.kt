@@ -126,13 +126,34 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
       .addAction(button(R.drawable.ic_car_previous) { transport("previous") })
       .addAction(button(if (playing) R.drawable.ic_car_pause else R.drawable.ic_car_play) { transport(if (playing) "pause" else "play") })
       .addAction(button(R.drawable.ic_car_next) { transport("next") })
+      .addAction(button(R.drawable.ic_car_translate) { translate() })
+      .build()
+    // The top row holds at most four buttons, so text size sits with the map
+    // buttons on the right (car API level 2 and up; older cars go without it).
+    val textSize = ActionStrip.Builder()
       .addAction(button(R.drawable.ic_car_text_size) { CarLyricsState.cycleTextSize(carContext) })
       .build()
     return NavigationTemplate.Builder()
       .setActionStrip(strip)
+      .apply { if (carContext.carAppApiLevel >= 2) setMapActionStrip(textSize) }
       // Listening for pan mode tells Android Auto the screen takes drags (the lyrics scroll).
       .setPanModeListener { panning -> Log.i(TAG, "Pan mode $panning") }
       .build()
+  }
+
+  /** The translate button: KineSync's phone app translates the lyrics, as its own translate button does. */
+  private fun translate() {
+    if (!CarLyricsState.appRunning) {
+      CarToast.makeText(carContext, "Open KineSync on your phone to translate", CarToast.LENGTH_LONG).show()
+      return
+    }
+    if (CarLyricsState.lyrics.lines.isEmpty()) {
+      CarToast.makeText(carContext, "No lyrics to translate yet", CarToast.LENGTH_SHORT).show()
+      return
+    }
+    CarLyricsState.sendTransport("translate")
+    CarToast.makeText(carContext, "Translating lyrics…", CarToast.LENGTH_SHORT).show()
+    Log.i(TAG, "Car button: translate")
   }
 
   /** A double-tapped line: the song jumps to its start. */

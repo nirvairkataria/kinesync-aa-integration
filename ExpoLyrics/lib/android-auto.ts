@@ -18,7 +18,7 @@ import { convertScript, onScriptAnswers, scriptDisplayNow } from '@/lib/script-d
 import { usePlaybackStore } from '@/store/playback-store';
 
 type TransportEvent = {
-  command: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seek';
+  command: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seek' | 'translate';
   positionMs?: number | null;
 };
 
@@ -102,6 +102,15 @@ export type AndroidAutoTransportHandler = {
 };
 
 let transportHandler: AndroidAutoTransportHandler | null = null;
+let translateHandler: (() => void) | null = null;
+
+/** The car's translate button: the player screen registers its own translate button's handler. */
+export function setAndroidAutoTranslateHandler(handler: () => void) {
+  translateHandler = handler;
+  return () => {
+    if (translateHandler === handler) translateHandler = null;
+  };
+}
 
 /** The player screen registers the same handlers its own controls use. */
 export function setAndroidAutoTransportHandler(handler: AndroidAutoTransportHandler) {
@@ -112,6 +121,10 @@ export function setAndroidAutoTransportHandler(handler: AndroidAutoTransportHand
 }
 
 function handleTransport(event: TransportEvent) {
+  if (event.command === 'translate') {
+    translateHandler?.();
+    return;
+  }
   const handler = transportHandler;
   if (!handler) return;
   const { isPlaying } = usePlaybackStore.getState();
