@@ -697,6 +697,7 @@ await import('./check-pairing-code.mjs');
 await import('./check-line-hold.mjs');
 await import('./check-sync-studio-session.mjs');
 await import('./check-auto-translate.mjs');
+await import('./check-join-syllables.mjs');
 
 // Tap mode: the unit Start or Commit starts next stays underlined while another is blue.
 {

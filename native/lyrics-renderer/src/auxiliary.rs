@@ -1174,6 +1174,30 @@ mod tests {
         assert!((spicy_levels(1100.001, short).0 - boundary.0).abs() < 0.000001);
     }
 
+    /// This fork's "whole line" choice: no word fill, the line's own gradient instead.
+    #[test]
+    fn translation_line_setting_lights_the_whole_line() {
+        let d = data();
+        let item = d["packets"].as_array().unwrap().first().unwrap();
+        assert_eq!(item["style"], "spicy");
+        for whole in [false, true] {
+            let p = TrackPacket::parse(&serde_json::to_vec(&item["visible"]).unwrap()).unwrap();
+            let mut settings = p.settings.clone().unwrap();
+            settings.translation_line = whole;
+            let mut fonts = fonts();
+            let lines = p.into_lines();
+            let time = lines[0].start + (lines[0].end - lines[0].start) * 0.47;
+            let mut track =
+                TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts).unwrap();
+            track.prepare(time).unwrap();
+            let translation = track.cached[0].lead().translation.as_ref().unwrap();
+            let Ink::Spicy { words, .. } = &translation.ink else {
+                panic!("expected a Spicy translation");
+            };
+            assert_eq!(words.is_none(), whole);
+        }
+    }
+
     #[test]
     fn spicy_translation_uses_same_mask_and_blur_band_in_both_frame_paths() {
         let d = data();
@@ -1509,6 +1533,7 @@ mod tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             },
             1.0,
             true,
@@ -1608,6 +1633,7 @@ mod tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let p = Policy::voice(&settings, 2.0, true, 50.0, 300.0);
         assert!((p.size - 28.0).abs() < 0.0001);
@@ -1717,6 +1743,7 @@ mod tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let fixture = data();
         let (mut track, fixture_time, _) = track(&fixture["packets"][0], true);
@@ -1951,6 +1978,7 @@ mod tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let fixture = data();
         let (track, _, _) = track(&fixture["packets"][0], true);
@@ -1990,6 +2018,7 @@ mod tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let fixture = data();
         let (track, time, _) = track(&fixture["packets"][0], true);
@@ -2055,6 +2084,7 @@ mod tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             },
             1.0,
             true,
@@ -2141,6 +2171,7 @@ mod tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let p = Policy::voice(&settings, 1.0, true, 36.0, 300.0);
         let t = Translation::prepare(
@@ -2193,6 +2224,7 @@ mod tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let p = Policy::voice(&settings, 1.0, false, 33.6, 250.0);
         let mut t = Translation::prepare(

@@ -31,6 +31,10 @@ pub struct Settings {
     /// closer together (the phone's spacing is made for a tall portrait screen).
     #[serde(default)]
     pub compact: bool,
+    /// This fork: Spicy translations light up line by line, as a whole,
+    /// instead of word by word (translated words rarely match the sung ones).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub translation_line: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -740,6 +744,7 @@ mod tests {
                     font_scale: 1.0,
                     landscape,
                     compact: false,
+                    translation_line: false,
                 };
                 let w = if landscape { 844 } else { 390 };
                 let a = s.geometry(w, 1.0, &v);
@@ -761,6 +766,7 @@ mod tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let g = s.geometry(390, 1.0, &v);
         assert!((g.text_width - (g.lane_width * 0.85 - g.font_size * 0.2)).abs() < 0.001);
@@ -781,6 +787,7 @@ mod tests {
             assert!(!phone.compact);
             let car = Settings {
                 compact: true,
+                translation_line: false,
                 ..phone.clone()
             };
             let g = car.geometry(800, 2.0, &v);

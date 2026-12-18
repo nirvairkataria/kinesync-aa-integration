@@ -1252,6 +1252,7 @@ mod ownership_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let footer = crate::credits::build(
             &crate::live::Credits {

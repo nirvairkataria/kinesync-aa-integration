@@ -134,3 +134,7 @@ next merge:
   before Gradle, as upstream's `android-apk.yml` does.
 - Automatic translation (`ExpoLyrics/docs/auto-translate.md`) and the
   Android Auto translate button.
+- Join syllables less than (`ExpoLyrics/docs/join-syllables.md`), in
+  Settings, Advanced, which now shows in every mode.
+- Translation lighting (`ExpoLyrics/docs/translation-lighting.md`), with the
+  Rust renderer's `translation_line` setting.

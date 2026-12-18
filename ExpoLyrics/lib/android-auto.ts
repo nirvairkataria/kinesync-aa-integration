@@ -13,6 +13,9 @@ import { carScreenTracker, installBackupTimers } from '@/lib/android-auto-timers
 import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
 import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
 import { holdLrcRedLinesEnabled, onHoldLrcRedLinesChange } from '@/lib/line-hold/setting';
+import { joinShortSyllablesInLyrics } from '@/lib/join-syllables/join';
+import { joinSyllablesMs, onJoinSyllablesMsChange } from '@/lib/join-syllables/setting';
+import { onTranslationWholeLineChange, translationWholeLineEnabled } from '@/lib/translation-line/setting';
 import { getBilingualMode, loadBilingualMode, onBilingualModeChange } from '@/lib/script-display/setting';
 import { convertScript, onScriptAnswers, scriptDisplayNow } from '@/lib/script-display/use-script-display';
 import { usePlaybackStore } from '@/store/playback-store';
@@ -163,7 +166,7 @@ function carRustPacket(state: ReturnType<typeof usePlaybackStore.getState>, trac
     // Not the phone's sideways layout: that puts ordinary lines on the right, as one
     // side of a duet. The car turns on its own compact layout (CarRustLyrics.kt).
     return prepareRustTrack(trackId, ++rustGeneration, state.lyrics, state.lyricsStyle === 'amll' ? 'amll' : 'spicy',
-      1, false, state.showTranslatedText);
+      1, false, state.showTranslatedText, null, null, translationWholeLineEnabled());
   } catch {
     return '';
   }
@@ -204,8 +207,9 @@ export function startAndroidAutoSync() {
     }
     const scripted = scriptDisplayNow(stored.lyrics, mode);
     publishedScript = scriptKey(scripted);
-    // "Hold lrc.red lines" (lib/line-hold), as the phone shows them.
-    const shown = holdLrcRedLinesEnabled() ? holdLinesUntilNext(scripted, stored.lyricsSource) : scripted;
+    // "Join syllables less than" (lib/join-syllables) and "Hold lrc.red lines" (lib/line-hold), as the phone shows them.
+    const joined = joinShortSyllablesInLyrics(scripted, joinSyllablesMs());
+    const shown = holdLrcRedLinesEnabled() ? holdLinesUntilNext(joined, stored.lyricsSource) : joined;
     const state = shown === stored.lyrics ? stored : { ...stored, lyrics: shown };
     const lyrics = makeAndroidAutoLyrics(state);
     // While a car is connected the car draws the lines with the Rust renderer,
@@ -249,6 +253,8 @@ export function startAndroidAutoSync() {
   });
   const transport = module.addListener('onTransportCommand', handleTransport);
   const stopHoldWatch = onHoldLrcRedLinesChange(() => publishLyrics());
+  const stopJoinWatch = onJoinSyllablesMsChange(() => publishLyrics());
+  const stopTranslationLineWatch = onTranslationWholeLineChange(() => publishLyrics());
   const stopModeWatch = onBilingualModeChange(() => { converting = null; publishLyrics(); });
   // New answers (from the phone's lyrics or the car's own request): redraw only when the car's text changes.
   const stopAnswersWatch = onScriptAnswers(() => {
@@ -264,6 +270,8 @@ export function startAndroidAutoSync() {
     carScreen.stop();
     transport.remove();
     stopHoldWatch();
+    stopJoinWatch();
+    stopTranslationLineWatch();
     stopModeWatch();
     stopAnswersWatch();
   };

@@ -1197,7 +1197,7 @@ impl TrackScene {
                         &mut layouts,
                         #[cfg(any(test, feature = "dev-render-metrics"))]
                         collect_diagnostics,
-                        line.voice(index),
+                        line.voice(index).filter(|_| !settings.translation_line),
                     );
                     #[cfg(any(test, feature = "dev-render-metrics"))]
                     {
@@ -2445,6 +2445,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let track = TrackScene::with_fonts_eager(
                 lines,
@@ -2535,6 +2536,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut full = TrackScene::with_fonts(
                 scheduling_lines(emphasized),
@@ -2671,6 +2673,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut track = TrackScene::with_fonts(
                 long_gap_lines(),
@@ -2713,6 +2716,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut lines = source(1000);
             lines[0].paint.as_mut().unwrap().translation = Some("Tall translated row ".repeat(40));
@@ -2807,6 +2811,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut track =
                 TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts).unwrap();
@@ -2910,6 +2915,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts()).unwrap();
@@ -2950,6 +2956,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts()).unwrap();
@@ -3096,6 +3103,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(source(100), 390, 640, 1.0, Some(&settings), &mut fonts)
@@ -3154,6 +3162,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let key = LayoutCache::key("test-track", &lines, &settings, 390, 640, 1.0).unwrap();
         assert_ne!(
@@ -3217,6 +3226,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut track =
                 TrackScene::with_fonts(lines.clone(), 390, 640, 1.0, Some(&settings), &mut fonts)
@@ -3262,6 +3272,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut fonts = fonts();
             let mut track =
@@ -3325,6 +3336,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut track =
                 TrackScene::with_fonts(lines.clone(), 390, 640, 1.0, Some(&settings), &mut fonts)
@@ -3377,6 +3389,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let credits = crate::live::Credits {
                 songwriters: vec!["Writer".into()],
@@ -3443,6 +3456,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let credits = crate::live::Credits {
             songwriters: vec!["A".into(), "B".into()],
@@ -3488,6 +3502,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let credits = crate::live::Credits {
             songwriters: vec!["A".into()],
@@ -3552,6 +3567,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let credits = crate::live::Credits {
             songwriters: vec!["A".into()],
@@ -3614,6 +3630,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts()).unwrap();
@@ -4096,6 +4113,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track = TrackScene::with_fonts(
             long_gap_lines(),
@@ -4152,6 +4170,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts()).unwrap();
@@ -4199,6 +4218,7 @@ mod lazy_tests {
                     font_scale: 1.0,
                     landscape: false,
                     compact: false,
+                    translation_line: false,
                 }),
                 &mut fonts(),
             )
@@ -4247,6 +4267,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts()).unwrap();
@@ -4314,6 +4335,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts()).unwrap();
@@ -4528,6 +4550,7 @@ mod lazy_tests {
                     font_scale: 1.0,
                     landscape: false,
                     compact: false,
+                    translation_line: false,
                 };
                 let mut track = TrackScene::with_fonts(
                     lines.clone(),
@@ -4602,6 +4625,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(source(200), 390, 640, 1.0, Some(&settings), &mut fonts)
@@ -4649,6 +4673,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts).unwrap();
@@ -4736,6 +4761,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut track =
                 TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts).unwrap();
@@ -4795,6 +4821,7 @@ mod lazy_tests {
                             font_scale: 1.0,
                             landscape: false,
                             compact: false,
+                            translation_line: false,
                         };
                         let mut lines = source(12);
                         for line in &mut lines {
@@ -4927,6 +4954,7 @@ mod lazy_tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut track = TrackScene::with_fonts(
                 long_gap_lines(),
@@ -5096,6 +5124,7 @@ mod lazy_tests {
             font_scale: 1.0,
             landscape: false,
             compact: false,
+            translation_line: false,
         };
         let mut track =
             TrackScene::with_fonts(lines, 390, 640, 1.0, Some(&settings), &mut fonts).unwrap();

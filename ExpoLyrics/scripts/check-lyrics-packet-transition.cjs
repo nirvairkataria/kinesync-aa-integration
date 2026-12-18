@@ -7,7 +7,7 @@ const { buildSync } = require('esbuild');
 // Run the production host with deterministic hooks and UI animation completions.
 const code = buildSync({ entryPoints: [path.resolve(__dirname, '../components/lyrics/lyrics-packet-transition.tsx')],
   bundle: true, platform: 'node', format: 'cjs', write: false, tsconfigRaw: { compilerOptions: { jsx: 'react' } },
-  external: ['react', 'react-native', 'react-native-reanimated', 'react-native-worklets', 'zustand/react/shallow', '@/store/playback-store', '@/lib/display-lyrics'],
+  external: ['react', 'react-native', 'react-native-reanimated', 'react-native-worklets', 'zustand/react/shallow', '@/store/playback-store', '@/lib/display-lyrics', '@/lib/translation-line/setting'],
 }).outputFiles[0].text;
 function harness(reduced = false, active = true, options = {}) {
   let packet = { lyrics: [], lyricsSource: '', lyricsMetadata: {}, lyricsStatusMessage: '', currentTrack: { id: 'song' } };
@@ -59,6 +59,7 @@ function harness(reduced = false, active = true, options = {}) {
     'react-native-worklets': { scheduleOnRN: (fn, ...args) => fn(...args) },
     'zustand/react/shallow': { useShallow: fn => fn }, '@/store/playback-store': { usePlaybackStore: () => packet },
     '@/lib/display-lyrics': { useDisplayLyrics: lyrics => lyrics },
+    '@/lib/translation-line/setting': { useTranslationWholeLine: () => false },
   })[name], setTimeout: (fn, ms) => { deadlines.set(++timerId, {fn, ms}); return timerId; }, clearTimeout: id => deadlines.delete(id) });
   const Wrapped = module.exports.withLyricsPacketTransition('renderer', options);
   const Live = Wrapped({}).type;

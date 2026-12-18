@@ -130,6 +130,7 @@ const imports = {
   '@/lib/landscape-wide': { useLandscapeWide: (select) => select({ wide: false }) },
   // This fork's display settings: the lyrics as they came.
   '@/lib/display-lyrics': { useDisplayLyrics: lyrics => lyrics },
+  '@/lib/translation-line/setting': { useTranslationWholeLine: () => false },
   '@/lib/lyrics-timing': timing.exports,
   '@/lib/lyrics-arrival-trace': { arrivalHandle: () => undefined },
   '@/lib/rust-frame-trace': {},

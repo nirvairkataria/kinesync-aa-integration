@@ -142,7 +142,7 @@ assert.match(read('modules/kinesync-rust-lyrics/android/src/main/java/dev/kineti
 // A size change (split screen, full screen) rebuilds Rust's buffer once the size holds.
 assert.match(kotlin('CarRustLyrics.kt'), /if \(nowMs - pendingSinceMs < RESIZE_SETTLE_MS\)/);
 // The car's layout: left aligned (not the phone's sideways duet sides), full width, rows closer together.
-assert.match(read('lib/android-auto.ts'), /\n      1, false, state\.showTranslatedText\);/);
+assert.match(read('lib/android-auto.ts'), /\n      1, false, state\.showTranslatedText, null, null, translationWholeLineEnabled\(\)\);/);
 assert.match(kotlin('CarRustLyrics.kt'), /it\.put\("compact", true\)/);
 assert.match(read('../native/lyrics-renderer/src/typography.rs'), /#\[serde\(default\)\]\s+pub compact: bool,/);
 // A still background: no turning layers, and no frames for a message screen.
@@ -159,7 +159,7 @@ assert.match(kotlin('CarLyricsSurface.kt'), /const val SETTLE_MS = 750L/);
 assert.match(kotlin('CarRustLyrics.kt'), /override fun topLine\(\) = if \(rust\.drawing\) rust\.topLine\(\) else canvasRenderer\.topLine\(\)/);
 assert.match(kotlin('CanvasLyricsRenderer.kt'), /override fun topLine\(\): Int \{/);
 // The car holds lrc.red lines as the phone does (lib/line-hold), and follows the setting.
-assert.match(read('lib/android-auto.ts'), /holdLrcRedLinesEnabled\(\) \? holdLinesUntilNext\(scripted, stored\.lyricsSource\) : scripted/);
+assert.match(read('lib/android-auto.ts'), /holdLrcRedLinesEnabled\(\) \? holdLinesUntilNext\(joined, stored\.lyricsSource\) : joined/);
 // "Bilingual songs" (Mixed / Romanized) on the car too: the answers known so far, Gemini asked for the rest, redrawn when they come.
 assert.match(read('lib/android-auto.ts'), /const scripted = scriptDisplayNow\(stored\.lyrics, mode\);/);
 assert.match(read('lib/android-auto.ts'), /void convertScript\(stored\.lyrics, mode, stored\.currentTrack\);/);

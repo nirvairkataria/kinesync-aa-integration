@@ -381,6 +381,7 @@ fn credits_switch_rejects_unrelated_rows_and_handles_empty_layouts() {
             style: Style::Amll,
             landscape: false,
             compact: false,
+            translation_line: false,
             font_scale: 1.0,
         };
         let mut next =

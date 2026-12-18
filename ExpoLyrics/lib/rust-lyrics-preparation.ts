@@ -22,7 +22,9 @@ function backgroundBlocks(line: LyricLine, style: NativeLyricsStyle) {
 
 export function prepareRustTrack(trackId: string, generation: number, lines: LyricLine[],
   style: NativeLyricsStyle, fontScale = 1, landscape = false, showTranslation = true,
-  credits: RustCredits | null = null, empty: RustEmptyState | null = null) {
+  credits: RustCredits | null = null, empty: RustEmptyState | null = null,
+  /** This fork's "Translation lighting": light each translation as one line, not word by word. */
+  translationLine = false) {
   const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : new Segmenter(undefined, { granularity: 'word' });
   const duet = lines.some(row => landscape ? !row.oppositeAligned : !!row.oppositeAligned);
   const edges = (voice: NativeVoice) => {
@@ -57,5 +59,5 @@ export function prepareRustTrack(trackId: string, generation: number, lines: Lyr
   });
   const paints = packetLines.map(line => paint(buildNativeVoice(line.syllables, line.lineStartTime, line.lineEndTime,
     style, showTranslation ? line.translatedText : undefined), !!line.oppositeAligned));
-  return buildRustTrack(trackId, generation, packetLines, { settings: { style, font_scale: fontScale, landscape }, paints, backgrounds, credits, empty });
+  return buildRustTrack(trackId, generation, packetLines, { settings: { style, font_scale: fontScale, landscape, ...(translationLine ? { translation_line: true } : {}) }, paints, backgrounds, credits, empty });
 }

@@ -1930,6 +1930,7 @@ mod tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             let mut fonts = Fonts::default();
             fonts
@@ -2537,6 +2538,7 @@ mod tests {
                 font_scale: 1.0,
                 landscape: false,
                 compact: false,
+                translation_line: false,
             };
             for hz in [60, 120] {
                 let mut layout = TrackScene::with_fonts(

@@ -74,7 +74,8 @@ assert.match(settingsSource, /Lyrics style/);
 for (const style of ['amll', 'spicy']) assert.ok(settingsSource.includes(`id: "${style}"`));
 const homeSource = read('app/(tabs)/index.tsx');
 const settingsScreen = read('app/(tabs)/explore.tsx');
-const advanced = settingsScreen.match(/playbackMode === 'mobile' \? <SettingSection title="Advanced" collapsible>([\s\S]*?)<\/SettingSection>/)?.[1];
+// This fork: Advanced shows in every mode for "Join syllables less than"; the connection settings stay phone only.
+const advanced = settingsScreen.match(/<SettingSection title="Advanced" collapsible>[\s\S]*?playbackMode === 'mobile' \? <>([\s\S]*?)<\/> : null\}\s*<\/SettingSection>/)?.[1];
 assert.ok(advanced, 'Mobile Advanced connection settings are still present');
 for (const option of ['Spotify player', 'Musixmatch User API Token', 'Gemini API Key', 'Save mobile API settings']) {
   assert.ok(advanced.includes(option), `Advanced retains the ${option} connection option`);

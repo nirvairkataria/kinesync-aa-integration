@@ -19,6 +19,7 @@ import type { LyricsSourcePreference } from "@/lib/lyrics-sync";
 import { usePlaybackStore, type LyricsStyle } from "@/store/playback-store";
 import { setBilingualMode, useBilingualMode, useScriptDisplayStatus, type BilingualMode } from "@/lib/script-display/setting";
 import { setAutoTranslateMode, useAutoTranslateMode } from "@/lib/auto-translate/setting";
+import { setTranslationWholeLine, useTranslationWholeLine } from "@/lib/translation-line/setting";
 import type { AutoTranslateMode } from "@/lib/auto-translate/detect";
 import { setHoldLrcRedLines, useHoldLrcRedLines } from "@/lib/line-hold/setting";
 import type { BridgeTimingDiagnostics, ConnectionStatus, LyricLine } from "@/types/bridge";
@@ -508,6 +509,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   const bilingualMode = useBilingualMode();
   const holdLrcRedLines = useHoldLrcRedLines();
   const autoTranslate = useAutoTranslateMode();
+  const translationWholeLine = useTranslationWholeLine();
   const bilingualStatus = useScriptDisplayStatus();
   const landscapeOverlayStyle = isLandscape
     ? {
@@ -639,6 +641,18 @@ export const SettingsMenu = memo(function SettingsMenu({
                 </View>
                 <Text style={styles.rendererDescription}>
                   Translates a song into your translation language as its lyrics load, like tapping the translate button. Needs a Gemini API key (or the Desktop Bridge).
+                </Text>
+              </MenuSection>
+
+              <MenuSection title="Translation lighting">
+                <View style={[styles.sourceGrid, isLandscape && styles.sourceGridLandscape]}>
+                  <SourceChip icon="text-outline" label="Word by word" active={!translationWholeLine}
+                    onPress={() => setTranslationWholeLine(false)} compact={isLandscape} />
+                  <SourceChip icon="reorder-two-outline" label="Whole line" active={translationWholeLine}
+                    onPress={() => setTranslationWholeLine(true)} compact={isLandscape} />
+                </View>
+                <Text style={styles.rendererDescription}>
+                  Whole line lights the translation as the line plays, since translated words rarely match the sung ones. For the Spicy style.
                 </Text>
               </MenuSection>
 

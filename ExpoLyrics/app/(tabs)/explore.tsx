@@ -45,6 +45,7 @@ import { floatingLyricsSupported, openFloatingLyricsPermission, setFloatingLyric
 import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { TranslationLanguagePicker } from '@/components/lyrics/translation-language-picker';
+import { clampJoinThreshold, setJoinSyllablesMs, useJoinSyllablesMs } from '@/lib/join-syllables/setting';
 import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 
 const settingsEntrance = FadeInDown.duration(320).reduceMotion(ReduceMotion.System);
@@ -143,6 +144,33 @@ function FieldRow({
         selectionColor={Design.accent}
         secureTextEntry={secureTextEntry}
       />
+    </View>
+  );
+}
+
+/** This fork: "Join syllables less than" (lib/join-syllables), applied with its button so typing does not redraw the lyrics. */
+function JoinSyllablesSetting() {
+  const saved = useJoinSyllablesMs();
+  const [text, setText] = useState('');
+  useEffect(() => { setText(saved ? String(saved) : ''); }, [saved]);
+  const typed = clampJoinThreshold(text);
+  return (
+    <View>
+      <FieldRow label="Join syllables less than (ms)" value={text} onChangeText={setText} placeholder="Off" keyboardType="numeric" />
+      <Text style={styles.onboardingHint}>
+        Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. Inside each word, a syllable shorter than this joins its neighbour, and the joined part runs from the first start to the last end. Try 150. Empty or 0 is off.
+      </Text>
+      <Pressable
+        style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+        accessibilityRole="button"
+        accessibilityLabel="Apply syllable joining"
+        disabled={typed === saved}
+        onPress={() => { setJoinSyllablesMs(typed); setText(typed ? String(typed) : ''); }}>
+        <Ionicons name="git-merge-outline" size={17} color="#FFFFFF" />
+        <Text style={styles.secondaryButtonText}>
+          {typed === saved ? (saved ? `Joining syllables under ${saved} ms` : 'Syllables are not joined') : typed ? `Join syllables under ${typed} ms` : 'Stop joining syllables'}
+        </Text>
+      </Pressable>
     </View>
   );
 }
@@ -825,7 +853,10 @@ export default function BridgeSettingsScreen() {
 
               {__DEV__ && RustDiagnosticsSettings ? <RustDiagnosticsSettings /> : null}
 
-              {playbackMode === 'mobile' ? <SettingSection title="Advanced" collapsible>
+              {/* This fork: "Join syllables less than" works in every mode, the API settings below only on the phone. */}
+              <SettingSection title="Advanced" collapsible>
+                <JoinSyllablesSetting />
+                {playbackMode === 'mobile' ? <>
                 {spotifySignedIn && !followSpotifyApp && <Pressable style={styles.secondaryButton} onPress={requestOpenSpotifyBrowser}>
                   <Ionicons name="musical-notes-outline" size={18} color="#FFFFFF" />
                   <Text style={styles.secondaryButtonText}>Spotify player</Text>
@@ -860,7 +891,8 @@ export default function BridgeSettingsScreen() {
                     {mobileLyricsSaved ? 'Saved mobile API settings' : 'Save mobile API settings'}
                   </Text>
                 </Pressable>
-              </SettingSection> : null}
+                </> : null}
+              </SettingSection>
 
               {/* This fork: the timing nudge works for the phone's own Spotify sources too (the store applies it to every source). */}
               <SettingSection title={__DEV__ ? 'Timing diagnostics' : 'Playback timing'} collapsible>

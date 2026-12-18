@@ -114,6 +114,7 @@ fn host_typography_effect_budget() {
                     font_scale: if landscape { 0.9 } else { 1.0 },
                     landscape,
                     compact: false,
+                    translation_line: false,
                 };
                 let mut variant = TrackScene::with_fonts(
                     vec![line.clone()],

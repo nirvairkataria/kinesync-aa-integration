@@ -15,6 +15,7 @@ import { useLandscapeWide } from '@/lib/landscape-wide';
 import { useLyricsZoom } from '@/lib/lyrics-zoom';
 import { useDisplayLyrics } from '@/lib/display-lyrics';
 import { selectTimedLyricLines, shouldHideTimedRenderer } from '@/lib/lyrics-timing';
+import { useTranslationWholeLine } from '@/lib/translation-line/setting';
 import { getStaticLineText, StaticLyricsView } from './static-lyrics-view';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -104,6 +105,8 @@ export const RustLyricsView = memo(function RustLyricsView({ active, previewPosi
   const trackId = usePlaybackStore(state => isDemo ? 'kinesync-demo' : state.currentTrack?.id ?? '');
   const style = usePlaybackStore(state => isDemo ? demoStyle : state.lyricsStyle);
   const showTranslation = usePlaybackStore(state => isDemo ? showTranslatedText ?? true : state.showTranslatedText);
+  // This fork: "Translation lighting" (lib/translation-line), not in the tour's demo.
+  const translationWholeLine = useTranslationWholeLine() && !isDemo;
   const window = useWindowDimensions();
   const landscapeScreen = window.width > window.height;
   // This fork: the wide landscape layout (lib/landscape-wide.ts) lays the
@@ -113,16 +116,16 @@ export const RustLyricsView = memo(function RustLyricsView({ active, previewPosi
   // This fork: the size picked by pinching the lyrics (LyricsPinchZoom), not in the tour's demo.
   const zoom = useLyricsZoom();
   const fontScale = ((isDemo ? demoFontScale : undefined) ?? (landscapeScreen ? LANDSCAPE_FONT_SCALE : 1)) * (isDemo ? 1 : zoom);
-  const revision = useMemo(() => ({ generation: generation(), lyrics, trackId, style, fontScale, landscape, showTranslation, credits, empty }), [lyrics, trackId, style, fontScale, landscape, showTranslation, credits, empty]);
+  const revision = useMemo(() => ({ generation: generation(), lyrics, trackId, style, fontScale, landscape, showTranslation, translationWholeLine, credits, empty }), [lyrics, trackId, style, fontScale, landscape, showTranslation, translationWholeLine, credits, empty]);
   const payload = useMemo(() => {
     if (showStaticLyrics) return { json: '', error: '' };
     try {
-      const prepare = () => prepareRustTrack(trackId, revision.generation, lyrics, style === 'amll' ? 'amll' : 'spicy', fontScale, landscape, showTranslation, credits, empty);
+      const prepare = () => prepareRustTrack(trackId, revision.generation, lyrics, style === 'amll' ? 'amll' : 'spicy', fontScale, landscape, showTranslation, credits, empty, translationWholeLine);
       const json = __DEV__ && arrival && arrivalTrace ? arrivalTrace.arrivalSpan(arrival, revision.generation, 'rust-packet-prepared', prepare) : prepare();
       return { json, error: '' };
     }
     catch (error) { return { json: '', error: String(error) }; }
-  }, [arrival, lyrics, trackId, revision.generation, style, fontScale, landscape, showTranslation, credits, empty, showStaticLyrics]);
+  }, [arrival, lyrics, trackId, revision.generation, style, fontScale, landscape, showTranslation, credits, empty, showStaticLyrics, translationWholeLine]);
   const native = useRef<NativeRef | null>(null);
   const mounted = useRef(true);
   const sequence = useRef(0);
