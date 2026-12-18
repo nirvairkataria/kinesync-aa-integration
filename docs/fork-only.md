@@ -138,3 +138,5 @@ next merge:
   Settings, Advanced, which now shows in every mode.
 - Translation lighting (`ExpoLyrics/docs/translation-lighting.md`), with the
   Rust renderer's `translation_line` setting.
+- Sync Studio's "Join short syllables", with "Keep English compound words
+  split" and its SCOWL word list (`ExpoLyrics/lib/sync-studio/compound-words-data.ts`).

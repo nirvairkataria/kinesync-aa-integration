@@ -102,7 +102,28 @@ assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_l
   assert.deepEqual(picked.project.lines[1].words.map((w) => w.text), ['ooh']);
   const none = A.joinShortSyllablesIn(project, null, 10);
   assert.equal(none.project, project, 'nothing short enough: the same project');
-  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, ms\)/, 'the Advanced panel offers it');
+  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, ms, /, 'the Advanced panel offers it');
+}
+
+// "Keep English compound words split": a split between two English words stays; each side joins on its own.
+{
+  const C = await load('lib/sync-studio/compound-words.ts');
+  for (const [a, b] of [['some', 'thing'], ['flat', 'line'], ['heart', 'break'], ['no', 'thing'], ['to', 'night'], ['in', 'side'], ['my', 'self'],
+    ['up', 'stairs'], ['in', 'to'], ['night', 'mare'], ['sun', 'shine'], ['every', 'thing'], ['Some', 'one’s'], ['self-', 'destruction']]) {
+    assert.ok(C.isCompoundSplit(a, b), `${a}·${b} is a compound split`);
+  }
+  for (const [a, b] of [['beau', 'tiful'], ['hel', 'lo'], ['mo', 'ney'], ['to', 'gether'], ['som', 'ething'], ['someth', 'ing'], ['बे', 'वफ़ा'], ['ca', 'fé']]) {
+    assert.ok(!C.isCompoundSplit(a, b), `${a}·${b} is not a compound split`);
+  }
+  const A = await load('lib/sync-studio/advanced.ts');
+  const u = (text, start, end, joinNext) => ({ text, start, end, ...(joinNext ? { joinNext: true } : {}) });
+  const project = { version: 1, title: 't', artist: 'a', updatedAt: 0, lines: [{ id: 'a', background: false, start: 0, end: 1000, words: [
+    u('some', 0, 90, true), u('th', 90, 130, true), u('ing', 130, 400), u('flat', 400, 500, true), u('line', 500, 600), u('beau', 600, 700, true), u('ti', 700, 750, true), u('ful', 750, 1000)] }] };
+  const kept = A.joinShortSyllablesIn(project, null, 150, { keepCompounds: true }).project.lines[0].words.map((w) => w.text);
+  assert.deepEqual(kept, ['some', 'thing', 'flat', 'line', 'beauti', 'ful'], 'compound halves stay apart (even when short), the rest joins as usual');
+  const all = A.joinShortSyllablesIn(project, null, 150).project.lines[0].words.map((w) => w.text);
+  assert.deepEqual(all, ['something', 'flatline', 'beauti', 'ful'], 'without the box, compounds join like any word');
+  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, ms, \{ keepCompounds \}\)/);
 }
 
 // The car keeps the phone's packet settings (whole-line translations) and only adds its own.
@@ -110,4 +131,4 @@ const car = fs.readFileSync(path.join(root, 'modules/kinesync-android-auto/andro
 assert.match(car, /root\.optJSONObject\("settings"\)\?\.let \{/, 'the car edits the settings in place, so translation_line reaches Rust');
 assert.doesNotMatch(car, /put\("settings"/, 'the car never replaces the settings');
 
-console.log('Syllable joining and translation lighting checks passed: short pieces join inside their word, words stay apart, backgrounds too, the Sync Studio tool, the car follows, and whole-line translations reach Rust on the phone and the car.');
+console.log('Syllable joining and translation lighting checks passed: short pieces join inside their word, words stay apart, backgrounds too, the Sync Studio tool with compound words kept, the car follows, and whole-line translations reach Rust on the phone and the car.');

@@ -11,6 +11,7 @@ import {
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, type SyllableLanguage } from '@/lib/sync-studio/syllables';
 import { joinShortPieces } from '@/lib/join-syllables/join';
+import { isCompoundSplit } from '@/lib/sync-studio/compound-words';
 
 const round = (value: number) => Math.max(0, Math.round(value));
 const sorted = (indices: number[]) => Array.from(new Set(indices)).sort((a, b) => a - b);
@@ -321,8 +322,12 @@ export function splitSyllablesIn(project: StudioProject, indices: number[] | nul
  * syllable runs from the first part's start to the last part's end. Words with
  * an unsynced syllable are left alone. The same rule as the player's "Join
  * syllables less than" setting (lib/join-syllables/join.ts), saved this time.
+ * With `keepCompounds`, a split between two English words (some·thing,
+ * flat·line, lib/sync-studio/compound-words.ts) stays: each side is joined on
+ * its own, never across it.
  */
-export function joinShortSyllablesIn(project: StudioProject, indices: number[] | null, thresholdMs: number) {
+export function joinShortSyllablesIn(project: StudioProject, indices: number[] | null, thresholdMs: number,
+  { keepCompounds = false }: { keepCompounds?: boolean } = {}) {
   const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
   let words = 0;
   let joins = 0;
@@ -337,13 +342,30 @@ export function joinShortSyllablesIn(project: StudioProject, indices: number[] |
     for (const group of wordGroups(row)) {
       const pieces = row.words.slice(group.from, group.to + 1);
       const timed = pieces.every((unit) => unit.start != null && unit.end != null);
-      const joined = pieces.length > 1 && timed ? joinShortPieces(pieces, thresholdMs, length, merge) : pieces;
+      const joined = pieces.length > 1 && timed
+        ? compoundParts(pieces, keepCompounds).flatMap((part) => joinShortPieces(part, thresholdMs, length, merge))
+        : pieces;
       if (joined.length !== pieces.length) { changed = true; words++; joins += pieces.length - joined.length; }
       units.push(...joined);
     }
     return changed ? { ...row, words: units } : row;
   });
   return { project: joins ? withLines(project, lines) : project, words, joins };
+}
+
+/** A word's syllables cut at its compound splits (all one part without `keepCompounds`). */
+function compoundParts(pieces: StudioWord[], keepCompounds: boolean): StudioWord[][] {
+  if (!keepCompounds) return [pieces];
+  const parts: StudioWord[][] = [[]];
+  pieces.forEach((piece, i) => {
+    parts[parts.length - 1].push(piece);
+    if (i < pieces.length - 1) {
+      const before = pieces.slice(0, i + 1).map((unit) => unit.text).join('');
+      const after = pieces.slice(i + 1).map((unit) => unit.text).join('');
+      if (isCompoundSplit(before, after)) parts.push([]);
+    }
+  });
+  return parts;
 }
 
 // ---------- Text ----------

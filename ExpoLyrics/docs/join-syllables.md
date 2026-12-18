@@ -30,6 +30,19 @@ joined syllables are saved and exported, and Undo takes them back. It starts
 from the threshold set in Settings (150 when none is set). Words with an
 unsynced syllable are left alone.
 
+"Keep English compound words split" (on by default) keeps a split that falls
+between two English words, such as some·thing, flat·line or heart·break, even
+when a side is shorter than the threshold. Each side is still joined on its
+own, so some·th·ing becomes some·thing. A split counts when the letters before
+it and after it (within the word) are both common English words: a SCOWL word
+list (`lib/sync-studio/compound-words-data.ts`, built by
+`scripts/build-compound-words.cjs`) for three letters or more, plus no, to,
+in, up, my and by first and to, on and up last (no·thing, to·night, in·side,
+in·to, up·on). A split after a hyphen always stays. It errs one way only:
+some ordinary words are two English words too (car·pet, sea·son, but·ton), so
+their split stays as well, while a compound of two common words is never
+joined. Other scripts are never treated as compounds.
+
 ## Files
 
 - `lib/join-syllables/join.ts` joins the pieces (`joinShortPieces` is shared

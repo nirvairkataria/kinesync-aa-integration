@@ -191,10 +191,10 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             done(`“${shown.replace(/·/g, '')}” split the new way in ${plural(out.changed, 'line')}. Timing kept.`);
           }} />)}
         {section('joinsyllables', 'git-merge-outline', 'Join short syllables', `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, inside each word, a syllable shorter than this joins its neighbour until long enough or the word is whole. Joined syllables run from the first start to the last end.`,
-          <JoinSyllablesTool onJoin={(ms) => {
-            const out = joinShortSyllablesIn(project, scope, ms);
-            if (!out.joins) { done(`No synced syllables under ${ms} ms in ${scopeLabel}.`); return; }
-            apply((p) => joinShortSyllablesIn(p, scope, ms).project);
+          <JoinSyllablesTool onJoin={(ms, keepCompounds) => {
+            const out = joinShortSyllablesIn(project, scope, ms, { keepCompounds });
+            if (!out.joins) { done(`No synced syllables under ${ms} ms to join in ${scopeLabel}.`); return; }
+            apply((p) => joinShortSyllablesIn(p, scope, ms, { keepCompounds }).project);
             done(`Joined ${plural(out.joins, 'syllable')} in ${plural(out.words, 'word')}.`);
           }} />)}
         {section('syllables', 'cut-outline', 'Split syllables', `Guess ${syllableLanguageLabel(syllableLanguage).split(' · ')[0]} syllables in ${scopeLabel}. Words you split already stay.`,
@@ -359,9 +359,10 @@ function BreaksTool({ onAdd }: { onAdd: (gapMs: number) => void }) {
   </View>;
 }
 
-function JoinSyllablesTool({ onJoin }: { onJoin: (ms: number) => void }) {
+function JoinSyllablesTool({ onJoin }: { onJoin: (ms: number, keepCompounds: boolean) => void }) {
   // Starts from the player's "Join syllables less than" (Settings, Advanced) when one is set.
   const [text, setText] = useState(() => String(joinSyllablesMs() || 150));
+  const [keepCompounds, setKeepCompounds] = useState(true);
   const ms = clampJoinThreshold(text);
   return <View style={styles.stack}>
     <View style={styles.timeRow}>
@@ -370,7 +371,12 @@ function JoinSyllablesTool({ onJoin }: { onJoin: (ms: number) => void }) {
         accessibilityLabel="Shortest syllable, in milliseconds" />
       <Text style={styles.hint}>ms</Text>
     </View>
-    <Button style={[styles.primary, !ms && styles.disabled]} disabled={!ms} onPress={() => onJoin(ms)}><Text style={styles.primaryText}>Join syllables</Text></Button>
+    <Button style={styles.secondary} onPress={() => setKeepCompounds((on) => !on)} accessibilityRole="checkbox" accessibilityState={{ checked: keepCompounds }}>
+      <Ionicons name={keepCompounds ? 'checkbox' : 'square-outline'} size={18} color={keepCompounds ? Design.accent : Design.text} />
+      <Text style={[styles.buttonText, styles.flex]}>Keep English compound words split (some·thing, flat·line)</Text>
+    </Button>
+    {keepCompounds ? <Text style={styles.hint}>A split between two English words stays, and each side is joined on its own. A few ordinary words made of two words (car·pet, sea·son) keep their split too.</Text> : null}
+    <Button style={[styles.primary, !ms && styles.disabled]} disabled={!ms} onPress={() => onJoin(ms, keepCompounds)}><Text style={styles.primaryText}>Join syllables</Text></Button>
   </View>;
 }
 
