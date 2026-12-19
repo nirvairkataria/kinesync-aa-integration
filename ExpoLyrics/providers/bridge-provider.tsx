@@ -14,6 +14,8 @@ import {
 import { Onboarding } from '@/components/onboarding/onboarding-screen';
 import { startLiveActivitySync } from '@/lib/live-activity';
 import { startAndroidAutoSync } from '@/lib/android-auto';
+import { startAutoTranslate } from '@/lib/auto-translate/watch';
+import { requestImmediateTranslationForCurrentSource } from '@/lib/lyrics-sync';
 import { LaunchTransition } from '@/components/ui/launch-transition';
 import { usePlayerTourStore } from '@/store/player-tour-store';
 import { router, usePathname } from 'expo-router';
@@ -100,6 +102,12 @@ export function BridgeProvider({ children }: PropsWithChildren) {
   useEffect(startLiveActivitySync, []);
   // The Android Auto car screen follows the same store (lib/android-auto.ts).
   useEffect(startAndroidAutoSync, []);
+  // "Translate automatically" (lyrics menu): here rather than on the player screen, so it
+  // also runs while only the car shows the lyrics (the phone app in the background).
+  useEffect(() => startAutoTranslate({
+    translate: () => void requestImmediateTranslationForCurrentSource(),
+    blocked: () => usePlayerTourStore.getState().active,
+  }), []);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
 

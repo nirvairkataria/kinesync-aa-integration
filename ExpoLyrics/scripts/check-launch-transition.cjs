@@ -608,6 +608,8 @@ async function checkSetupReadiness() {
       '@/components/onboarding/onboarding-screen': { Onboarding: 'Onboarding' },
       '@/lib/live-activity': { startLiveActivitySync() {} },
       '@/lib/android-auto': { startAndroidAutoSync: () => () => {} },
+      '@/lib/auto-translate/watch': { startAutoTranslate: () => () => {} },
+      '@/lib/lyrics-sync': { requestImmediateTranslationForCurrentSource: () => {} },
       '@/components/ui/launch-transition': { LaunchTransition: 'LaunchTransition' },
       '@/store/player-tour-store': { usePlayerTourStore: { setState() {}, getState: () => ({ requestStart: () => tourStarts++ }) } },
       'expo-router': { usePathname: () => '/' },

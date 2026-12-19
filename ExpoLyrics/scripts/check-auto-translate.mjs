@@ -90,8 +90,12 @@ store.setState({ lyricsMetadata: { translation: { isLoading: true } }, lyrics: [
 assert.equal(asked, 1, 'not while a translation is already loading');
 store.setState({ lyricsMetadata: {}, lyrics: [...korean] }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
 assert.equal(asked, 2, 'then the Korean song is translated');
+store.setState({ currentTrack: { id: 'e' }, lyricsMetadata: { translation: { isLoading: true } }, lyrics: spanish }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
+assert.equal(asked, 2, 'waits while another translation loads');
+store.setState({ lyricsMetadata: {} }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
+assert.equal(asked, 3, 'and tries once it finishes, even with the lyrics unchanged');
 stop();
 store.setState({ currentTrack: { id: 'd' }, lyrics: devanagari }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 2, 'stopped');
+assert.equal(asked, 3, 'stopped');
 
 console.log('Auto-translate checks passed: Hindi, Urdu and Hinglish, other languages, English left alone, already translated, once per song after the lyrics settle.');

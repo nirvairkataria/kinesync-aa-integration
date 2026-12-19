@@ -41,6 +41,8 @@ export function startAutoTranslate({ translate, blocked = () => false, timers = 
 
   const unsubscribeStore = usePlaybackStore.subscribe((next, previous) => {
     if (next.lyrics !== previous.lyrics || next.currentTrack?.id !== previous.currentTrack?.id) schedule();
+    // A translation that was loading has finished (or failed) without new lyrics: look again.
+    else if (previous.lyricsMetadata?.translation?.isLoading && !next.lyricsMetadata?.translation?.isLoading) schedule();
   });
   const unsubscribeMode = onAutoTranslateModeChange(schedule);
   autoTranslateMode(); // start loading the saved setting now, not at the first song

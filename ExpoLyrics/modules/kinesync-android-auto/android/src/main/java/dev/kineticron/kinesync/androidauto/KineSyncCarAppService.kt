@@ -130,8 +130,12 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
       .build()
     // The top row holds at most four buttons, so text size sits with the map
     // buttons on the right (car API level 2 and up; older cars go without it).
+    // The pan button: dragging the lyrics can put Android Auto in pan mode, which
+    // hides the buttons, and a tap does not always end it. With the pan button
+    // there the car shows its own button to leave pan mode (and the buttons return).
     val textSize = ActionStrip.Builder()
       .addAction(button(R.drawable.ic_car_text_size) { CarLyricsState.cycleTextSize(carContext) })
+      .addAction(Action.PAN)
       .build()
     return NavigationTemplate.Builder()
       .setActionStrip(strip)

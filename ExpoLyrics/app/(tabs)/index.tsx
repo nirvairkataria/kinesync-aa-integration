@@ -1,5 +1,4 @@
 import { setAndroidAutoTranslateHandler, setAndroidAutoTransportHandler, useAndroidAutoStore } from "@/lib/android-auto";
-import { startAutoTranslate } from "@/lib/auto-translate/watch";
 import MaskedView from "@react-native-masked-view/masked-view";
 import { controlsAppIsForeground, controlsShowEdge } from '@/lib/controls-motion';
 import { RustLyricsView } from "@/components/lyrics/rust/rust-lyrics-view";
@@ -1277,11 +1276,6 @@ export default function HomeScreen() {
   }, []);
   // The car screen's translate button does what this screen's does.
   useEffect(() => setAndroidAutoTranslateHandler(handleTranslate), [handleTranslate]);
-  // "Translate automatically" (lyrics menu): songs in the languages it covers, once their lyrics settle.
-  useEffect(() => startAutoTranslate({
-    translate: () => void requestImmediateTranslationForCurrentSource(),
-    blocked: () => usePlayerTourStore.getState().active,
-  }), []);
   const handleOpenMenu = useCallback(() => {
     if (usePlayerTourStore.getState().active) {
       Alert.alert('Player menu', 'When you’re listening, this menu lets you change lyrics style, refresh lyrics, and open more player options.');

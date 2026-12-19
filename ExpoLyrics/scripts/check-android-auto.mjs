@@ -194,6 +194,7 @@ assert.match(read('modules/kinesync-android-auto/android/consumer-rules.pro'), /
 // Wiring: the store goes to the car, the car's buttons to the player's own handlers, and detection runs in the background while a car is connected.
 assert.match(read('lib/android-auto.ts'), /if \(next === artwork\) return;/, 'the cover goes over only when it changes');
 assert.match(read('providers/bridge-provider.tsx'), /useEffect\(startAndroidAutoSync, \[\]\);/);
+assert.match(read('providers/bridge-provider.tsx'), /useEffect\(\(\) => startAutoTranslate\(/, 'auto-translate runs app-wide, also with only the car showing the lyrics');
 assert.match(read('app/(tabs)/index.tsx'), /setAndroidAutoTransportHandler\(\{\s+togglePlayPause: handlePlaybackPlayPause,/);
 const detector = read('components/lyrics/spotify-native-detector.tsx');
 assert.match(detector, /\(AppState\.currentState !== 'background' \|\| isAndroidAutoConnected\(\)\)/);
@@ -227,6 +228,7 @@ assert.match(detector, /if \(next === 'background'\) \{ if \(!isAndroidAutoConne
   assert.match(service, /button\(R\.drawable\.ic_car_translate\) \{ translate\(\) \}/, 'the car has a translate button');
   assert.match(service, /sendTransport\("translate"\)/, 'the translate button reaches the app');
   assert.match(service, /carAppApiLevel >= 2\) setMapActionStrip\(textSize\)/, 'text size is on the map buttons where the car supports them');
+  assert.match(service, /addAction\(Action\.PAN\)/, 'the pan button lets the driver leave pan mode, which hides the buttons');
   const auto = read('lib/android-auto.ts');
   assert.match(auto, /event\.command === 'translate'\) \{\s*translateHandler\?\.\(\)/, 'the app handles the translate command');
   assert.match(read('app/(tabs)/index.tsx'), /setAndroidAutoTranslateHandler\(handleTranslate\)/, 'the car button works as the phone\'s translate button');
