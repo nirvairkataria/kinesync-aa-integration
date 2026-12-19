@@ -82,29 +82,40 @@ export function looksLikeRomanHindi(lines: string[][]) {
 /** Sounds sung in any language, which say nothing about how English is written. */
 const VOCABLES = new Set('oh ohh ooh oo woah whoa ah aah aa ha hey ho yeah yeh ya yo uh huh mm mmm hmm na la da'.split(' '));
 
-/** How many English words in Latin letters a Devanagari song needs to count as already Mixed. */
-export const ALREADY_MIXED = { minWords: 4, minShare: 0.05 };
+/** How many English words in Latin letters the Devanagari lines of a song need for it to count as already Mixed. */
+export const ALREADY_MIXED = { minWords: 4, minLines: 2, minShare: 0.05 };
 
 /**
- * Whether a song in Devanagari is already written the Mixed way: its English
- * words are in English letters. It needs at least ALREADY_MIXED.minWords
+ * Whether a song in Devanagari is already written the Mixed way: English words
+ * in English letters inside its Hindi lines (तू मेरी baby है). Only lines that
+ * are mostly Devanagari count: whole English lines say nothing about how the
+ * English inside the Hindi lines is written, so a song whose Hindi lines spell
+ * their English in Devanagari (बेबी, आई लव यू) next to full English lines is
+ * still converted. Those Hindi lines need at least ALREADY_MIXED.minWords
  * English words in Latin letters (not sung sounds like "oh" or "yeah", and not
- * romanized Hindi) making up ALREADY_MIXED.minShare of the song's words, and
- * fewer English-sounding Devanagari words (with ॉ or ऑ, like कॉल) than those,
- * since many of them mean the English was mostly written in Devanagari.
+ * romanized Hindi), in at least ALREADY_MIXED.minLines lines, making up
+ * ALREADY_MIXED.minShare of their words, and fewer English-sounding Devanagari
+ * words (with ॉ or ऑ, like कॉल) than those, since many of them mean the
+ * English was mostly written in Devanagari.
  */
 export function looksAlreadyMixed(lines: string[][]) {
   let total = 0;
   let english = 0;
+  let mixedLines = 0;
   let englishInDevanagari = 0;
-  for (const words of lines) for (const word of words) {
-    const plain = bare(word);
-    if (!plain) continue;
-    total++;
-    if (DEVANAGARI.test(word)) { if (ENGLISH_VOWEL.test(word)) englishInDevanagari++; continue; }
-    if (LATIN.test(word) && !VOCABLES.has(plain) && !ROMAN_HINDI.has(plain)) english++;
+  for (const words of lines) {
+    const plain = words.filter((word) => bare(word));
+    const devanagari = plain.filter((word) => DEVANAGARI.test(word));
+    // Mostly Devanagari: a Hindi line, perhaps with some English in it.
+    if (devanagari.length * 2 <= plain.length) continue;
+    const inLatin = plain.filter((word) => !DEVANAGARI.test(word) && LATIN.test(word) && !VOCABLES.has(bare(word)) && !ROMAN_HINDI.has(bare(word))).length;
+    total += plain.length;
+    english += inLatin;
+    if (inLatin) mixedLines++;
+    englishInDevanagari += devanagari.filter((word) => ENGLISH_VOWEL.test(word)).length;
   }
-  return english >= ALREADY_MIXED.minWords && english >= total * ALREADY_MIXED.minShare && englishInDevanagari < english;
+  return english >= ALREADY_MIXED.minWords && mixedLines >= ALREADY_MIXED.minLines
+    && english >= total * ALREADY_MIXED.minShare && englishInDevanagari < english;
 }
 
 /**

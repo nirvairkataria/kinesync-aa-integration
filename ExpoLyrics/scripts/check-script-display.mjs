@@ -91,6 +91,16 @@ assert.equal(W.songTarget(loose, 'mixed'), 'english', 'English mostly in Devanag
 // The share: one English word in Latin letters in a long Devanagari song is not enough.
 const long = [...Array.from({ length: 20 }, () => lyric('तू मेरा दिल है मेरी जान')), lyric('तू मेरी baby'), lyric('love you'), lyric('my life'), lyric('forever')];
 assert.equal(W.songTarget(long, 'mixed'), 'english', 'under 5% of words in English letters: converted');
+// Full English lines do not make a song Mixed: only English inside its Hindi lines counts.
+const englishLines = ['तू मेरी बेबी है', 'आई लव यू मेरी जान', 'दिल मेरा क्रेज़ी है', 'तेरे बिना मैं लोनली हूँ',
+  'I want you to stay tonight', 'baby you are my everything', 'hold me close and never let go', 'dance with me all night'].map(lyric);
+assert.equal(W.alreadyMixed(englishLines), false, 'English lines next to Hindi lines spelling English in Devanagari: not already Mixed');
+assert.equal(W.songTarget(englishLines, 'mixed'), 'english', 'so it is converted');
+// One Hindi line holding all the English words is not enough either.
+const oneLine = ['तू मेरी baby crazy lonely night है', 'तू मेरा दिल है', 'चल यार', 'मेरी जान'].map(lyric);
+assert.equal(W.alreadyMixed(oneLine), false, `English letters in only one Hindi line (fewer than ${H.ALREADY_MIXED.minLines}): converted`);
+// Written Mixed and with full English lines too: still already Mixed.
+assert.equal(W.alreadyMixed([...written, ...englishLines.slice(4)]), true, 'English lines do not stop a song written Mixed from counting');
 assert.equal(W.songTarget(hinglish, 'roman'), null, 'a Hinglish song is already romanized');
 assert.equal(W.songTarget(devanagari, 'roman'), 'roman');
 assert.equal(W.songTarget(hinglish, 'original'), null);
