@@ -45,6 +45,7 @@ import { floatingLyricsSupported, openFloatingLyricsPermission, setFloatingLyric
 import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { TranslationLanguagePicker } from '@/components/lyrics/translation-language-picker';
+import { joinIgnoreKey, setJoinIgnored, useJoinIgnoredSongs } from '@/lib/join-syllables/ignored';
 import { clampJoinThreshold, setJoinSyllablesMs, useJoinSyllablesMs } from '@/lib/join-syllables/setting';
 import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 
@@ -171,6 +172,45 @@ function JoinSyllablesSetting() {
           {typed === saved ? (saved ? `Joining syllables under ${saved} ms` : 'Syllables are not joined') : typed ? `Join syllables under ${typed} ms` : 'Stop joining syllables'}
         </Text>
       </Pressable>
+      <JoinIgnoredSongs />
+    </View>
+  );
+}
+
+/** This fork: songs "Join syllables less than" leaves alone (lib/join-syllables/ignored.ts): the playing one, and the list. */
+function JoinIgnoredSongs() {
+  const track = usePlaybackStore(s => s.currentTrack);
+  const ignored = useJoinIgnoredSongs();
+  const key = joinIgnoreKey(track);
+  const playingIgnored = Boolean(key) && ignored.some(song => song.key === key);
+  return (
+    <View style={styles.joinIgnored}>
+      {key ? (
+        <Pressable
+          style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+          accessibilityRole="button"
+          accessibilityLabel={playingIgnored ? 'Join syllables in this song again' : 'Ignore this song when joining syllables'}
+          onPress={() => setJoinIgnored(track, !playingIgnored)}>
+          <Ionicons name={playingIgnored ? 'git-merge-outline' : 'ban-outline'} size={17} color="#FFFFFF" />
+          <Text style={styles.secondaryButtonText} numberOfLines={2}>
+            {playingIgnored ? `Join syllables in “${track?.title}” again` : `Ignore for this song (“${track?.title}”)`}
+          </Text>
+        </Pressable>
+      ) : null}
+      {ignored.length ? (
+        <>
+          <Text style={styles.onboardingHint}>Songs whose syllables are left as they are:</Text>
+          {ignored.map(song => (
+            <View key={song.key} style={styles.joinIgnoredRow}>
+              <Text style={styles.joinIgnoredName} numberOfLines={1}>{song.artist ? `${song.title} · ${song.artist}` : song.title}</Text>
+              <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel={`Join syllables in ${song.title} again`}
+                onPress={() => setJoinIgnored(song, false)}>
+                <Ionicons name="close-circle-outline" size={20} color={Design.muted} />
+              </Pressable>
+            </View>
+          ))}
+        </>
+      ) : null}
     </View>
   );
 }
@@ -1269,6 +1309,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 20,
   },
+  joinIgnored: { marginTop: 10, gap: 8 },
+  joinIgnoredRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  joinIgnoredName: { flex: 1, color: '#FFFFFF', fontSize: 13 },
   validationError: {
     color: '#FF93A4',
     fontSize: 12,

@@ -56,7 +56,7 @@ assert.equal(J.joinShortSyllablesInLyrics(lyrics, 0), lyrics);
 const display = fs.readFileSync(path.join(root, 'lib/display-lyrics.ts'), 'utf8');
 assert.match(display, /joinShortSyllablesInLyrics\(scriptLyrics, joinMs\)/, 'every renderer shows the joined syllables');
 const auto = fs.readFileSync(path.join(root, 'lib/android-auto.ts'), 'utf8');
-assert.match(auto, /joinShortSyllablesInLyrics\(scripted, joinSyllablesMs\(\)\)/, 'the car shows them too');
+assert.match(auto, /joinShortSyllablesInLyrics\(scripted, isJoinIgnored\(stored\.currentTrack\) \? 0 : joinSyllablesMs\(\)\)/, 'the car shows them too');
 assert.match(auto, /onJoinSyllablesMsChange\(\(\) => publishLyrics\(\)\)/);
 assert.match(auto, /onTranslationWholeLineChange\(\(\) => publishLyrics\(\)\)/);
 assert.match(auto, /translationWholeLineEnabled\(\)\);/, 'the car lights translations the same way');
@@ -127,8 +127,38 @@ assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_l
 }
 
 // The car keeps the phone's packet settings (whole-line translations) and only adds its own.
+// "Ignore for this song": kept by artist and title, saved, and followed by the phone and the car.
+{
+  const storage = new Map();
+  globalThis.__joinIgnoredStorage = storage;
+  const out = await build({ entryPoints: [path.join(root, 'lib/join-syllables/ignored.ts')], bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent', alias: { '@': root },
+    plugins: [{ name: 'stubs', setup(b) {
+      b.onResolve({ filter: /^(@react-native-async-storage\/async-storage|react)$/ }, (args) => ({ path: args.path, namespace: 'stub' }));
+      b.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({ contents: args.path === 'react' ? 'export const useEffect = () => {}; export const useState = (v) => [v, () => {}];'
+        : 'const m = globalThis.__joinIgnoredStorage; export default { getItem: async (k) => m.get(k) ?? null, setItem: async (k, v) => { m.set(k, v); } };' }));
+    } }] });
+  const I = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(I.joinIgnoreKey({ title: '  Kesariya ', artist: 'Arijit  Singh' }), I.joinIgnoreKey({ title: 'kesariya', artist: 'arijit singh' }), 'case and spacing do not matter');
+  assert.equal(I.joinIgnoreKey({ artist: 'x' }), '', 'no title, no entry');
+  assert.equal(I.isJoinIgnored({ title: 'Kesariya', artist: 'Arijit Singh' }), false);
+  let told = 0; I.onJoinIgnoredChange(() => told++);
+  I.setJoinIgnored({ title: 'Kesariya', artist: 'Arijit Singh' }, true); await settle(); await settle();
+  assert.equal(I.isJoinIgnored({ title: 'KESARIYA', artist: 'Arijit Singh' }), true, 'ignored');
+  assert.equal(I.isJoinIgnored({ title: 'Kesariya', artist: 'Someone Else' }), false, 'only that artist\'s song');
+  assert.ok(told > 0, 'listeners hear about it');
+  const saved = I.parseIgnoredSongs(storage.get('kinesync_join_syllables_ignored_v1'));
+  assert.deepEqual(saved.map((song) => [song.title, song.artist]), [['Kesariya', 'Arijit Singh']], 'saved with the song\'s name for the list');
+  I.setJoinIgnored(saved[0], false); await settle(); await settle();
+  assert.equal(I.isJoinIgnored({ title: 'Kesariya', artist: 'Arijit Singh' }), false, 'joined again');
+  assert.deepEqual(I.parseIgnoredSongs(storage.get('kinesync_join_syllables_ignored_v1')), []);
+  assert.deepEqual(I.parseIgnoredSongs('not json'), []);
+  assert.match(fs.readFileSync(path.join(root, 'lib/display-lyrics.ts'), 'utf8'), /ignoredSongs\.some\(\(song\) => song\.key === songKey\) \? 0 : threshold/, 'the phone skips ignored songs');
+  assert.match(fs.readFileSync(path.join(root, 'lib/android-auto.ts'), 'utf8'), /isJoinIgnored\(stored\.currentTrack\) \? 0 : joinSyllablesMs\(\)/, 'so does the car');
+}
+
 const car = fs.readFileSync(path.join(root, 'modules/kinesync-android-auto/android/src/main/java/dev/kineticron/kinesync/androidauto/CarRustLyrics.kt'), 'utf8');
 assert.match(car, /root\.optJSONObject\("settings"\)\?\.let \{/, 'the car edits the settings in place, so translation_line reaches Rust');
 assert.doesNotMatch(car, /put\("settings"/, 'the car never replaces the settings');
 
-console.log('Syllable joining and translation lighting checks passed: short pieces join inside their word, words stay apart, backgrounds too, the Sync Studio tool with compound words kept, the car follows, and whole-line translations reach Rust on the phone and the car.');
+console.log('Syllable joining and translation lighting checks passed: short pieces join inside their word, words stay apart, backgrounds too, the Sync Studio tool with compound words kept, the car follows, songs set to be ignored are left alone, and whole-line translations reach Rust on the phone and the car.');

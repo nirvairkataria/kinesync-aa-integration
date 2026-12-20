@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 
 import { joinShortSyllablesInLyrics } from '@/lib/join-syllables/join';
+import { joinIgnoreKey, useJoinIgnoredSongs } from '@/lib/join-syllables/ignored';
 import { useJoinSyllablesMs } from '@/lib/join-syllables/setting';
 import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
 import { useHoldLrcRedLines } from '@/lib/line-hold/setting';
@@ -15,7 +16,11 @@ import type { LyricLine } from '@/types/bridge';
  */
 export function useDisplayLyrics(lyrics: LyricLine[], source: string, track?: { title?: string; artist?: string } | null): LyricLine[] {
   const scriptLyrics = useScriptDisplay(lyrics, track);
-  const joinMs = useJoinSyllablesMs();
+  const threshold = useJoinSyllablesMs();
+  // Songs set to "Ignore for this song" keep their syllables as they are.
+  const ignoredSongs = useJoinIgnoredSongs();
+  const songKey = joinIgnoreKey(track);
+  const joinMs = songKey && ignoredSongs.some((song) => song.key === songKey) ? 0 : threshold;
   const hold = useHoldLrcRedLines();
   return useMemo(() => {
     const joined = joinShortSyllablesInLyrics(scriptLyrics, joinMs);

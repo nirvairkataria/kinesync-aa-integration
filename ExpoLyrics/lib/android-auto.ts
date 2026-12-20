@@ -14,6 +14,7 @@ import { prepareRustTrack } from '@/lib/rust-lyrics-preparation';
 import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
 import { holdLrcRedLinesEnabled, onHoldLrcRedLinesChange } from '@/lib/line-hold/setting';
 import { joinShortSyllablesInLyrics } from '@/lib/join-syllables/join';
+import { isJoinIgnored, onJoinIgnoredChange } from '@/lib/join-syllables/ignored';
 import { joinSyllablesMs, onJoinSyllablesMsChange } from '@/lib/join-syllables/setting';
 import { onTranslationWholeLineChange, translationWholeLineEnabled } from '@/lib/translation-line/setting';
 import { getBilingualMode, loadBilingualMode, onBilingualModeChange } from '@/lib/script-display/setting';
@@ -208,7 +209,7 @@ export function startAndroidAutoSync() {
     const scripted = scriptDisplayNow(stored.lyrics, mode);
     publishedScript = scriptKey(scripted);
     // "Join syllables less than" (lib/join-syllables) and "Hold lrc.red lines" (lib/line-hold), as the phone shows them.
-    const joined = joinShortSyllablesInLyrics(scripted, joinSyllablesMs());
+    const joined = joinShortSyllablesInLyrics(scripted, isJoinIgnored(stored.currentTrack) ? 0 : joinSyllablesMs());
     const shown = holdLrcRedLinesEnabled() ? holdLinesUntilNext(joined, stored.lyricsSource) : joined;
     const state = shown === stored.lyrics ? stored : { ...stored, lyrics: shown };
     const lyrics = makeAndroidAutoLyrics(state);
@@ -254,6 +255,7 @@ export function startAndroidAutoSync() {
   const transport = module.addListener('onTransportCommand', handleTransport);
   const stopHoldWatch = onHoldLrcRedLinesChange(() => publishLyrics());
   const stopJoinWatch = onJoinSyllablesMsChange(() => publishLyrics());
+  const stopJoinIgnoredWatch = onJoinIgnoredChange(() => publishLyrics());
   const stopTranslationLineWatch = onTranslationWholeLineChange(() => publishLyrics());
   const stopModeWatch = onBilingualModeChange(() => { converting = null; publishLyrics(); });
   // New answers (from the phone's lyrics or the car's own request): redraw only when the car's text changes.
@@ -271,6 +273,7 @@ export function startAndroidAutoSync() {
     transport.remove();
     stopHoldWatch();
     stopJoinWatch();
+    stopJoinIgnoredWatch();
     stopTranslationLineWatch();
     stopModeWatch();
     stopAnswersWatch();
