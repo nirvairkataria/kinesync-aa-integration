@@ -134,30 +134,51 @@
     return hindiLines >= 3 && hindiLines >= latinLines * 0.25;
   }
   var VOCABLES = new Set("oh ohh ooh oo woah whoa ah aah aa ha hey ho yeah yeh ya yo uh huh mm mmm hmm na la da".split(" "));
+  var ENGLISH_LINE_WORDS = /* @__PURE__ */ new Set([...KEEP.devanagari, ..."he she me to the is are do so in a his her him them us went go goes going gone got get said say says tell told show showed shown see saw seen there here know knew want need feel felt make made take took come came never ever will would could should gonna wanna been have has had not from up down out into over about than then now way day home house life world back right away still only really every some more again too me myself yourself let let's gotta keep give gave call called think thought".split(" ")]);
+  var CONTEXT = [
+    "Read each whole line, and the lines around it, before deciding any word: the meaning of the sentence decides which language a word is in and how it is spelled.",
+    'A romanized spelling can stand for different words (gande can be \u0917\u0902\u0926\u0947 "dirty" or \u0917\u093E\u0902\u0921\u0947, he can be the English "he" or the Hindi \u0939\u0948, me can be "me" or \u092E\u0947\u0902, to can be "to" or \u0924\u094B): pick the one the sentence means.',
+    "Take your time and be accurate: a wrong word is worse than a slow answer."
+  ].join(" ");
+  var PROPER_NOUNS = "Proper nouns (names of people, places, brands, songs and the like, such as Ranjha, Heer, Mumbai, Punjab, Gucci) are always written in Latin letters and start with a capital letter, in any script the line is in.";
+  var PUNJABI = [
+    "Tell Punjabi from Hindi: a song can mix both, even line by line.",
+    "Write Punjabi words in Gurmukhi (\u0A24\u0A48\u0A28\u0A42\u0A70, \u0A2E\u0A48\u0A28\u0A42\u0A70, \u0A38\u0A4B\u0A39\u0A23\u0A40, \u0A15\u0A41\u0A5C\u0A40, \u0A28\u0A3E\u0A32, \u0A35\u0A47, \u0A2E\u0A41\u0A70\u0A21\u0A3E, \u0A24\u0A47\u0A30\u0A47 in a Punjabi line), and Hindi words in Devanagari.",
+    "A word Hindi and Punjabi share follows the language of its line. When a line is clearly Hindi, or you are not sure, use Devanagari."
+  ].join(" ");
   var PROMPTS = {
     english: [
-      "Each item is one line of a Hindi or Hinglish song, given as a list of words.",
+      "Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.",
       "Some words are English words written in Devanagari script (for example \u092C\u0947\u092C\u0940 = baby, \u0932\u0935 = love, \u0906\u0908 = I, \u092B\u093C\u094B\u0928 = phone, \u092A\u093E\u0930\u094D\u091F\u0940 = party).",
       "Words with the vowel sign \u0949 or the letter \u0911 are almost always English words (\u0915\u0949\u0932 = call, \u092C\u0949\u0921\u0940 = body, \u0936\u0949\u091F = shot, \u0911\u0928 = on, \u0921\u0949\u0915\u094D\u091F\u0930 = doctor): convert every one of them.",
       "Rewrite only those English words in normal English spelling with Latin letters.",
-      "Leave every Hindi, Urdu or Punjabi word exactly as it is, in Devanagari, even if it sounds like an English word.",
+      PROPER_NOUNS,
+      "Leave every Hindi or Urdu word exactly as it is, in Devanagari, even if it sounds like an English word.",
+      PUNJABI,
+      CONTEXT,
       "Keep any punctuation that is attached to a word."
     ].join(" "),
     devanagari: [
-      "Each item is one line of a Hindi or Hinglish song, given as a list of words.",
+      "Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.",
       "Some words are Hindi, Urdu or Punjabi words written in Latin letters (for example dil = \u0926\u093F\u0932, hai = \u0939\u0948, pyaar = \u092A\u094D\u092F\u093E\u0930, tujhe = \u0924\u0941\u091D\u0947).",
-      "Rewrite only those words in standard Hindi Devanagari spelling.",
+      "Rewrite only those words: Hindi and Urdu in standard Hindi Devanagari spelling.",
+      PUNJABI,
       "Use chandrabindu (\u0901) for a nasalized vowel, not bindu (\u0902): \u0939\u0942\u0901, \u092E\u093E\u0901, \u092F\u0939\u093E\u0901, \u0935\u0939\u093E\u0901, \u0915\u0939\u093E\u0901, \u091C\u0939\u093E\u0901, \u0906\u0901\u0916\u0947\u0902, \u0906\u0901\u0938\u0942, \u091A\u093E\u0901\u0926, \u0917\u093E\u0901\u0935, \u092A\u093E\u0901\u091A, \u0938\u093E\u0901\u0938, \u0939\u0901\u0938\u0940, \u091C\u093E\u0901 (not \u0939\u0942\u0902, \u092E\u093E\u0902, \u092F\u0939\u093E\u0902, \u0915\u0939\u093E\u0902, \u0906\u0902\u0916\u0947\u0902).",
       "Use bindu (\u0902) only where standard spelling does: when the vowel sign goes above the letter (\u092E\u0948\u0902, \u092E\u0947\u0902, \u0939\u0948\u0902, \u0928\u0939\u0940\u0902, \u0924\u0941\u092E\u094D\u0939\u0947\u0902, \u0915\u094D\u092F\u094B\u0902) and for a nasal consonant before another consonant (\u0930\u0902\u0917, \u0905\u0902\u0926\u0930, \u0938\u0902\u0917, \u091C\u093C\u093F\u0902\u0926\u0917\u0940).",
-      "Leave every English word exactly as it is, in Latin letters, and leave words already in Devanagari unchanged.",
+      "Leave every English word exactly as it is, in Latin letters, and leave words already in Devanagari or Gurmukhi unchanged.",
+      'A line that is an English sentence stays entirely in English: in "I went to his house and he showed me", every word is English and nothing changes.',
+      PROPER_NOUNS,
+      CONTEXT,
       "Keep any punctuation that is attached to a word."
     ].join(" "),
     roman: [
-      "Each item is one line of a Hindi or Hinglish song, given as a list of words.",
+      "Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.",
       "Write every word in Latin letters.",
       "English words written in Devanagari get their normal English spelling (\u092C\u0947\u092C\u0940 = baby, \u0932\u0935 = love).",
       "Hindi, Urdu or Punjabi words get the romanization Indian listeners commonly use, without diacritics (\u0926\u093F\u0932 = dil, \u0939\u0948 = hai, \u092A\u094D\u092F\u093E\u0930 = pyaar, \u092E\u0948\u0902 = main, \u0915\u094D\u092F\u093E = kya).",
-      "Words already in Latin letters stay as they are. Keep any punctuation that is attached to a word."
+      PROPER_NOUNS,
+      CONTEXT,
+      "Words already in Latin letters stay as they are, apart from capitalizing proper nouns. Keep any punctuation that is attached to a word."
     ].join(" ")
   };
 
@@ -230,29 +251,9 @@
     return joined;
   }
   function joinShortPieces(pieces, thresholdMs, length2, merge2) {
-    const short = (piece) => length2(piece) < thresholdMs;
-    const out = [];
-    let runShort = false;
-    for (const piece of pieces) {
-      if (out.length && runShort && short(piece)) out[out.length - 1] = merge2(out[out.length - 1], piece);
-      else {
-        out.push(piece);
-        runShort = short(piece);
-      }
-    }
-    while (out.length > 1) {
-      let shortest = -1;
-      out.forEach((piece, index) => {
-        if (short(piece) && (shortest < 0 || length2(piece) < length2(out[shortest]))) shortest = index;
-      });
-      if (shortest < 0) break;
-      const before = shortest - 1;
-      const after = shortest + 1;
-      const partner = before < 0 ? after : after >= out.length ? before : length2(out[before]) < length2(out[after]) ? before : after;
-      const [a, b] = partner < shortest ? [partner, shortest] : [shortest, partner];
-      out.splice(a, 2, merge2(out[a], out[b]));
-    }
-    return out;
+    if (pieces.length < 2) return pieces;
+    const whole = pieces.reduce((joined, piece) => merge2(joined, piece));
+    return length2(whole) < thresholdMs ? [whole] : pieces;
   }
   var joinWord = (pieces, thresholdMs) => joinShortPieces(pieces, thresholdMs, length, merge);
   function joinShortSyllables(syllables, thresholdMs) {

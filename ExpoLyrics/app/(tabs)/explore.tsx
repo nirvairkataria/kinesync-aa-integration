@@ -159,7 +159,7 @@ function JoinSyllablesSetting() {
     <View>
       <FieldRow label="Join syllables less than (ms)" value={text} onChangeText={setText} placeholder="Off" keyboardType="numeric" />
       <Text style={styles.onboardingHint}>
-        Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. Inside each word, a syllable shorter than this joins its neighbour, and the joined part runs from the first start to the last end. Try 150. Empty or 0 is off.
+        Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. A word sung in less than this is shown whole, from its first start to its last end. Longer words keep their syllables. Try 300. Empty or 0 is off.
       </Text>
       <Pressable
         style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}

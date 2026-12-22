@@ -316,15 +316,15 @@ export function splitSyllablesIn(project: StudioProject, indices: number[] | nul
 }
 
 /**
- * "Join short syllables": inside each word of these rows (or the whole song),
- * a syllable shorter than `thresholdMs` joins its shorter neighbour, again and
- * again, until every syllable is long enough or the word is whole. A joined
- * syllable runs from the first part's start to the last part's end. Words with
+ * "Join short syllables": each word of these rows (or the whole song) sung in
+ * less than `thresholdMs`, first start to last end, becomes one syllable,
+ * running from the first part's start to the last part's end. Longer words
+ * keep their syllables. Words with
  * an unsynced syllable are left alone. The same rule as the player's "Join
  * syllables less than" setting (lib/join-syllables/join.ts), saved this time.
  * With `keepCompounds`, a split between two English words (some·thing,
  * flat·line, lib/sync-studio/compound-words.ts) stays: each side is joined on
- * its own, never across it.
+ * its own (whole when that side is shorter than the threshold), never across it.
  */
 export function joinShortSyllablesIn(project: StudioProject, indices: number[] | null, thresholdMs: number,
   { keepCompounds = false }: { keepCompounds?: boolean } = {}) {

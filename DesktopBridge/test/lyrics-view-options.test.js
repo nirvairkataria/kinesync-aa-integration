@@ -45,7 +45,8 @@ test("the view's shared code joins syllables and picks songs to translate, as th
   assert.ok(shared.TRANSLATION_LANGUAGES.includes("Hindi"));
   const s = (text, startTime, endTime, isPartOfWord) => ({ text, startTime, endTime, isPartOfWord });
   const lyrics = [{ lineStartTime: 0, lineEndTime: 420, syllables: [s("a", 0, 140, true), s("b", 140, 280, true), s("c", 280, 420, false)] }];
-  assert.deepEqual(Array.from(shared.joinShortSyllablesInLyrics(lyrics, 150)[0].syllables, (x) => x.text), ["abc"]);
+  assert.deepEqual(Array.from(shared.joinShortSyllablesInLyrics(lyrics, 450)[0].syllables, (x) => x.text), ["abc"], "a word shorter than the threshold is whole");
+  assert.equal(shared.joinShortSyllablesInLyrics(lyrics, 150), lyrics, "a longer word keeps its syllables");
   assert.equal(shared.joinShortSyllablesInLyrics(lyrics, 0), lyrics);
   const hindi = Array.from({ length: 6 }, (_, i) => ({ lineStartTime: i * 1000, lineEndTime: i * 1000 + 900, syllables: [{ text: "तेरे बिना ज़िंदगी से कोई शिकवा तो नहीं", startTime: i * 1000, endTime: i * 1000 + 900 }] }));
   assert.equal(shared.shouldAutoTranslate(hindi, "hindi-urdu", "English"), true);
@@ -75,7 +76,7 @@ test("desktop Sync Studio joins short syllables and can keep compound words", ()
   new Function(read("src/sync-studio/sync-studio-shared.js"))();
   const A = globalThis.KineSyncStudio.advanced;
   const u = (text, start, end, joinNext) => ({ text, start, end, ...(joinNext ? { joinNext: true } : {}) });
-  const project = { version: 1, title: "t", artist: "a", updatedAt: 0, lines: [{ id: "a", background: false, start: 0, end: 600, words: [u("some", 0, 90, true), u("th", 90, 130, true), u("ing", 130, 400), u("flat", 400, 500, true), u("line", 500, 600)] }] };
-  assert.deepEqual(A.joinShortSyllablesIn(project, null, 150, { keepCompounds: true }).project.lines[0].words.map((w) => w.text), ["some", "thing", "flat", "line"]);
-  assert.deepEqual(A.joinShortSyllablesIn(project, null, 150).project.lines[0].words.map((w) => w.text), ["something", "flatline"]);
+  const project = { version: 1, title: "t", artist: "a", updatedAt: 0, lines: [{ id: "a", background: false, start: 0, end: 600, words: [u("some", 0, 90, true), u("th", 90, 130, true), u("ing", 130, 300), u("flat", 400, 500, true), u("line", 500, 600)] }] };
+  assert.deepEqual(A.joinShortSyllablesIn(project, null, 350, { keepCompounds: true }).project.lines[0].words.map((w) => w.text), ["some", "thing", "flat", "line"]);
+  assert.deepEqual(A.joinShortSyllablesIn(project, null, 350).project.lines[0].words.map((w) => w.text), ["something", "flatline"]);
 });

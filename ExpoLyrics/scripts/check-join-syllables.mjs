@@ -20,32 +20,29 @@ const texts = (syllables) => syllables.map((syllable) => syllable.text);
 
 // lrc.red style: pieces flagged inside the word, the space on the word's last piece.
 const beautiful = [s('beau', 0, 80, true), s('ti', 80, 120, true), s('ful ', 120, 400, false), s('day', 400, 700, false)];
-const joined = J.joinShortSyllables(beautiful, 100);
-assert.deepEqual(texts(joined), ['beauti', 'ful ', 'day'], 'the shortest piece joins its shorter neighbour, then stops once long enough');
-assert.deepEqual([joined[0].startTime, joined[0].endTime, joined[0].isPartOfWord], [0, 120, true], 'the joined piece runs from the first start to the last end');
-assert.deepEqual(texts(J.joinShortSyllables(beautiful, 1000)), ['beautiful ', 'day'], 'all too short: the word is whole again, never joined to the next word');
-assert.equal(J.joinShortSyllables(beautiful, 1000)[0].isPartOfWord, false, 'the whole word ends a word');
+// The whole word is judged: "beautiful" (0 to 400 ms) keeps its syllables at
+// 100 even though "beau" and "ti" are each under it, and is whole again at 500.
+assert.equal(J.joinShortSyllables(beautiful, 100), beautiful, 'a word longer than the threshold keeps its syllables, short ones included');
+assert.equal(J.joinShortSyllables(beautiful, 400), beautiful, 'a word exactly as long as the threshold keeps them too');
+const joined = J.joinShortSyllables(beautiful, 401);
+assert.deepEqual(texts(joined), ['beautiful ', 'day'], 'a word shorter than the threshold is whole again, never joined to the next word');
+assert.deepEqual([joined[0].startTime, joined[0].endTime, joined[0].isPartOfWord], [0, 400, false], 'the whole word runs from the first start to the last end, and ends a word');
 assert.equal(J.joinShortSyllables(beautiful, 0), beautiful, 'off: the same syllables');
 assert.equal(J.joinShortSyllables(beautiful, 30), beautiful, 'nothing below the threshold: the same syllables');
-
-// Back-to-back syllables each under the threshold all join, not just a pair.
-assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 140, true), s('b', 140, 280, true), s('c', 280, 420, false)], 150)), ['abc'], 'three 140 ms syllables at 150 all join');
-assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 100, true), s('b', 100, 200, true), s('c', 200, 300, true), s('d', 300, 400, false)], 150)), ['abcd'], 'four 100 ms syllables become one, not two of 200 ms');
-assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 140, true), s('b', 140, 280, true), s('c', 280, 420, true), s('long', 420, 800, false)], 150)), ['abc', 'long'], 'a long syllable after the short run stays its own');
-assert.deepEqual(texts(J.joinShortSyllables([s('long', 0, 400, true), s('x', 400, 450, true), s('y', 450, 500, true), s('end', 500, 1000, false)], 150)), ['longxy', 'end'], 'a run that adds up to less still joins a neighbour');
+assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 140, true), s('b', 140, 280, true), s('c', 280, 420, false)], 450)), ['abc'], 'three short syllables in a 420 ms word at 450: one piece');
+assert.deepEqual(texts(J.joinShortSyllables([s('long', 0, 400, true), s('x', 400, 450, true), s('y', 450, 500, false)], 150)), ['long', 'x', 'y'], 'no partial joins inside a long word');
 
 const words = [s('hi ', 0, 20), s('yo', 20, 40), s('beau', 40, 60), s('ti', 60, 80)];
 assert.equal(J.joinShortSyllables(words, 500), words, 'spaces and unflagged Latin letters meeting are word ends, as the player reads them');
-assert.deepEqual(texts(J.joinShortSyllables([s('न', 0, 40), s('मस्', 40, 150), s('ते', 150, 400)], 100)), ['नमस्', 'ते'], 'unflagged Devanagari pieces are one word');
-assert.deepEqual(texts(J.joinShortSyllables([s('so', 0, 300, true), s('o', 300, 330, true), s('ng', 330, 700, false)], 100)), ['soo', 'ng'], 'a tie goes to the piece after');
+assert.deepEqual(texts(J.joinShortSyllables([s('न', 0, 40), s('मस्', 40, 150), s('ते', 150, 400)], 500)), ['नमस्ते'], 'unflagged Devanagari pieces are one word');
 
 const lyrics = [
   { lineStartTime: 0, lineEndTime: 700, syllables: beautiful, backgroundSyllables: [s('o', 0, 30, true), s('oh', 30, 300, false)],
     spicyBackgrounds: [{ lineStartTime: 0, lineEndTime: 300, syllables: [s('o', 0, 30, true), s('oh', 30, 300, false)] }], translatedText: 'x' },
   { lineStartTime: 1000, lineEndTime: 2000, syllables: [s('long ', 1000, 2000, false)] },
 ];
-const shown = J.joinShortSyllablesInLyrics(lyrics, 100);
-assert.deepEqual(texts(shown[0].syllables), ['beauti', 'ful ', 'day']);
+const shown = J.joinShortSyllablesInLyrics(lyrics, 401);
+assert.deepEqual(texts(shown[0].syllables), ['beautiful ', 'day']);
 assert.deepEqual(texts(shown[0].backgroundSyllables), ['ooh'], 'background syllables join too');
 assert.deepEqual(texts(shown[0].spicyBackgrounds[0].syllables), ['ooh'], 'Spicy background blocks join too');
 assert.equal(shown[0].translatedText, 'x');
@@ -90,14 +87,14 @@ assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_l
     row('b', [u('o', 1000, 1030, true), u('oh', 1030, 1300)]),
     row('c', [u('un', 2000, 2020, true), u('synced', null, null)]),
   ] };
-  const all = A.joinShortSyllablesIn(project, null, 100);
-  assert.deepEqual(all.project.lines[0].words.map((w) => w.text), ['beauti', 'ful', 'day']);
-  assert.deepEqual([all.project.lines[0].words[0].start, all.project.lines[0].words[0].end, all.project.lines[0].words[0].joinNext], [0, 120, true]);
-  assert.equal(all.project.lines[0].words[1].joinNext, undefined, 'the word still ends where it did');
+  assert.equal(A.joinShortSyllablesIn(project, null, 100).joins, 0, 'words longer than the threshold keep their syllables');
+  const all = A.joinShortSyllablesIn(project, null, 401);
+  assert.deepEqual(all.project.lines[0].words.map((w) => w.text), ['beautiful', 'day']);
+  assert.deepEqual([all.project.lines[0].words[0].start, all.project.lines[0].words[0].end, all.project.lines[0].words[0].joinNext], [0, 400, undefined], 'the whole word, ending where it did');
   assert.deepEqual(all.project.lines[1].words.map((w) => w.text), ['ooh']);
   assert.equal(all.project.lines[2], project.lines[2], 'a word with an unsynced syllable is left alone');
-  assert.deepEqual([all.words, all.joins], [2, 2]);
-  const picked = A.joinShortSyllablesIn(project, [1], 100);
+  assert.deepEqual([all.words, all.joins], [2, 3]);
+  const picked = A.joinShortSyllablesIn(project, [1], 401);
   assert.equal(picked.project.lines[0], project.lines[0], 'only the picked lines');
   assert.deepEqual(picked.project.lines[1].words.map((w) => w.text), ['ooh']);
   const none = A.joinShortSyllablesIn(project, null, 10);
@@ -118,11 +115,11 @@ assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_l
   const A = await load('lib/sync-studio/advanced.ts');
   const u = (text, start, end, joinNext) => ({ text, start, end, ...(joinNext ? { joinNext: true } : {}) });
   const project = { version: 1, title: 't', artist: 'a', updatedAt: 0, lines: [{ id: 'a', background: false, start: 0, end: 1000, words: [
-    u('some', 0, 90, true), u('th', 90, 130, true), u('ing', 130, 400), u('flat', 400, 500, true), u('line', 500, 600), u('beau', 600, 700, true), u('ti', 700, 750, true), u('ful', 750, 1000)] }] };
-  const kept = A.joinShortSyllablesIn(project, null, 150, { keepCompounds: true }).project.lines[0].words.map((w) => w.text);
-  assert.deepEqual(kept, ['some', 'thing', 'flat', 'line', 'beauti', 'ful'], 'compound halves stay apart (even when short), the rest joins as usual');
-  const all = A.joinShortSyllablesIn(project, null, 150).project.lines[0].words.map((w) => w.text);
-  assert.deepEqual(all, ['something', 'flatline', 'beauti', 'ful'], 'without the box, compounds join like any word');
+    u('some', 0, 90, true), u('th', 90, 130, true), u('ing', 130, 300), u('flat', 400, 500, true), u('line', 500, 600), u('beau', 600, 700, true), u('ti', 700, 750, true), u('ful', 750, 1000)] }] };
+  const kept = A.joinShortSyllablesIn(project, null, 350, { keepCompounds: true }).project.lines[0].words.map((w) => w.text);
+  assert.deepEqual(kept, ['some', 'thing', 'flat', 'line', 'beau', 'ti', 'ful'], 'compound halves stay apart (each judged on its own), the long word keeps its syllables');
+  const all = A.joinShortSyllablesIn(project, null, 350).project.lines[0].words.map((w) => w.text);
+  assert.deepEqual(all, ['something', 'flatline', 'beau', 'ti', 'ful'], 'without the box, compounds are judged like any word');
   assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, ms, \{ keepCompounds \}\)/);
 }
 
@@ -161,4 +158,4 @@ const car = fs.readFileSync(path.join(root, 'modules/kinesync-android-auto/andro
 assert.match(car, /root\.optJSONObject\("settings"\)\?\.let \{/, 'the car edits the settings in place, so translation_line reaches Rust');
 assert.doesNotMatch(car, /put\("settings"/, 'the car never replaces the settings');
 
-console.log('Syllable joining and translation lighting checks passed: short pieces join inside their word, words stay apart, backgrounds too, the Sync Studio tool with compound words kept, the car follows, songs set to be ignored are left alone, and whole-line translations reach Rust on the phone and the car.');
+console.log('Syllable joining and translation lighting checks passed: words shorter than the threshold are whole again, longer ones keep their syllables, words stay apart, backgrounds too, the Sync Studio tool with compound words kept, the car follows, songs set to be ignored are left alone, and whole-line translations reach Rust on the phone and the car.');

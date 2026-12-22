@@ -12,6 +12,9 @@
  * - 'roman': every word in Latin letters. Hindi in the usual Hinglish spelling
  *   ("दिल है" becomes "dil hai"), English words in English spelling.
  *
+ * Mixed also writes Punjabi words in Gurmukhi and every target writes proper
+ * nouns in Latin letters, capitalized.
+ *
  * Telling an English loanword from a Hindi word needs a language model, so
  * Gemini (the translation key) picks the words. Its answer is only trusted
  * where it is safe (acceptLine): the same number of words, changed words now
@@ -21,10 +24,14 @@
 export type ScriptTarget = 'english' | 'devanagari' | 'roman';
 
 export const DEVANAGARI = /[ऀ-ॿ]/;
+/** Punjabi's own script. In Mixed, Punjabi words are written in it (ਤੈਨੂੰ, ਸੋਹਣੀ), Hindi ones in Devanagari. */
+export const GURMUKHI = /[\u0A00-\u0A7F]/;
 const LATIN = /[A-Za-z]/;
 /** The script each target converts words from, and to. */
 const FROM: Record<ScriptTarget, RegExp> = { english: DEVANAGARI, devanagari: LATIN, roman: DEVANAGARI };
 const TO: Record<ScriptTarget, RegExp> = { english: LATIN, devanagari: DEVANAGARI, roman: LATIN };
+/** Mixed (english and devanagari) also writes Punjabi words in Gurmukhi. */
+const PUNJABI_TOO: Record<ScriptTarget, boolean> = { english: true, devanagari: true, roman: false };
 
 /** Whether a word is in the script a target converts from. */
 export const convertible = (word: string, target: ScriptTarget) => FROM[target].test(word);
@@ -119,6 +126,28 @@ export function looksAlreadyMixed(lines: string[][]) {
 }
 
 /**
+ * English words that are also Hinglish spellings (he = है, me = में, to = तो)
+ * or that only English lines are made of. A line in Latin letters that is
+ * mostly these, with no common romanized Hindi word, is an English sentence
+ * ("I went to his house and he showed me"): its words stay English.
+ */
+const ENGLISH_LINE_WORDS = new Set([...KEEP.devanagari, ...('he she me to the is are do so in a his her him them us '
+  + 'went go goes going gone got get said say says tell told show showed shown see saw seen there here know knew want '
+  + 'need feel felt make made take took come came never ever will would could should gonna wanna been have has had '
+  + 'not from up down out into over about than then now way day home house life world back right away still only '
+  + 'really every some more again too me myself yourself let let\'s gotta keep give gave call called think thought').split(' ')]);
+
+/** Whether a line in Latin letters is an English sentence (see ENGLISH_LINE_WORDS). */
+export function looksEnglishLine(words: string[]) {
+  const plain = words.map(bare).filter(Boolean);
+  if (plain.length < 3 || plain.some((word) => ROMAN_HINDI.has(word)) || words.some((word) => DEVANAGARI.test(word))) return false;
+  return plain.filter((word) => ENGLISH_LINE_WORDS.has(word)).length * 2 >= plain.length;
+}
+
+/** Only the letter case changed (a proper noun capitalized): allowed for any word. */
+const recased = (old: string, next: string) => next !== old && next.toLowerCase() === old.toLowerCase();
+
+/**
  * Check one line's answer. Returns the words to use (same length as
  * `before`), or null when the answer does not line up with the line (missing,
  * or a different number of words). A word whose change is not safe keeps its
@@ -126,13 +155,23 @@ export function looksAlreadyMixed(lines: string[][]) {
  */
 export function acceptLine(before: string[], after: string[] | undefined, target: ScriptTarget): string[] | null {
   if (!after || after.length !== before.length) return null;
+  // An English sentence in a Hinglish song: its English words stay English ("he" is not है here).
+  const englishLine = target === 'devanagari' && looksEnglishLine(before);
   const out: string[] = [];
   for (let i = 0; i < before.length; i++) {
     const old = before[i];
     const next = String(after[i] ?? '').replace(/\s+/g, ' ').trim();
+    const inScript = (script: RegExp) => script.test(next) && !FROM[target].test(next);
+    const punjabi = PUNJABI_TOO[target] && inScript(GURMUKHI) && !LATIN.test(next);
     // Only words in the script being converted may change, only into the other
-    // script, and never one of the language's common words.
-    const ok = next !== old && FROM[target].test(old) && next && TO[target].test(next) && !FROM[target].test(next) && !KEEP[target].has(bare(old));
+    // script (or Gurmukhi, for Punjabi), and never one of the common words that
+    // must stay. In Mixed for a Devanagari song those are Hindi words, which a
+    // Punjabi line may still write in Gurmukhi (तेरा, ਤੇਰਾ); common English words
+    // never move. Capitalizing a proper noun is always fine.
+    const keep = KEEP[target].has(bare(old)) && !(punjabi && target === 'english');
+    const ok = next !== old && Boolean(next) && (recased(old, next) || (FROM[target].test(old) && !keep
+      && !(englishLine && ENGLISH_LINE_WORDS.has(bare(old)))
+      && (punjabi || (inScript(TO[target]) && !GURMUKHI.test(next)))));
     out.push(ok ? next : old);
   }
   return out;
@@ -153,30 +192,52 @@ export function needsRetry(words: string[] | null, target: ScriptTarget) {
   return false;
 }
 
+/** What every target is told about reading a line (the whole line decides each word). */
+const CONTEXT = [
+  'Read each whole line, and the lines around it, before deciding any word: the meaning of the sentence decides which language a word is in and how it is spelled.',
+  'A romanized spelling can stand for different words (gande can be गंदे "dirty" or गांडे, he can be the English "he" or the Hindi है, me can be "me" or में, to can be "to" or तो): pick the one the sentence means.',
+  'Take your time and be accurate: a wrong word is worse than a slow answer.',
+].join(' ');
+const PROPER_NOUNS = 'Proper nouns (names of people, places, brands, songs and the like, such as Ranjha, Heer, Mumbai, Punjab, Gucci) are always written in Latin letters and start with a capital letter, in any script the line is in.';
+const PUNJABI = [
+  'Tell Punjabi from Hindi: a song can mix both, even line by line.',
+  'Write Punjabi words in Gurmukhi (ਤੈਨੂੰ, ਮੈਨੂੰ, ਸੋਹਣੀ, ਕੁੜੀ, ਨਾਲ, ਵੇ, ਮੁੰਡਾ, ਤੇਰੇ in a Punjabi line), and Hindi words in Devanagari.',
+  'A word Hindi and Punjabi share follows the language of its line. When a line is clearly Hindi, or you are not sure, use Devanagari.',
+].join(' ');
+
 const PROMPTS: Record<ScriptTarget, string> = {
   english: [
-    'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
+    'Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.',
     'Some words are English words written in Devanagari script (for example बेबी = baby, लव = love, आई = I, फ़ोन = phone, पार्टी = party).',
     'Words with the vowel sign ॉ or the letter ऑ are almost always English words (कॉल = call, बॉडी = body, शॉट = shot, ऑन = on, डॉक्टर = doctor): convert every one of them.',
     'Rewrite only those English words in normal English spelling with Latin letters.',
-    'Leave every Hindi, Urdu or Punjabi word exactly as it is, in Devanagari, even if it sounds like an English word.',
+    PROPER_NOUNS,
+    'Leave every Hindi or Urdu word exactly as it is, in Devanagari, even if it sounds like an English word.',
+    PUNJABI,
+    CONTEXT,
     'Keep any punctuation that is attached to a word.',
   ].join(' '),
   devanagari: [
-    'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
+    'Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.',
     'Some words are Hindi, Urdu or Punjabi words written in Latin letters (for example dil = दिल, hai = है, pyaar = प्यार, tujhe = तुझे).',
-    'Rewrite only those words in standard Hindi Devanagari spelling.',
+    'Rewrite only those words: Hindi and Urdu in standard Hindi Devanagari spelling.',
+    PUNJABI,
     'Use chandrabindu (ँ) for a nasalized vowel, not bindu (ं): हूँ, माँ, यहाँ, वहाँ, कहाँ, जहाँ, आँखें, आँसू, चाँद, गाँव, पाँच, साँस, हँसी, जाँ (not हूं, मां, यहां, कहां, आंखें).',
     'Use bindu (ं) only where standard spelling does: when the vowel sign goes above the letter (मैं, में, हैं, नहीं, तुम्हें, क्यों) and for a nasal consonant before another consonant (रंग, अंदर, संग, ज़िंदगी).',
-    'Leave every English word exactly as it is, in Latin letters, and leave words already in Devanagari unchanged.',
+    'Leave every English word exactly as it is, in Latin letters, and leave words already in Devanagari or Gurmukhi unchanged.',
+    'A line that is an English sentence stays entirely in English: in "I went to his house and he showed me", every word is English and nothing changes.',
+    PROPER_NOUNS,
+    CONTEXT,
     'Keep any punctuation that is attached to a word.',
   ].join(' '),
   roman: [
-    'Each item is one line of a Hindi or Hinglish song, given as a list of words.',
+    'Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.',
     'Write every word in Latin letters.',
     'English words written in Devanagari get their normal English spelling (बेबी = baby, लव = love).',
     'Hindi, Urdu or Punjabi words get the romanization Indian listeners commonly use, without diacritics (दिल = dil, है = hai, प्यार = pyaar, मैं = main, क्या = kya).',
-    'Words already in Latin letters stay as they are. Keep any punctuation that is attached to a word.',
+    PROPER_NOUNS,
+    CONTEXT,
+    'Words already in Latin letters stay as they are, apart from capitalizing proper nouns. Keep any punctuation that is attached to a word.',
   ].join(' '),
 };
 const RULES = 'Return the same number of words for every line, in the same order. Never translate, merge, split, add or remove words. Return JSON only: {"lines":[{"i":0,"words":["..."]}]}.';
@@ -186,8 +247,10 @@ const SCHEMA = {
   properties: { lines: { type: 'ARRAY', items: { type: 'OBJECT', properties: { i: { type: 'INTEGER' }, words: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['i', 'words'] } } },
   required: ['lines'],
 };
-/** The same Gemini models the translations use, in order. */
-const MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'];
+/** The same Gemini models the translations use, the stronger one first: accuracy matters more than speed here. */
+const MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+/** Thinking time for each request: reading whole sentences (gande, he) needs some. */
+const THINKING_BUDGET = 2048;
 const BATCH = 40;
 /** Lines asked again, a few at a time, so none gets skipped. */
 const CAREFUL_BATCH = 8;
@@ -195,7 +258,7 @@ const CAREFUL_BATCH = 8;
 /** Ask Gemini for converted words, one array per line (undefined where it gave none). Check each with acceptLine. */
 /**
  * Ask Gemini for the converted words of each line. `careful` is for lines that
- * came back unconverted: smaller batches, the stronger model first.
+ * came back unconverted: smaller batches.
  */
 export async function convertWords(lines: string[][], target: ScriptTarget, apiKey: string,
   context: { title?: string; artist?: string } = {}, { careful = false }: { careful?: boolean } = {}): Promise<(string[] | undefined)[]> {
@@ -206,7 +269,7 @@ export async function convertWords(lines: string[][], target: ScriptTarget, apiK
     const batch = lines.slice(start, start + size);
     const payload = { song: { title: context.title || null, artist: context.artist || null },
       lines: batch.map((words, i) => ({ i, words })) };
-    const result = await requestGemini(apiKey, payload, target, careful ? [...MODELS].reverse() : MODELS);
+    const result = await requestGemini(apiKey, payload, target, MODELS);
     const byIndex = new Map(result.map((line) => [line.i, line.words]));
     batch.forEach((_, i) => out.push(byIndex.get(i)));
   }
@@ -223,7 +286,7 @@ async function requestGemini(key: string, payload: unknown, target: ScriptTarget
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: `${PROMPTS[target]} ${RULES}` }] },
           contents: [{ role: 'user', parts: [{ text: JSON.stringify(payload) }] }],
-          generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA, thinkingConfig: { thinkingBudget: 0 } },
+          generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA, thinkingConfig: { thinkingBudget: THINKING_BUDGET } },
         }),
       });
       if (!response.ok) throw new Error(`Gemini answered ${response.status}.`);

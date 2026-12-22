@@ -35,7 +35,7 @@
     let tool = null;
     let result = "";
     const fields = { shift: "0.5", stretch: ["", "", "", ""], find: "", replace: "", matchCase: false, wholeWord: true, onlySelected: true,
-      resplit: null, breaks: "8", joinMs: "150", keepCompounds: true, threshold: "350", wordMore: "200", lineMore: "500", listing: null, asking: null, comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
+      resplit: null, breaks: "8", joinMs: "300", keepCompounds: true, threshold: "350", wordMore: "200", lineMore: "500", listing: null, asking: null, comma: false, capitalize: true, splitWord: null, unsplitKey: null, unticked: new Set(), editing: null };
 
     const project = () => history.project();
     const done = (message) => { result = message; render(); };
@@ -211,7 +211,7 @@
         ${section("tidy", "Tidy capitals and punctuation", `In ${scopeLabel}. Timing stays.`,
           `<div class="row">${button("capitalize", "Capitalise first words")}${button("punctuation", "Remove end , and .")}${button("lowercase", "Lowercase other words")}</div>`)}
         ${section("unsplit", "Remove / edit syllables in words", "Pick a word split into syllables, then make it whole again or split it another way, in the lines you pick.", unsplitBody(current))}
-        ${section("joinsyllables", "Join short syllables", `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, inside each word, syllables shorter than this join until long enough or the word is whole. Joined syllables run from the first start to the last end.`,
+        ${section("joinsyllables", "Join short syllables", `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, a word sung in less than this becomes one syllable, from its first start to its last end. Longer words keep their syllables.`,
           `<div class="time-row"><span class="time-label">Syllables under</span><input type="number" step="10" min="1" max="2000" data-field="joinMs" value="${escape(fields.joinMs)}" /> ms</div>
            ${check("keepCompounds", "Keep English compound words split (some·thing, flat·line)", fields.keepCompounds)}
            ${fields.keepCompounds ? '<p class="muted small">A split between two English words stays, and each side is joined on its own. A few ordinary words made of two words (car·pet, sea·son) keep their split too.</p>' : ""}

@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import androidx.car.app.CarToast
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.car.app.AppManager
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
@@ -59,7 +60,9 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
   // lines too whenever Rust cannot (CarRustLyrics).
   private val surface = CarLyricsSurface(CarRustLyricsRenderer(carContext)).also {
     it.onLineDoubleTapped = ::jumpToLine
+    it.onTapped = ::showButtons
   }
+  private var buttonsShownAt = 0L
   private val main = Handler(Looper.getMainLooper())
   /** The play state the play/pause button shows; a change refreshes the buttons. */
   private var shownPlaying: Boolean? = null
@@ -160,6 +163,22 @@ class LyricsScreen(carContext: CarContext) : Screen(carContext) {
     Log.i(TAG, "Car button: translate")
   }
 
+  /**
+   * A tap on the lyrics. In full screen Android Auto fades the buttons after a
+   * while and does not always bring them back on a tap (the split-screen
+   * round trip did), so a tap sends the template again, which shows them. At
+   * most every few seconds, and the surface keeps its layout through the
+   * drawing areas that echo back (templateRefreshed).
+   */
+  private fun showButtons() {
+    val now = SystemClock.uptimeMillis()
+    if (now - buttonsShownAt < BUTTONS_TAP_REFRESH_MS) return
+    buttonsShownAt = now
+    surface.templateRefreshed()
+    invalidate()
+    Log.i(TAG, "Tap: buttons shown again")
+  }
+
   /** A double-tapped line: the song jumps to its start. */
   private fun jumpToLine(index: Int) {
     val line = CarLyricsState.lyrics.lines.getOrNull(index) ?: return
@@ -227,3 +246,6 @@ private const val TAG = "KineSyncAndroidAuto"
 
 /** How long the play state must hold before the car's play/pause button is refreshed. */
 private const val BUTTONS_SETTLE_MS = 700L
+
+/** The least time between two taps that send the template again (showButtons). */
+private const val BUTTONS_TAP_REFRESH_MS = 3000L

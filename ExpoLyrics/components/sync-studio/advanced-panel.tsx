@@ -190,7 +190,7 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             apply((p) => resplitSplitWords(p, places, positions).project);
             done(`“${shown.replace(/·/g, '')}” split the new way in ${plural(out.changed, 'line')}. Timing kept.`);
           }} />)}
-        {section('joinsyllables', 'git-merge-outline', 'Join short syllables', `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, inside each word, a syllable shorter than this joins its neighbour until long enough or the word is whole. Joined syllables run from the first start to the last end.`,
+        {section('joinsyllables', 'git-merge-outline', 'Join short syllables', `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, a word sung in less than this becomes one syllable, from its first start to its last end. Longer words keep their syllables.`,
           <JoinSyllablesTool onJoin={(ms, keepCompounds) => {
             const out = joinShortSyllablesIn(project, scope, ms, { keepCompounds });
             if (!out.joins) { done(`No synced syllables under ${ms} ms to join in ${scopeLabel}.`); return; }
@@ -361,7 +361,7 @@ function BreaksTool({ onAdd }: { onAdd: (gapMs: number) => void }) {
 
 function JoinSyllablesTool({ onJoin }: { onJoin: (ms: number, keepCompounds: boolean) => void }) {
   // Starts from the player's "Join syllables less than" (Settings, Advanced) when one is set.
-  const [text, setText] = useState(() => String(joinSyllablesMs() || 150));
+  const [text, setText] = useState(() => String(joinSyllablesMs() || 300));
   const [keepCompounds, setKeepCompounds] = useState(true);
   const ms = clampJoinThreshold(text);
   return <View style={styles.stack}>

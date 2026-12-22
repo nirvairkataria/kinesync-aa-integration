@@ -64,6 +64,22 @@ assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['dil', '
 assert.deepEqual(H.acceptLine(['दिल', 'है', 'बेबी'], ['दिल', 'है', 'baby'], 'english'), ['दिल', 'है', 'baby']);
 assert.equal(H.acceptLine(['दिल', 'है'], ['dil'], 'roman'), null, 'a different number of words is refused');
 assert.deepEqual(H.acceptLine(['दिल', 'hello'], ['dil', 'हेलो'], 'roman'), ['dil', 'hello'], 'a word may only move to the target script');
+// An English sentence in a Hinglish song keeps its English words (he is not है or ही here).
+const sentence = 'I went to his house and he showed me'.split(' ');
+assert.ok(H.looksEnglishLine(sentence));
+assert.deepEqual(H.acceptLine(sentence, sentence.map((word) => (word === 'he' ? 'ही' : word === 'me' ? 'में' : word)), 'devanagari'), sentence, 'English words in an English line stay');
+assert.ok(!H.looksEnglishLine('tu mera dil hai'.split(' ')), 'a Hinglish line is not English');
+assert.ok(!H.looksEnglishLine('to tum ho'.split(' ')), 'too short to judge');
+assert.deepEqual(H.acceptLine('he to mera dil hai'.split(' '), ['है', 'तो', 'मेरा', 'दिल', 'है'], 'devanagari'), ['है', 'तो', 'मेरा', 'दिल', 'है'], 'in a Hinglish line they can be Hindi');
+assert.deepEqual(H.acceptLine(['I', 'love', 'you', 'jaanu'], ['I', 'love', 'you', 'जानू'], 'devanagari'), ['I', 'love', 'you', 'जानू'], 'a Hindi word in a mostly English line still converts');
+// Proper nouns: Latin letters and a capital, in any target.
+assert.deepEqual(H.acceptLine(['मेरी', 'हीर', 'राँझा'], ['मेरी', 'Heer', 'Ranjha'], 'english'), ['मेरी', 'Heer', 'Ranjha']);
+assert.deepEqual(H.acceptLine(['mumbai', 'di', 'kudi'], ['Mumbai', 'ਦੀ', 'ਕੁੜੀ'], 'devanagari'), ['Mumbai', 'ਦੀ', 'ਕੁੜੀ'], 'capitalized, and Punjabi in Gurmukhi');
+assert.deepEqual(H.acceptLine(['love', 'you'], ['Love', 'You'], 'roman'), ['Love', 'You'], 'only the case changed: always allowed');
+// Punjabi in Gurmukhi, even a word Hindi shares, never Gurmukhi for English.
+assert.deepEqual(H.acceptLine(['तैनूं', 'तेरा', 'बेबी'], ['ਤੈਨੂੰ', 'ਤੇਰਾ', 'baby'], 'english'), ['ਤੈਨੂੰ', 'ਤੇਰਾ', 'baby']);
+assert.deepEqual(H.acceptLine(['baby', 'tenu'], ['ਬੇਬੀ', 'ਤੈਨੂੰ'], 'devanagari'), ['baby', 'ਤੈਨੂੰ'], 'a common English word stays English');
+assert.deepEqual(H.acceptLine(['दिल', 'है'], ['ਦਿਲ', 'ਹੈ'], 'roman'), ['दिल', 'है'], 'romanized never writes Gurmukhi');
 
 // Mixed on a romanized (Hinglish) song: its Hindi words go to Devanagari; English songs stay as they are.
 const lyric = (text) => ({ lineStartTime: 0, lineEndTime: 1000, syllables: text.split(' ').map((word, i, all) =>

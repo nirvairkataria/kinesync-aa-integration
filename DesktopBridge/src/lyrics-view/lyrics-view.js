@@ -562,7 +562,7 @@
     <label class="lv-option lv-option-check"><input type="checkbox" id="lv-opt-whole-line" /><span>Translations light up with their line (Spicy)</span></label>
     <label class="lv-option"><span>Join syllables less than</span>
       <span class="lv-option-row"><input type="number" id="lv-opt-join" class="lv-select" min="0" max="${MAX_JOIN_MS}" step="10" placeholder="Off" /> ms</span></label>
-    <p class="lv-option-hint">Inside each word, syllables shorter than this join, so auto-split lrc.red words light up cleanly. Empty or 0 is off. Try 150.</p>`;
+    <p class="lv-option-hint">A word sung in less than this is shown whole, so auto-split lrc.red words light up cleanly. Longer words keep their syllables. Empty or 0 is off. Try 300.</p>`;
   // Floats under the Options button, over the lyrics (its place is set when it opens).
   view.appendChild(panel);
   const autoSelect = panel.querySelector("#lv-opt-auto");

@@ -229,6 +229,8 @@ assert.match(detector, /if \(next === 'background'\) \{ if \(!isAndroidAutoConne
   assert.match(service, /sendTransport\("translate"\)/, 'the translate button reaches the app');
   assert.match(service, /carAppApiLevel >= 2\) setMapActionStrip\(textSize\)/, 'text size is on the map buttons where the car supports them');
   assert.match(service, /addAction\(Action\.PAN\)/, 'the pan button lets the driver leave pan mode, which hides the buttons');
+  assert.match(service, /it\.onTapped = ::showButtons/, 'a tap on the lyrics brings the faded buttons back');
+  assert.match(read('modules/kinesync-android-auto/android/src/main/java/dev/kineticron/kinesync/androidauto/CarLyricsSurface.kt'), /main\.post \{ onTapped\?\.invoke\(\) \}/);
   const auto = read('lib/android-auto.ts');
   assert.match(auto, /event\.command === 'translate'\) \{\s*translateHandler\?\.\(\)/, 'the app handles the translate command');
   assert.match(read('app/(tabs)/index.tsx'), /setAndroidAutoTranslateHandler\(handleTranslate\)/, 'the car button works as the phone\'s translate button');

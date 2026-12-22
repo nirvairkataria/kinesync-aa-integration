@@ -1,19 +1,23 @@
 # Join syllables less than
 
 Settings, Advanced, has "Join syllables less than (ms)". It is off until a
-number is entered and applied. 150 is a good start.
+number is entered and applied. 300 is a good start.
 
 Auto-syllabled syncs (common on lrc.red) cut words into pieces that can last
 only a few dozen milliseconds, too short to light up cleanly. With a threshold
-set, inside each word:
+set, each word is judged as a whole, from its first syllable's start to its
+last syllable's end:
 
-1. Syllables next to each other that are each under the threshold join into
-   one. At 150, three syllables of 140 ms each become one piece of 420 ms.
-2. A piece still under the threshold (a lone short syllable, or a short run
-   that adds up to less) joins its shorter neighbour (the later one on a tie),
-   until every piece is long enough or the word is whole again.
+1. A word sung in less than the threshold is whole again, one piece.
+2. A longer word keeps the syllables it was split into, short ones included.
+   Judging the whole word never leaves a cut in an odd place.
 
-A joined piece starts where its first part started and ends where its last
+"Ignore for this song" (under the setting, while a song plays) leaves a song
+whose syllables are timed well as it is. Ignored songs are listed there, each
+with a button to join it again. They are kept by artist and title
+(`lib/join-syllables/ignored.ts`).
+
+A whole word starts where its first part started and ends where its last
 part ended. Words never join each other: word ends are read as the player
 reads them (spaces, the source's word flags, and Latin letters meeting letter
 to letter).
@@ -27,13 +31,13 @@ syllables.
 Sync Studio's Advanced panel has the same rule as "Join short syllables", for
 the selected lines or the whole song. There it changes the project, so the
 joined syllables are saved and exported, and Undo takes them back. It starts
-from the threshold set in Settings (150 when none is set). Words with an
+from the threshold set in Settings (300 when none is set). Words with an
 unsynced syllable are left alone.
 
 "Keep English compound words split" (on by default) keeps a split that falls
 between two English words, such as some·thing, flat·line or heart·break, even
-when a side is shorter than the threshold. Each side is still joined on its
-own, so some·th·ing becomes some·thing. A split counts when the letters before
+when the word is shorter than the threshold. Each side is judged on its own,
+so a short some·th·ing becomes some·thing. A split counts when the letters before
 it and after it (within the word) are both common English words: a SCOWL word
 list (`lib/sync-studio/compound-words-data.ts`, built by
 `scripts/build-compound-words.cjs`) for three letters or more, plus no, to,

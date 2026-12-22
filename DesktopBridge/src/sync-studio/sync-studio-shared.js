@@ -54179,29 +54179,9 @@
 
   // lib/join-syllables/join.ts
   function joinShortPieces(pieces, thresholdMs, length, merge) {
-    const short = (piece) => length(piece) < thresholdMs;
-    const out = [];
-    let runShort = false;
-    for (const piece of pieces) {
-      if (out.length && runShort && short(piece)) out[out.length - 1] = merge(out[out.length - 1], piece);
-      else {
-        out.push(piece);
-        runShort = short(piece);
-      }
-    }
-    while (out.length > 1) {
-      let shortest = -1;
-      out.forEach((piece, index) => {
-        if (short(piece) && (shortest < 0 || length(piece) < length(out[shortest]))) shortest = index;
-      });
-      if (shortest < 0) break;
-      const before = shortest - 1;
-      const after = shortest + 1;
-      const partner = before < 0 ? after : after >= out.length ? before : length(out[before]) < length(out[after]) ? before : after;
-      const [a, b] = partner < shortest ? [partner, shortest] : [shortest, partner];
-      out.splice(a, 2, merge(out[a], out[b]));
-    }
-    return out;
+    if (pieces.length < 2) return pieces;
+    const whole = pieces.reduce((joined, piece) => merge(joined, piece));
+    return length(whole) < thresholdMs ? [whole] : pieces;
   }
 
   // lib/sync-studio/compound-words-data.ts

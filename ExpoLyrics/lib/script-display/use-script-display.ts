@@ -32,8 +32,11 @@ const pending = new Set<string>();
 const unsaved = new Set<string>();
 let cacheLoaded: Promise<void> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-/** Bumped when a target's instructions change, so its saved answers are asked again (devanagari 2: chandrabindu). */
-const TARGET_VERSION: Record<ScriptTarget, string> = { english: 'english', roman: 'roman', devanagari: 'devanagari2' };
+/**
+ * Bumped when a target's instructions change, so its saved answers are asked again
+ * (devanagari 2: chandrabindu. 3, english 2, roman 2: whole-sentence reading, proper nouns, Punjabi in Gurmukhi).
+ */
+const TARGET_VERSION: Record<ScriptTarget, string> = { english: 'english2', roman: 'roman2', devanagari: 'devanagari3' };
 const keyOf = (target: ScriptTarget, words: string[]) => `${TARGET_VERSION[target]}\u0000${words.join(' ')}`;
 
 function loadCache() {

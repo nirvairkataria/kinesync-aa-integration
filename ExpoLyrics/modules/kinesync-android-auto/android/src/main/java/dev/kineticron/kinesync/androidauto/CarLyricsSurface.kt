@@ -69,6 +69,8 @@ interface CarLyricsLayer {
 class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallback {
   /** A line double-tapped: jump the song there. */
   var onLineDoubleTapped: ((Int) -> Unit)? = null
+  /** Any tap on the lyrics, on the main thread (the screen brings its buttons back). */
+  var onTapped: (() -> Unit)? = null
   private var lastTapLine = -1
   private var lastTapAt = 0L
   private val main = Handler(Looper.getMainLooper())
@@ -178,6 +180,7 @@ class CarLyricsSurface(private val renderer: CarLyricsRenderer) : SurfaceCallbac
   override fun onClick(x: Float, y: Float) = onRender {
     val line = renderer.lineAt(x, y)
     Log.i(TAG, "Tap at $x,$y on line $line")
+    main.post { onTapped?.invoke() }
     tapLine(line)
   }
 
