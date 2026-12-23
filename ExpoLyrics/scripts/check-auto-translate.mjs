@@ -78,24 +78,33 @@ advance(W.AUTO_TRANSLATE_SETTLE_MS - 1);
 assert.equal(asked, 0, 'a newer copy of the lyrics restarts the wait');
 advance(1);
 assert.equal(asked, 1, 'a Spanish song is translated');
+// The answer was lost (a lyrics refresh replaced it): asked again, up to the limit.
+for (let n = 2; n <= W.AUTO_TRANSLATE_ATTEMPTS; n++) {
+  store.setState({ lyrics: [...spanish] }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
+  assert.equal(asked, n, `a song still untranslated is asked again (${n})`);
+}
 store.setState({ lyrics: [...spanish] }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 1, 'once per song, even if the translation fails');
+assert.equal(asked, W.AUTO_TRANSLATE_ATTEMPTS, 'then it gives up for this launch, so a failing song is not asked forever');
+store.setState({ currentTrack: { id: 'a2' }, lyrics: spanish }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
+store.setState({ lyrics: spanish.map((line) => ({ ...line, translatedText: 'x' })) }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
+assert.equal(asked, W.AUTO_TRANSLATE_ATTEMPTS + 1, 'a song whose translation arrived is not asked again');
+const base = W.AUTO_TRANSLATE_ATTEMPTS;
 store.setState({ currentTrack: { id: 'b' }, lyrics: english }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 1, 'an English song is left alone');
+assert.equal(asked, base + 1, 'an English song is left alone');
 touring = true;
 store.setState({ currentTrack: { id: 'c' }, lyrics: korean }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 1, 'not during the player tour');
+assert.equal(asked, base + 1, 'not during the player tour');
 touring = false;
 store.setState({ lyricsMetadata: { translation: { isLoading: true } }, lyrics: [...korean] }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 1, 'not while a translation is already loading');
+assert.equal(asked, base + 1, 'not while a translation is already loading');
 store.setState({ lyricsMetadata: {}, lyrics: [...korean] }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 2, 'then the Korean song is translated');
+assert.equal(asked, base + 2, 'then the Korean song is translated');
 store.setState({ currentTrack: { id: 'e' }, lyricsMetadata: { translation: { isLoading: true } }, lyrics: spanish }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 2, 'waits while another translation loads');
+assert.equal(asked, base + 2, 'waits while another translation loads');
 store.setState({ lyricsMetadata: {} }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 3, 'and tries once it finishes, even with the lyrics unchanged');
+assert.equal(asked, base + 3, 'and tries once it finishes, even with the lyrics unchanged');
 stop();
 store.setState({ currentTrack: { id: 'd' }, lyrics: devanagari }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, 3, 'stopped');
+assert.equal(asked, base + 3, 'stopped');
 
-console.log('Auto-translate checks passed: Hindi, Urdu and Hinglish, other languages, English left alone, already translated, once per song after the lyrics settle.');
+console.log('Auto-translate checks passed: Hindi, Urdu and Hinglish, other languages, English left alone, already translated, after the lyrics settle, asked again while the translation is missing (up to a limit).');

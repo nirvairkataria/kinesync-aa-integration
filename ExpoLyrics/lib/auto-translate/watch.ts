@@ -1,8 +1,11 @@
 /**
  * "Translate automatically": once a song's lyrics have settled, translate them
  * when the setting covers the song's language (lib/auto-translate/detect.ts).
- * Each song is tried once per launch, so a failed or missing translation
- * (no Gemini key, say) never repeats.
+ * A request can be lost without failing: a lyrics refresh that starts after it
+ * (the Spotify ID arriving, say) drops its answer. So a song is asked again,
+ * once its lyrics settle, while it still has no translation, up to
+ * AUTO_TRANSLATE_ATTEMPTS times per launch, so one that cannot be translated
+ * (no Gemini key, say) is not asked forever.
  */
 import { usePlaybackStore } from '@/store/playback-store';
 
@@ -11,6 +14,8 @@ import { autoTranslateMode, onAutoTranslateModeChange } from './setting';
 
 /** Lyrics can arrive in steps (a better source a moment later): wait for them to settle. */
 export const AUTO_TRANSLATE_SETTLE_MS = 2000;
+/** How many times one song is asked before giving up for this launch. */
+export const AUTO_TRANSLATE_ATTEMPTS = 3;
 
 type Timers = { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout };
 
@@ -21,17 +26,20 @@ export function startAutoTranslate({ translate, blocked = () => false, timers = 
   blocked?: () => boolean;
   timers?: Timers;
 }) {
-  const tried = new Set<string>();
+  /** Requests made per song. */
+  const tried = new Map<string, number>();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const check = () => {
     timer = null;
     const state = usePlaybackStore.getState();
     const trackId = state.currentTrack?.id;
-    if (!trackId || tried.has(trackId) || blocked()) return;
+    const attempts = trackId ? tried.get(trackId) ?? 0 : 0;
+    if (!trackId || attempts >= AUTO_TRANSLATE_ATTEMPTS || blocked()) return;
     if (state.lyricsMetadata?.translation?.isLoading) return;
+    // False once the translation is in: the song is done.
     if (!shouldAutoTranslate(state.lyrics, autoTranslateMode(), state.translationLanguage)) return;
-    tried.add(trackId);
+    tried.set(trackId, attempts + 1);
     translate();
   };
   const schedule = () => {
