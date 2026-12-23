@@ -91,6 +91,12 @@ assert.equal(H.looksLikeRomanHindi(hinglish.map((line) => line.syllables.map((s)
 assert.equal(H.looksLikeRomanHindi(english.map((line) => line.syllables.map((s) => s.text.trim()))), false,
   'English songs are not Hindi, even with words like "main", "do", "so" and "na"');
 assert.equal(W.songTarget(hinglish, 'mixed'), 'devanagari', 'Mixed: Hinglish to Devanagari');
+// Short Punjabi and Hinglish lines, most with one such word: still recognized.
+const short = ['mainu mili in London', 'oh my bad habit', 'kare woh travel', 'kal jaa rahi Dubai', 'galey utte diamonds', 'shuru se hi baddie hai',
+  'down usse kabhi bhi nahi', 'party me karna roll up', 'kehndi jiwein feel', 'kara sakda na koi', 'no guidance', 'teri meri perfect timing'];
+assert.equal(H.looksLikeRomanHindi(short.map((line) => line.split(' '))), true, 'a song of short Hinglish and Punjabi lines is recognized');
+const french = ['tu ne sais pas', 'je ne veux pas', 'se lever le matin', 'tu es la plus belle', 'ne me quitte pas', 'tu me manques', 'on se voit demain'];
+assert.equal(H.looksLikeRomanHindi(french.map((line) => line.split(' '))), false, 'French (tu, ne, se) is not Hindi');
 assert.equal(W.songTarget(devanagari, 'mixed'), 'english', 'Mixed: Devanagari songs keep their English words in English letters');
 assert.equal(W.songTarget(english, 'mixed'), null, 'Mixed leaves English songs alone (no Gemini calls)');
 // Already Mixed: Hindi in Devanagari with English words in English letters is left alone.

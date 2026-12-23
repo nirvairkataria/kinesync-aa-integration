@@ -121,17 +121,20 @@
     roman: /* @__PURE__ */ new Set()
   };
   var bare = (word) => word.toLowerCase().replace(/[^\p{L}\p{M}']/gu, "");
-  var ROMAN_HINDI = new Set("hai hain mera meri mere tera teri tere tu tum tujhe tujhko mujhe mujhko hum humein hamara dil pyaar pyar ishq nahi nahin nai kya kyun kyon kaise kahan kahaan jab tab sab kuch kuchh koi aur bhi toh ke ki ka ko se mein mai ne raat baat saath aaj phir yaar jaana jaan zindagi mohabbat sanam chal karo hoga hogi tha thi kabhi tujhse mujhse humko tumko apna apni apne yahan wahan sapna sapne ankhein aankhein hoon hun rahi raha rahe gaya gayi diya liya kar ke liye bina jaise waise mujhpe tujhpe".split(" "));
+  var ROMAN_HINDI = new Set("hai hain mera meri mere tera teri tere tu tum tujhe tujhko mujhe mujhko hum humein hamara dil pyaar pyar ishq nahi nahin nai kya kyun kyon kaise kahan kahaan jab tab sab kuch kuchh koi aur bhi toh ke ki ka ko se mein mai ne raat baat saath aaj phir yaar jaana jaan zindagi mohabbat sanam chal karo hoga hogi tha thi kabhi tujhse mujhse humko tumko apna apni apne yahan wahan sapna sapne ankhein aankhein hoon hun rahi raha rahe gaya gayi diya liya kar ke liye bina jaise waise mujhpe tujhpe maine usse uske uska uski kabhi tabhi jitna utna thoda ghar subah duniya khabar kare karna kardiya varna mainu tainu tenu vich kehndi kehnda sakda sakdi jiwein saade sadde tuhade tusi tussi assi kudi kudiyan munda naal utte sohni sohna kinni painde aape hunda hundi chhaiye laga lagda lagdi".split(" "));
+  var ROMAN_HINDI_SHORT = new Set("tu se ne ki ka ko ke mai kar".split(" "));
   function looksLikeRomanHindi(lines) {
     let latinLines = 0;
     let hindiLines = 0;
+    let someHindi = 0;
     for (const words of lines) {
       if (!words.some((word) => LATIN.test(word)) || words.some((word) => DEVANAGARI.test(word))) continue;
       latinLines++;
       const found = new Set(words.map(bare).filter((word) => ROMAN_HINDI.has(word)));
       if (found.size >= 2) hindiLines++;
+      if ([...found].some((word) => !ROMAN_HINDI_SHORT.has(word))) someHindi++;
     }
-    return hindiLines >= 3 && hindiLines >= latinLines * 0.25;
+    return hindiLines >= 3 && (hindiLines >= latinLines * 0.25 || someHindi >= latinLines * 0.4);
   }
   var VOCABLES = new Set("oh ohh ooh oo woah whoa ah aah aa ha hey ho yeah yeh ya yo uh huh mm mmm hmm na la da".split(" "));
   var ENGLISH_LINE_WORDS = /* @__PURE__ */ new Set([...KEEP.devanagari, ..."he she me to the is are do so in a his her him them us went go goes going gone got get said say says tell told show showed shown see saw seen there here know knew want need feel felt make made take took come came never ever will would could should gonna wanna been have has had not from up down out into over about than then now way day home house life world back right away still only really every some more again too me myself yourself let let's gotta keep give gave call called think thought".split(" ")]);

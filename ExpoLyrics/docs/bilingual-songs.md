@@ -21,10 +21,13 @@ Ranjha, Mumbai or Gucci) are written in Latin letters with a capital letter.
 
 Only what is shown changes. The lyrics in memory, the vault, TTML exports,
 sharing and Sync Studio keep the original text. Songs without Hindi are
-never touched: a song in Latin letters counts as Hinglish only when several
-of its lines each hold at least two very common romanized Hindi words (hai,
-mera, tujhe, nahi, kya, pyaar and the like, never words that are also
-English, such as main, do or na), so English songs are not sent to Gemini.
+never touched: a song in Latin letters counts as Hinglish only when at least
+3 of its lines each hold two very common romanized Hindi or Punjabi words
+(hai, mera, tujhe, nahi, kya, pyaar, mainu, vich, kehndi and the like, never
+words that are also English, such as main, do or na), and either a quarter of
+its lines do or 40% hold at least one (not counting short words other
+languages share, such as tu, se and ne). The second rule catches songs of
+short lines (Kare woh travel). English songs are not sent to Gemini.
 Romanized leaves Hinglish songs as they are, since they already are.
 
 Mixed also leaves a Devanagari song alone when it is already written that way

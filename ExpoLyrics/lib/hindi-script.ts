@@ -67,23 +67,34 @@ const ROMAN_HINDI = new Set(('hai hain mera meri mere tera teri tere tu tum tujh
   + 'dil pyaar pyar ishq nahi nahin nai kya kyun kyon kaise kahan kahaan jab tab sab kuch kuchh koi aur bhi toh '
   + 'ke ki ka ko se mein mai ne raat baat saath aaj phir yaar jaana jaan zindagi mohabbat sanam chal karo '
   + 'hoga hogi tha thi kabhi tujhse mujhse humko tumko apna apni apne yahan wahan sapna sapne ankhein aankhein '
-  + 'hoon hun rahi raha rahe gaya gayi diya liya kar ke liye bina jaise waise mujhpe tujhpe').split(' '));
+  + 'hoon hun rahi raha rahe gaya gayi diya liya kar ke liye bina jaise waise mujhpe tujhpe '
+  // More Hindi, and Punjabi (none of them everyday English words).
+  + 'maine usse uske uska uski kabhi tabhi jitna utna thoda ghar subah duniya khabar kare karna kardiya varna '
+  + 'mainu tainu tenu vich kehndi kehnda sakda sakdi jiwein saade sadde tuhade tusi tussi assi kudi kudiyan '
+  + 'munda naal utte sohni sohna kinni painde aape hunda hundi chhaiye laga lagda lagdi').split(' '));
+/** Short romanized words also common in other languages (tu, se and ne in French or Spanish). */
+const ROMAN_HINDI_SHORT = new Set('tu se ne ki ka ko ke mai kar'.split(' '));
 
 /**
- * Whether a song in Latin letters is Hindi (Hinglish) rather than English:
- * enough lines each hold at least two common romanized Hindi words. Lines are
- * given as words; Devanagari lines are not counted.
+ * Whether a song in Latin letters is Hindi or Punjabi (Hinglish) rather than
+ * English: at least 3 lines each hold two common romanized Hindi words, and
+ * either a quarter of the lines do, or 40% of the lines hold at least one that
+ * is not a short word other languages share (tu, se, ne). The second rule
+ * catches songs of short lines (Kare woh travel). Lines are given as words;
+ * Devanagari lines are not counted.
  */
 export function looksLikeRomanHindi(lines: string[][]) {
   let latinLines = 0;
   let hindiLines = 0;
+  let someHindi = 0;
   for (const words of lines) {
     if (!words.some((word) => LATIN.test(word)) || words.some((word) => DEVANAGARI.test(word))) continue;
     latinLines++;
     const found = new Set(words.map(bare).filter((word) => ROMAN_HINDI.has(word)));
     if (found.size >= 2) hindiLines++;
+    if ([...found].some((word) => !ROMAN_HINDI_SHORT.has(word))) someHindi++;
   }
-  return hindiLines >= 3 && hindiLines >= latinLines * 0.25;
+  return hindiLines >= 3 && (hindiLines >= latinLines * 0.25 || someHindi >= latinLines * 0.4);
 }
 
 /** Sounds sung in any language, which say nothing about how English is written. */
