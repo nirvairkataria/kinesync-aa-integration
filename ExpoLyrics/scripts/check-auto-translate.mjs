@@ -67,7 +67,7 @@ let clock = 0; const due = new Map(); let nextId = 1;
 const timers = { setTimeout: (fn, ms) => { const id = nextId++; due.set(id, [clock + ms, fn]); return id; }, clearTimeout: (id) => due.delete(id) };
 const advance = (ms) => { clock += ms; for (const [id, [at, fn]] of [...due]) if (at <= clock) { due.delete(id); fn(); } };
 let asked = 0; let touring = false;
-const stop = W.startAutoTranslate({ translate: () => { asked++; }, blocked: () => touring, timers });
+const stop = W.startAutoTranslate({ translate: () => { asked++; }, blocked: () => touring, timers, now: () => clock });
 await new Promise((resolve) => setTimeout(resolve, 0)); // the saved setting loads
 
 store.setState({ currentTrack: { id: 'a' }, lyrics: spanish });
@@ -103,8 +103,21 @@ store.setState({ currentTrack: { id: 'e' }, lyricsMetadata: { translation: { isL
 assert.equal(asked, base + 2, 'waits while another translation loads');
 store.setState({ lyricsMetadata: {} }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
 assert.equal(asked, base + 3, 'and tries once it finishes, even with the lyrics unchanged');
+// A loading mark left behind by cancelled work: waited for only so long.
+store.setState({ currentTrack: { id: 'f' }, lyricsMetadata: { translation: { isLoading: true, requestedAt: clock } }, lyrics: korean });
+advance(W.AUTO_TRANSLATE_SETTLE_MS);
+assert.equal(asked, base + 3, 'a fresh loading mark is waited for');
+assert.match(W.autoTranslateStatus(), /Waiting for a translation/);
+advance(W.AUTO_TRANSLATE_LOADING_STALE_MS);
+assert.equal(asked, base + 4, 'a stale one is not, even with nothing else changing');
+assert.match(W.autoTranslateStatus(), /Translating/);
+store.setState({ currentTrack: { id: 'g' }, lyricsMetadata: { translation: { isLoading: true } }, lyrics: [...korean] });
+advance(W.AUTO_TRANSLATE_SETTLE_MS); advance(W.AUTO_TRANSLATE_LOADING_STALE_MS);
+assert.equal(asked, base + 5, 'a loading mark without a time goes stale from when it was first seen');
+store.setState({ currentTrack: { id: 'h' }, lyricsMetadata: {}, lyrics: english }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
+assert.match(W.autoTranslateStatus(), /not in a language the setting covers/, 'says why a song is left alone');
 stop();
 store.setState({ currentTrack: { id: 'd' }, lyrics: devanagari }); advance(W.AUTO_TRANSLATE_SETTLE_MS);
-assert.equal(asked, base + 3, 'stopped');
+assert.equal(asked, base + 5, 'stopped');
 
-console.log('Auto-translate checks passed: Hindi, Urdu and Hinglish, other languages, English left alone, already translated, after the lyrics settle, asked again while the translation is missing (up to a limit).');
+console.log('Auto-translate checks passed: Hindi, Urdu and Hinglish, other languages, English left alone, already translated, after the lyrics settle, asked again while the translation is missing (up to a limit), stale loading marks and the status line.');

@@ -351,6 +351,7 @@ function checkClosedMenu() {
     '@/lib/script-display/setting': { useBilingualMode: () => 'original', setBilingualMode: () => {}, useScriptDisplayStatus: () => '' },
     '@/lib/line-hold/setting': { useHoldLrcRedLines: () => true, setHoldLrcRedLines: () => {} },
     '@/lib/auto-translate/setting': { useAutoTranslateMode: () => 'off', setAutoTranslateMode: () => {} },
+    '@/lib/auto-translate/watch': { useAutoTranslateStatus: () => '' },
     '@/lib/translation-line/setting': { useTranslationWholeLine: () => false, setTranslationWholeLine: () => {} },
     './fast-lyric-loading-switch': { FastLyricLoadingSwitch: 'FastLyricLoadingSwitch' },
     '@/components/ui/motion-pressable': { MotionPressable: 'Button' },

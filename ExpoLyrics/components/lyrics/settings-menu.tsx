@@ -19,6 +19,7 @@ import type { LyricsSourcePreference } from "@/lib/lyrics-sync";
 import { usePlaybackStore, type LyricsStyle } from "@/store/playback-store";
 import { setBilingualMode, useBilingualMode, useScriptDisplayStatus, type BilingualMode } from "@/lib/script-display/setting";
 import { setAutoTranslateMode, useAutoTranslateMode } from "@/lib/auto-translate/setting";
+import { useAutoTranslateStatus } from "@/lib/auto-translate/watch";
 import { setTranslationWholeLine, useTranslationWholeLine } from "@/lib/translation-line/setting";
 import type { AutoTranslateMode } from "@/lib/auto-translate/detect";
 import { setHoldLrcRedLines, useHoldLrcRedLines } from "@/lib/line-hold/setting";
@@ -509,6 +510,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   const bilingualMode = useBilingualMode();
   const holdLrcRedLines = useHoldLrcRedLines();
   const autoTranslate = useAutoTranslateMode();
+  const autoTranslateStatus = useAutoTranslateStatus();
   const translationWholeLine = useTranslationWholeLine();
   const bilingualStatus = useScriptDisplayStatus();
   const landscapeOverlayStyle = isLandscape
@@ -642,6 +644,7 @@ export const SettingsMenu = memo(function SettingsMenu({
                 <Text style={styles.rendererDescription}>
                   Translates a song into your translation language as its lyrics load, like tapping the translate button. Needs a Gemini API key (or the Desktop Bridge).
                 </Text>
+                {autoTranslate !== "off" && autoTranslateStatus ? <Text style={styles.rendererDescription}>{autoTranslateStatus}</Text> : null}
               </MenuSection>
 
               <MenuSection title="Translation lighting">
