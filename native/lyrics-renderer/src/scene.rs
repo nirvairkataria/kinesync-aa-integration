@@ -1522,6 +1522,8 @@ impl TrackScene {
     /// wrapped row at a time as the singing reaches the lower rows (the row
     /// being sung and the one after it stay in view), ending on the bottom.
     /// Ad-libs under the line count too. Lines that fit keep fit_scroll.
+    /// A translation under a voice being sung is scrolled into view as well,
+    /// but never past the row being sung: that row stays on screen.
     fn tall_range_scroll(
         &self,
         start: usize,
@@ -1545,6 +1547,9 @@ impl TrackScene {
         }
         // The lowest point being sung now, plus one more text row of what comes next.
         let mut sung: Option<f64> = None;
+        // The top of that lowest row being sung, and the bottom of the translations under voices being sung.
+        let mut sung_top: f64 = f64::NEG_INFINITY;
+        let mut translation_bottom: f64 = f64::NEG_INFINITY;
         let mut row_height: f64 = 0.0;
         for row in start..=end {
             let Some(cached) = self.cached.get(row) else {
@@ -1562,6 +1567,10 @@ impl TrackScene {
                     + cached.top
                     + voice.offset
                     + voice.padding;
+                if voice.translation.is_some() {
+                    translation_bottom =
+                        translation_bottom.max(origin - voice.padding + voice.box_height());
+                }
                 for line in layout.lines() {
                     let range = line.text_range();
                     let metrics = line.metrics();
@@ -1571,6 +1580,9 @@ impl TrackScene {
                         let low = origin + f64::from(metrics.block_max_coord);
                         row_height = row_height
                             .max(f64::from(metrics.block_max_coord - metrics.block_min_coord));
+                        if sung.is_none_or(|current| low >= current) {
+                            sung_top = origin + f64::from(metrics.block_min_coord);
+                        }
                         sung = Some(sung.map_or(low, |current: f64| current.max(low)));
                     }
                 }
@@ -1585,7 +1597,11 @@ impl TrackScene {
         } else {
             0.0
         };
-        let wanted = sung + lookahead - room;
+        let mut wanted = sung + lookahead - room;
+        // The translation in view too, keeping the row being sung at the anchor or below it.
+        if translation_bottom > wanted + room {
+            wanted = wanted.max((translation_bottom - room).min(sung_top));
+        }
         Some(wanted.clamp(top, bottom - room).max(0.0))
     }
 

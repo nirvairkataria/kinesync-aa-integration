@@ -509,6 +509,81 @@ fn surface_copy_preserves_text_orientation_and_clears_previous_glyphs() {
     assert!(gpu.surface_pixels().unwrap().iter().all(|v| *v == 0));
 }
 
+/// The car (compact): a tall line's translation is scrolled into view while
+/// the line is sung, but never past the row being sung, which stays on screen.
+#[test]
+fn compact_tall_line_shows_its_translation_without_leaving_the_sung_row() {
+    let data = inputs();
+    let item = data["packets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["fixture_line"] == 11 && p["style"] == "spicy" && p["landscape"] == false)
+        .unwrap();
+    let packet = TrackPacket::parse(&serde_json::to_vec(&item["packet"]).unwrap()).unwrap();
+    let mut settings = packet.settings.clone().unwrap();
+    let mut lines = packet.into_lines();
+    let (start, end) = (lines[0].start, lines[0].end);
+    let mut fonts = Fonts::default();
+    fonts
+        .register(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../ExpoLyrics/assets/fonts/SF-Pro-Display-Regular.otf"
+            ))
+            .unwrap(),
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../ExpoLyrics/assets/fonts/SF-Pro-Display-Bold.otf"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+    settings.font_scale = 2.0;
+    settings.compact = true;
+    let plain = {
+        let mut car =
+            TrackScene::with_fonts(lines.clone(), 360, 150, 1.0, Some(&settings), &mut fonts)
+                .unwrap();
+        car.prepare_viewport(0.0).unwrap();
+        car.scroll_target(end - 1.0)
+    };
+    lines[0].paint.as_mut().unwrap().translation =
+        Some("A translation that wraps onto a few rows of its own".into());
+    let mut car =
+        TrackScene::with_fonts(lines, 360, 150, 1.0, Some(&settings), &mut fonts).unwrap();
+    car.prepare_viewport(0.0).unwrap();
+    let voice = car.cached[0].lead();
+    assert!(voice.translation.is_some(), "the translation is laid out");
+    let room = 150.0 - car.scroll_anchor() - crate::ACTIVE_RANGE_BOTTOM_PADDING;
+    let translation_bottom = car.row_top(0) + car.cached[0].top + voice.offset + voice.box_height();
+    let early = car.scroll_target(start + 1.0);
+    let late = car.scroll_target(end - 1.0);
+    let layout = voice.layout.as_ref().unwrap();
+    let text_top = car.row_top(0) + car.cached[0].top + voice.offset + voice.padding;
+    let first_min = layout.lines().next().unwrap().metrics().block_min_coord;
+    assert!(
+        early <= text_top + f64::from(first_min) + 0.5,
+        "the first row being sung still shows: {early}"
+    );
+    assert!(
+        late >= plain - 0.5,
+        "never less far than without the translation: {plain} -> {late}"
+    );
+    // The last row being sung stays on screen: its top is at or below the anchor.
+    let last_min = layout.lines().last().unwrap().metrics().block_min_coord;
+    let last_top =
+        car.row_top(0) + car.cached[0].top + voice.offset + voice.padding + f64::from(last_min);
+    assert!(
+        late <= last_top + 0.5,
+        "never past the row being sung: {late} > {last_top}"
+    );
+    assert!(
+        late >= (translation_bottom - room).min(last_top) - 0.5,
+        "the translation scrolls into view as far as the sung row allows: {late}"
+    );
+}
+
 /// This fork's car layout (compact): a line taller than the screen shows its
 /// top first and moves down a wrapped row at a time as it is sung, instead of
 /// showing its bottom with the top cut off. The phone's layout is unchanged.
