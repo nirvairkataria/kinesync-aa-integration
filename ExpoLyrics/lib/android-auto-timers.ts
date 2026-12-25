@@ -8,7 +8,8 @@
  * lyrics, the Spotify connection heartbeat, retries.
  *
  * So while a car is connected (`connected()`), every new timer is tracked,
- * and while the screen is off (`screenOff()`) it is also scheduled natively on
+ * and while the screen is off or KineSync is in the background (`screenOff()`,
+ * lib/android-auto.ts) it is also scheduled natively on
  * a plain Android Handler; whichever fires first runs it, once (intervals:
  * once per tick). With the screen on, React Native's timers work, so no native
  * backup is made, and when the screen turns off (`screenTurnedOff()`) the

@@ -1,5 +1,5 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
-import { AppRegistry, Platform } from 'react-native';
+import { AppRegistry, AppState, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import {
@@ -89,8 +89,17 @@ if (native && typeof native.startTimer === 'function') {
   // Native backups only while the phone screen is off (React Native's own timers
   // work while it is on); when it turns off, the timers still waiting get theirs.
   let screenOff = native.isScreenOff?.() ?? true;
+  // KineSync in the background with the screen on (another app in front, or the
+  // phone's Android Auto screen) can stop React Native's timers too: the app
+  // draws no frames. Its timers (auto-translate's wait, lyric fetches) get
+  // native backups then as well.
+  let background = AppState.currentState !== 'active';
   const timers = installBackupTimers(globalThis as unknown as Parameters<typeof installBackupTimers>[0], native,
-    isAndroidAutoConnected, () => screenOff, now);
+    isAndroidAutoConnected, () => screenOff || background, now);
+  AppState.addEventListener('change', (state) => {
+    background = state !== 'active';
+    if (background) timers.screenTurnedOff();
+  });
   native.addListener('onBackgroundTimer', ({ id }) => timers.fire(id));
   native.addListener('onScreenChange', ({ off }) => {
     screenOff = Boolean(off);

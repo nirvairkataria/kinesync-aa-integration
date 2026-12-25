@@ -183,6 +183,8 @@ assert.match(kotlin('CarLyricsSurface.kt'), /HandlerThread\("KineSyncCarRender",
 for (const handler of ['onScroll', 'onFling', 'onClick', 'onScale']) assert.match(kotlin('CarLyricsSurface.kt'), new RegExp(`override fun ${handler}\\(`), `the car screen handles ${handler}`);
 assert.doesNotMatch(kotlin('CarLyricsSurface.kt'), /Choreographer\.getInstance/, 'the car frame loop must not stop with the phone screen off');
 assert.match(read('lib/android-auto.ts'), /installBackupTimers\(/, 'JS timers keep running with the phone screen off');
+assert.match(read('lib/android-auto.ts'), /isAndroidAutoConnected, \(\) => screenOff \|\| background, now\)/, 'and with KineSync in the background');
+assert.match(read('lib/android-auto.ts'), /background = state !== 'active';\s+if \(background\) timers\.screenTurnedOff\(\);/, 'timers waiting when it goes to the background get backups');
 assert.match(kotlin('KineSyncCarAppService.kt'), /CarPhoneApp\.startIfNeeded\(carContext\)/, 'the car starts the phone app when it is not running');
 assert.match(read('lib/android-auto.ts'), /consumeCarStart\?\.\(\)\) setTimeout\(\(\) => module\.moveAppToBack/, 'started by the car, the phone app goes to the background');
 assert.match(read('app/(tabs)/index.tsx'), /showCarPlaceholder \? \(\s+<CarLyricsPlaceholder onShow=\{showLyricsOnPhone\} \/>/, 'the phone does not draw the lyrics while the car does');
