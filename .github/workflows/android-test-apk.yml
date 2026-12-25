@@ -96,7 +96,11 @@ jobs:
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           sdkmanager_bin="$(command -v sdkmanager || true)"
           if [[ -z "${sdkmanager_bin}" ]]; then sdkmanager_bin="${sdk_root}/cmdline-tools/latest/bin/sdkmanager"; fi
-          "${sdkmanager_bin}" --install "ndk;${ndk_version}" > /dev/null
+          # The CMake version Loom's ReactAndroid asks for (upstream's android-apk.yml),
+          # installed now so Gradle does not call sdkmanager in the middle of the build.
+          cmake_version=$(node -e 'const fs = require("fs"); const path = "ExpoLyrics/node_modules/react-native-loom/src/ReactAndroid/build.gradle.kts"; const source = fs.readFileSync(path, "utf8"); const match = source.match(/val\s+cmakeVersion\s*=\s*System\.getenv\("CMAKE_VERSION"\)\s*\?:\s*"([0-9.]+)"/); if (!match) throw new Error("Loom ReactAndroid cmakeVersion not found"); process.stdout.write(match[1]);')
+          "${sdkmanager_bin}" --install "ndk;${ndk_version}" "cmake;${cmake_version}" > /dev/null
+          echo "CMAKE_VERSION=${cmake_version}" >> "${GITHUB_ENV}"
           export ANDROID_NDK_HOME="${sdk_root}/ndk/${ndk_version}"
           rustup toolchain install 1.97.0 --profile minimal
           cargo +1.97.0 install cargo-ndk --version 4.1.2 --locked
@@ -115,7 +119,9 @@ jobs:
           portal="https://plugins.gradle.org/m2/org/gradle/toolchains/foojay-resolver-convention/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin/1.0.0/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin-1.0.0.pom"
           for attempt in 1 2 3; do
             set +e
-            ./gradlew --no-daemon --stacktrace --max-workers=2 \
+            # One module at a time (as upstream): Loom's C++ build uses every CPU itself.
+            export CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)"
+            ./gradlew --no-daemon --stacktrace --max-workers=1 \
               '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=768m' \
               -Pkotlin.compiler.execution.strategy=in-process \
               -PreactNativeArchitectures=arm64-v8a \
