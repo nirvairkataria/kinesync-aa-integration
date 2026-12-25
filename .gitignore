@@ -155,3 +155,6 @@ website/*.tsbuildinfo
 ExpoLyrics/KineSync-Android-dev.apk
 
 ExpoLyrics/KineSync-Android.apk
+# Task-local renderer verification artifacts
+/.verify-target/
+/scripts/verification/__pycache__/

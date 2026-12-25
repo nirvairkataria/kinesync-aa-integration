@@ -59,6 +59,7 @@ type SettingsMenuProps = {
   open: boolean;
   landscapeAnchorWidth?: number;
   onClose: () => void;
+  onScannerCoverageChange?: (covered: boolean) => void;
   onReconnectBridge: () => void;
   onRefetchLyrics: () => void;
   onRefetchLyricsFromSource: (source: LyricsSourcePreference) => void;
@@ -411,6 +412,7 @@ export const SettingsMenu = memo(function SettingsMenu({
   open,
   landscapeAnchorWidth,
   onClose,
+  onScannerCoverageChange,
   onReconnectBridge,
   onRefetchLyrics,
   onRefetchLyricsFromSource,
@@ -440,16 +442,37 @@ export const SettingsMenu = memo(function SettingsMenu({
     () => pickedSource !== "auto" ? pickedSource : inferActiveSource(lyricsSource),
     [lyricsSource, pickedSource],
   );
-  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerPresentation, setScannerPresentation] = useState<{ id: number | null; visible: boolean }>({
+    id: null, visible: false,
+  });
   const [scanError, setScanError] = useState("");
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
   const scannerSession = useMemo(() => new ScannerSession(), []);
   const scanHandled = useRef(true);
-  const closeScanner = useCallback(() => {
-    scannerSession.close(); scanHandled.current = true; setScannerOpen(false); setScanError("");
+  const releaseScannerCoverage = useRef<(() => void) | null>(null);
+  const handleScannerShow = useCallback(() => {
+    if (!scannerPresentation.visible || !scannerSession.isCurrent(scannerPresentation.id) ||
+        releaseScannerCoverage.current || !onScannerCoverageChange) return;
+    releaseScannerCoverage.current = () => onScannerCoverageChange(false);
+    onScannerCoverageChange(true);
+  }, [onScannerCoverageChange, scannerPresentation, scannerSession]);
+  const endScannerSession = useCallback(() => {
+    scannerSession.close();
+    const release = releaseScannerCoverage.current;
+    releaseScannerCoverage.current = null;
+    release?.();
   }, [scannerSession]);
-  useEffect(() => () => scannerSession.close(), [scannerSession]);
+  const closeScanner = useCallback(() => {
+    endScannerSession();
+    scanHandled.current = true;
+    setScannerPresentation(current => current.visible ? { ...current, visible: false } : current);
+    setScanError("");
+  }, [endScannerSession]);
+  const dismissScannerPresentation = useCallback(() => {
+    if (scannerSession.isCurrent(scannerPresentation.id)) closeScanner();
+  }, [closeScanner, scannerPresentation.id, scannerSession]);
+  useEffect(() => endScannerSession, [endScannerSession]);
   useEffect(() => { if (open) closeScanner(); }, [open, closeScanner]);
 
   const handleBarcodeScanned = useCallback(({ data }: { data: string }) => {
@@ -496,7 +519,7 @@ export const SettingsMenu = memo(function SettingsMenu({
     if (!scannerSession.isCurrent(run)) return;
     if (granted) {
       onClose();
-      scannerSession.schedule(run, "open", () => setScannerOpen(true), 350);
+      scannerSession.schedule(run, "open", () => setScannerPresentation({ id: run, visible: true }), 350);
     } else {
       setScanError("Camera permission required to scan QR codes");
       scannerSession.schedule(run, "error", () => setScanError(""), 3000);
@@ -717,15 +740,17 @@ export const SettingsMenu = memo(function SettingsMenu({
 
       {/* QR Code Scanner Modal */}
       <Modal
+        key={scannerPresentation.id}
         animationType="slide"
-        visible={scannerOpen}
-        onRequestClose={closeScanner}
+        visible={scannerPresentation.visible}
+        onShow={handleScannerShow}
+        onRequestClose={dismissScannerPresentation}
         supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
       >
         <GestureHandlerRootView style={styles.scannerModalRoot}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={closeScanner}
+            onPress={dismissScannerPresentation}
           />
           <View style={styles.scannerModalContainer}>
             <CameraView
@@ -745,7 +770,7 @@ export const SettingsMenu = memo(function SettingsMenu({
               </View>
             )}
             <Pressable
-              onPress={closeScanner}
+              onPress={dismissScannerPresentation}
               style={styles.scannerCloseButton}
             >
               <BlurView

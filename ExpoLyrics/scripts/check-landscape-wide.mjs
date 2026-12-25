@@ -55,7 +55,7 @@ console.log('Landscape wide layout checks passed: off by default, kept between l
 
 // Pinch zoom (this fork's stand-in for text settings): every lyrics placement pinches, and Rust lays out at the size.
 assert.equal(player.match(/<LyricsPinchZoom enabled=\{!tour\.active && !showEmptyState && !showCarPlaceholder\}>/g)?.length, 3, 'portrait, landscape and wide landscape pinch');
-assert.match(read('components/lyrics/rust/rust-lyrics-view.tsx'), /\* \(isDemo \? 1 : zoom\)/, 'the Rust layout uses the pinched size, not in the tour');
+assert.match(read('components/lyrics/rust/rust-lyrics-view.tsx'), /\* \(useFallbackPlayback \? 1 : zoom\)/, 'the Rust layout uses the pinched size, not in the tour');
 const pinch = read('components/lyrics/lyrics-pinch-zoom.tsx');
 assert.match(pinch, /scheduleOnRN\(setLyricsZoom, next\)/, 'the size is saved when the pinch ends');
 console.log('Pinch zoom checks passed: three placements, Rust layout size, saved on release.');
