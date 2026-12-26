@@ -531,8 +531,10 @@ for (const scenario of [
   { showEmptyState: true, overlay: true },
   { lyricsMounted: false, overlay: true },
   { tour: { onboardingVisible: true }, overlay: true },
+  // This fork: the car placeholder in place of the renderer keeps the tap-to-reveal overlay.
+  { showCarPlaceholder: true, overlay: true },
 ]) {
-  const context = { rustOwnsReveal: true, isLandscape: false, showEmptyState: false,
+  const context = { rustOwnsReveal: true, isLandscape: false, showEmptyState: false, showCarPlaceholder: false,
     lyricsMounted: true,
     tour: { onboardingVisible: false }, ...scenario };
   context.showLyricsRenderer = evaluate(declarations.showLyricsRenderer.getText(ast), context);

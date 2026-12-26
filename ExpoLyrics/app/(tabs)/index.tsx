@@ -1173,7 +1173,9 @@ export default function HomeScreen() {
     setFullscreenAlbumMode(false);
     setTopBarMounted(true);
   }, []);
-  const showLyricsRenderer = lyricsMounted && !showEmptyState && !tour.onboardingVisible;
+  // This fork: the car placeholder stands in for the renderer, so nothing waits on a lyrics view that is not mounted
+  // (the album reveal's wake draw, the renderer's tap-to-reveal).
+  const showLyricsRenderer = lyricsMounted && !showEmptyState && !tour.onboardingVisible && !showCarPlaceholder;
   const completeAlbumWake = useCallback((wakeID: number) => {
     if (pendingAlbumWake.current !== wakeID || !playerVisible || isLandscape || !controlsForeground.current) return;
     cancelAlbumWake();
@@ -1408,14 +1410,14 @@ export default function HomeScreen() {
       exiting={hasTimedNativeSurface ? undefined : PORTRAIT_LYRICS_EXIT}
       style={[
         styles.lyricsContentWrap,
-        showEmptyState && { paddingBottom: Math.max(controlsDockHeight + 12, 210) },
+        (showEmptyState || showCarPlaceholder) && { paddingBottom: Math.max(controlsDockHeight + 12, 210) },
       ]}
     >
       <Reanimated.View style={[styles.lyricsContentInner, lyricsChromeOpacityStyle]}>
         {content}
       </Reanimated.View>
     </Reanimated.View>
-  ), [controlsDockHeight, lyricsChromeOpacityStyle, showEmptyState]);
+  ), [controlsDockHeight, lyricsChromeOpacityStyle, showCarPlaceholder, showEmptyState]);
   // This fork: the lyrics slot, with the car placeholder (Android Auto showing
   // the lyrics) and pinch to zoom. The wide layout shows the same content.
   const landscapeLyricsContent = listeningEmptyState ?? (showCarPlaceholder ? (

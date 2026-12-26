@@ -1,23 +1,22 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { BlurView } from 'expo-blur';
 import { memo } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
-import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 
 import { MotionPressable } from '@/components/ui/motion-pressable';
-
-const entrance = FadeInDown.duration(380).reduceMotion(ReduceMotion.System);
 
 /**
  * Shown instead of the phone's lyrics while Android Auto shows them on the car
  * screen, so both are not drawing at once. "Show lyrics here" brings them
- * back on the phone until the car disconnects.
+ * back on the phone until the car disconnects. No entrance animation of its
+ * own: it appears mid-song, inside the lyrics slot's animated wrapper, and is
+ * drawn at once rather than left waiting on an animation.
  */
 export const CarLyricsPlaceholder = memo(function CarLyricsPlaceholder({ onShow }: { onShow: () => void }) {
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-      <Animated.View entering={entrance} style={styles.card}>
+      <View style={styles.card}>
         <BlurView pointerEvents="none" intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
         <Ionicons name="car-outline" size={28} color="#FFFFFF" />
         <Text style={styles.title}>Lyrics are on the car screen</Text>
@@ -25,7 +24,7 @@ export const CarLyricsPlaceholder = memo(function CarLyricsPlaceholder({ onShow 
           <Ionicons name="phone-portrait-outline" size={18} color="#FFFFFF" />
           <Text style={styles.buttonText}>Show lyrics here</Text>
         </MotionPressable>
-      </Animated.View>
+      </View>
     </ScrollView>
   );
 });
