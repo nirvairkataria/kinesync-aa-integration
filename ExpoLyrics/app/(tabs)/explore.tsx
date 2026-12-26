@@ -161,9 +161,9 @@ function JoinSyllablesSetting() {
   const syllable = clampJoinThreshold(syllableText);
   const unchanged = word === savedWord && syllable === savedSyllable;
   const label = (wordMs: number, syllableMs: number, verb: string) =>
-    wordMs && syllableMs ? `${verb} words under ${wordMs} ms or with a syllable under ${syllableMs} ms`
+    wordMs && syllableMs ? `${verb} words under ${wordMs} ms and syllables under ${syllableMs} ms`
       : wordMs ? `${verb} words under ${wordMs} ms`
-        : `${verb} words with a syllable under ${syllableMs} ms`;
+        : `${verb} syllables under ${syllableMs} ms`;
   return (
     <View>
       <FieldRow label="Join syllables less than (ms)" value={wordText} onChangeText={setWordText} placeholder="Off" keyboardType="numeric" />
@@ -172,7 +172,7 @@ function JoinSyllablesSetting() {
       </Text>
       <FieldRow label="Also join if a syllable is under (ms)" value={syllableText} onChangeText={setSyllableText} placeholder="Off" keyboardType="numeric" />
       <Text style={styles.onboardingHint}>
-        For longer words split unevenly, like dis·gus·ting with two syllables flashing by and a long last one. A word with any syllable shorter than this is shown whole. Try 120. Empty or 0 is off.
+        For longer words split unevenly. Syllables shorter than this join a neighbour in their word, and longer ones stay as they are: dis·gus·ting with "dis" and "gus" flashing by becomes disgus·ting, the long sung "ting" kept. Try 120. Empty or 0 is off.
       </Text>
       <Pressable
         style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}

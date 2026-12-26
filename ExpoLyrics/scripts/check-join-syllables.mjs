@@ -32,15 +32,18 @@ assert.equal(J.joinShortSyllables(beautiful, 30), beautiful, 'nothing below the 
 assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 140, true), s('b', 140, 280, true), s('c', 280, 420, false)], 450)), ['abc'], 'three short syllables in a 420 ms word at 450: one piece');
 assert.deepEqual(texts(J.joinShortSyllables([s('long', 0, 400, true), s('x', 400, 450, true), s('y', 450, 500, false)], 150)), ['long', 'x', 'y'], 'no partial joins inside a long word');
 
-// "Also join if a syllable is under": a long word split unevenly goes whole too.
+// "Also join if a syllable is under": only the short syllables join; long sung ones stay.
 // dis·gus·ting, 560 ms in all, with "dis" and "gus" flashing by.
 const disgusting = [s('dis', 0, 60, true), s('gus', 60, 120, true), s('ting ', 120, 560, false), s('day', 560, 900, false)];
 assert.equal(J.joinShortSyllables(disgusting, 300), disgusting, 'the word rule alone leaves a long word split');
-assert.deepEqual(texts(J.joinShortSyllables(disgusting, { syllableMs: 100 })), ['disgusting ', 'day'], 'a syllable under the second threshold: the whole word, never a partial join');
-const whole = J.joinShortSyllables(disgusting, { syllableMs: 100 })[0];
-assert.deepEqual([whole.startTime, whole.endTime, whole.isPartOfWord], [0, 560, false], 'from its first start to its last end');
+const uneven = J.joinShortSyllables(disgusting, { syllableMs: 100 });
+assert.deepEqual(texts(uneven), ['disgus', 'ting ', 'day'], 'the two short syllables join each other, the long one stays its own');
+assert.deepEqual([uneven[0].startTime, uneven[0].endTime, uneven[0].isPartOfWord], [0, 120, true], 'the joined piece spans both and still continues the word');
+assert.deepEqual(texts(J.joinShortSyllables(disgusting, { syllableMs: 200 })), ['disgusting ', 'day'], 'still short after joining: on to the shorter neighbour');
 assert.equal(J.joinShortSyllables(disgusting, { syllableMs: 60 }), disgusting, 'a syllable exactly at the threshold keeps the split');
-assert.deepEqual(texts(J.joinShortSyllables(disgusting, { wordMs: 300, syllableMs: 100 })), ['disgusting ', 'day'], 'either rule joins a word');
+assert.deepEqual(texts(J.joinShortSyllables([s('beau', 0, 200, true), s('ti', 200, 250, true), s('ful', 250, 900, false)], { syllableMs: 100 })), ['beauti', 'ful'], 'a lone short syllable joins its shorter neighbour');
+assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 300, true), s('b', 300, 350, true), s('c', 350, 650, false)], { syllableMs: 100 })), ['a', 'bc'], 'on a tie, the next one');
+assert.deepEqual(texts(J.joinShortSyllables(disgusting, { wordMs: 600, syllableMs: 100 })), ['disgusting ', 'day'], 'a word under the word rule goes whole first');
 assert.equal(J.joinShortSyllables(disgusting, { wordMs: 0, syllableMs: 0 }), disgusting, 'both off: the same syllables');
 const even = [s('beau', 0, 200, true), s('ti', 200, 400, true), s('ful', 400, 650, false)];
 assert.equal(J.joinShortSyllables(even, { syllableMs: 150 }), even, 'an evenly split word keeps its syllables');

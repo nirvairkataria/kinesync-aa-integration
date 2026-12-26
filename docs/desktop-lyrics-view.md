@@ -23,7 +23,7 @@ The Desktop Bridge can show the lyrics of the song playing in desktop Spotify, t
   - **Translate into**: the phone's translation language (the phone tells the bridge when it connects and when the setting changes), or a language picked here. Translate and Translate automatically both use it.
   - **Translations light up with their line**: in the Spicy style each translation brightens with its line in a quarter of a second, instead of staying dim. The AMLL style already lights it with its line.
   - **Join syllables less than**: as in the app's Settings, a word sung in less than this is shown whole, so auto-split lrc.red words light up cleanly. Display only.
-  - **Also join if a syllable is under**: as in the app's Settings, a word with a syllable shorter than this is shown whole too (dis·gus·ting with two syllables flashing by). Display only.
+  - **Also join if a syllable is under**: as in the app's Settings, a syllable shorter than this joins a neighbour in its word, and longer ones stay (dis·gus·ting with two flashing syllables becomes disgus·ting). Display only.
 
   The main window and the pop-out share these options.
 - **Pin on top** keeps the bridge window above other windows.

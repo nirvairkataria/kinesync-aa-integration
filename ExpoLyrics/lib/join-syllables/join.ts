@@ -3,10 +3,10 @@
  * into pieces too short to light up cleanly. A word sung in less than the
  * threshold (its first start to its last end) is whole again, one piece
  * running from the first part's start to the last part's end. "Also join if a
- * syllable is under" does the same for a longer word with a piece shorter than
- * its own threshold (dis·gus·ting with "dis" and "gus" flashing by), so an
- * uneven split goes whole too. Other words keep their syllables as they are.
- * Words never join each other.
+ * syllable is under" joins only the syllables shorter than its own threshold,
+ * inside a longer word: dis·gus·ting with "dis" and "gus" flashing by becomes
+ * disgus·ting, and the long sung "ting" stays its own syllable. Words never
+ * join each other.
  *
  * Display only: the lyrics in the store, the vault and exports keep their timing.
  */
@@ -15,9 +15,9 @@ import type { LyricLine, LyricSyllable } from '@/types/bridge';
 const length = (syllable: LyricSyllable) => syllable.endTime - syllable.startTime;
 
 /**
- * When a word goes whole: `wordMs`, the word sung in less than this; `syllableMs`,
- * any of its syllables shorter than this. 0 (or missing) leaves that rule off.
- * A plain number is `wordMs` alone.
+ * `wordMs`: a word sung in less than this goes whole. `syllableMs`: a syllable
+ * shorter than this joins a neighbour in its word. 0 (or missing) leaves that
+ * rule off. A plain number is `wordMs` alone.
  */
 export type JoinRule = number | { wordMs?: number; syllableMs?: number };
 
@@ -60,20 +60,32 @@ function merge(first: LyricSyllable, second: LyricSyllable): LyricSyllable {
 }
 
 /**
- * One word's pieces, judged as a whole (shared with Sync Studio's "Join short
- * syllables", lib/sync-studio/advanced.ts): a word sung in less than the
- * rule's `wordMs`, first start to last end, or with a piece shorter than its
- * `syllableMs`, becomes one piece. Any other word keeps the syllables it was
- * split into. Judging the word rather than each piece never leaves a cut in an
- * odd place.
+ * One word's pieces (shared with Sync Studio's "Join short syllables",
+ * lib/sync-studio/advanced.ts). A word sung in less than the rule's `wordMs`,
+ * first start to last end, becomes one piece: judging the whole word never
+ * leaves a cut in an odd place. Otherwise, with `syllableMs`, each piece
+ * shorter than it joins its shorter neighbour (the next one on a tie), again
+ * until every piece is at least that long, so short pieces join each other
+ * first and long sung ones stay their own (dis·gus·ting at 60, 60 and 440 ms
+ * becomes disgus·ting at 100). Any other word keeps its syllables.
  */
 export function joinShortPieces<T>(pieces: T[], rule: JoinRule, length: (piece: T) => number, merge: (first: T, second: T) => T): T[] {
   if (pieces.length < 2) return pieces;
   const { wordMs, syllableMs } = ruleParts(rule);
-  const whole = pieces.reduce((joined, piece) => merge(joined, piece));
-  if (wordMs > 0 && length(whole) < wordMs) return [whole];
-  if (syllableMs > 0 && pieces.some((piece) => length(piece) < syllableMs)) return [whole];
-  return pieces;
+  if (wordMs > 0) {
+    const whole = pieces.reduce((joined, piece) => merge(joined, piece));
+    if (length(whole) < wordMs) return [whole];
+  }
+  if (!(syllableMs > 0)) return pieces;
+  const out = [...pieces];
+  for (let i = out.findIndex((piece) => length(piece) < syllableMs); i >= 0 && out.length > 1; i = out.findIndex((piece) => length(piece) < syllableMs)) {
+    const before = i > 0 ? out[i - 1] : undefined;
+    const after = i < out.length - 1 ? out[i + 1] : undefined;
+    const intoBefore = before !== undefined && (after === undefined || length(before) < length(after));
+    if (intoBefore) out.splice(i - 1, 2, merge(before!, out[i]));
+    else out.splice(i, 2, merge(out[i], after!));
+  }
+  return out.length === pieces.length ? pieces : out;
 }
 
 const joinWord = (pieces: LyricSyllable[], rule: JoinRule) => joinShortPieces(pieces, rule, length, merge);

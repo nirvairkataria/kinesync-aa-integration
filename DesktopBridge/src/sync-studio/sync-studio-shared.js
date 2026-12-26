@@ -54186,10 +54186,20 @@
   function joinShortPieces(pieces, rule, length, merge) {
     if (pieces.length < 2) return pieces;
     const { wordMs, syllableMs } = ruleParts(rule);
-    const whole = pieces.reduce((joined, piece) => merge(joined, piece));
-    if (wordMs > 0 && length(whole) < wordMs) return [whole];
-    if (syllableMs > 0 && pieces.some((piece) => length(piece) < syllableMs)) return [whole];
-    return pieces;
+    if (wordMs > 0) {
+      const whole = pieces.reduce((joined, piece) => merge(joined, piece));
+      if (length(whole) < wordMs) return [whole];
+    }
+    if (!(syllableMs > 0)) return pieces;
+    const out = [...pieces];
+    for (let i = out.findIndex((piece) => length(piece) < syllableMs); i >= 0 && out.length > 1; i = out.findIndex((piece) => length(piece) < syllableMs)) {
+      const before = i > 0 ? out[i - 1] : void 0;
+      const after = i < out.length - 1 ? out[i + 1] : void 0;
+      const intoBefore = before !== void 0 && (after === void 0 || length(before) < length(after));
+      if (intoBefore) out.splice(i - 1, 2, merge(before, out[i]));
+      else out.splice(i, 2, merge(out[i], after));
+    }
+    return out.length === pieces.length ? pieces : out;
   }
 
   // lib/sync-studio/compound-words-data.ts

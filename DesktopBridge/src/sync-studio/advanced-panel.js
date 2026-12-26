@@ -211,10 +211,10 @@
         ${section("tidy", "Tidy capitals and punctuation", `In ${scopeLabel}. Timing stays.`,
           `<div class="row">${button("capitalize", "Capitalise first words")}${button("punctuation", "Remove end , and .")}${button("lowercase", "Lowercase other words")}</div>`)}
         ${section("unsplit", "Remove / edit syllables in words", "Pick a word split into syllables, then make it whole again or split it another way, in the lines you pick.", unsplitBody(current))}
-        ${section("joinsyllables", "Join short syllables", `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, a word sung in less than the first time, or with a syllable shorter than the second, becomes one syllable, from its first start to its last end. Other words keep their syllables.`,
+        ${section("joinsyllables", "Join short syllables", `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, a word sung in less than the first time becomes one syllable, from its first start to its last end, and a syllable shorter than the second joins a neighbour in its word. Other syllables stay.`,
           `<div class="time-row"><span class="time-label">Words under</span><input type="number" step="10" min="1" max="2000" data-field="joinMs" value="${escape(fields.joinMs)}" /> ms</div>
            <div class="time-row"><span class="time-label">Or a syllable under</span><input type="number" step="10" min="1" max="2000" placeholder="Off" data-field="joinSyllableMs" value="${escape(fields.joinSyllableMs)}" /> ms</div>
-           <p class="muted small">The second one is for longer words split unevenly, like dis·gus·ting with two syllables flashing by. Try 120.</p>
+           <p class="muted small">The second one joins only syllables shorter than it, into a neighbour in their word, so long sung syllables stay: dis·gus·ting with two flashing syllables becomes disgus·ting. Try 120.</p>
            ${check("keepCompounds", "Keep English compound words split (some·thing, flat·line)", fields.keepCompounds)}
            ${fields.keepCompounds ? '<p class="muted small">A split between two English words stays, and each side is joined on its own. A few ordinary words made of two words (car·pet, sea·son) keep their split too.</p>' : ""}
            ${button("joinsyllables", "Join syllables", { cls: "button primary" })}`)}

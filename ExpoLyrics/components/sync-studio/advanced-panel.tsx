@@ -190,7 +190,7 @@ export function AdvancedPanel({ open, project, selection, position, syllableLang
             apply((p) => resplitSplitWords(p, places, positions).project);
             done(`“${shown.replace(/·/g, '')}” split the new way in ${plural(out.changed, 'line')}. Timing kept.`);
           }} />)}
-        {section('joinsyllables', 'git-merge-outline', 'Join short syllables', `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, a word sung in less than the first time, or with a syllable shorter than the second, becomes one syllable, from its first start to its last end. Other words keep their syllables.`,
+        {section('joinsyllables', 'git-merge-outline', 'Join short syllables', `Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. In ${scopeLabel}, a word sung in less than the first time becomes one syllable, from its first start to its last end, and a syllable shorter than the second joins a neighbour in its word. Other syllables stay.`,
           <JoinSyllablesTool onJoin={(rule, keepCompounds) => {
             const out = joinShortSyllablesIn(project, scope, rule, { keepCompounds });
             if (!out.joins) { done(`No synced words to join in ${scopeLabel}.`); return; }
@@ -379,7 +379,7 @@ function JoinSyllablesTool({ onJoin }: { onJoin: (rule: { wordMs: number; syllab
         placeholder="Off" placeholderTextColor={Design.muted} accessibilityLabel="Shortest syllable, in milliseconds" />
       <Text style={styles.hint}>ms</Text>
     </View>
-    <Text style={styles.hint}>The second one is for longer words split unevenly, like dis·gus·ting with two syllables flashing by. Try 120.</Text>
+    <Text style={styles.hint}>The second one joins only syllables shorter than it, into a neighbour in their word, so long sung syllables stay: dis·gus·ting with two flashing syllables becomes disgus·ting. Try 120.</Text>
     <Button style={styles.secondary} onPress={() => setKeepCompounds((on) => !on)} accessibilityRole="checkbox" accessibilityState={{ checked: keepCompounds }}>
       <Ionicons name={keepCompounds ? 'checkbox' : 'square-outline'} size={18} color={keepCompounds ? Design.accent : Design.text} />
       <Text style={[styles.buttonText, styles.flex]}>Keep English compound words split (some·thing, flat·line)</Text>

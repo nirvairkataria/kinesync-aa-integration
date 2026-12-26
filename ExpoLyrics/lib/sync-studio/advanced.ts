@@ -317,9 +317,10 @@ export function splitSyllablesIn(project: StudioProject, indices: number[] | nul
 
 /**
  * "Join short syllables": each word of these rows (or the whole song) sung in
- * less than the rule's `wordMs`, first start to last end, or with a syllable
- * shorter than its `syllableMs`, becomes one syllable, running from the first
- * part's start to the last part's end. Other words keep their syllables.
+ * less than the rule's `wordMs`, first start to last end, becomes one
+ * syllable, running from the first part's start to the last part's end, and a
+ * syllable shorter than its `syllableMs` joins a neighbour in its word (long
+ * sung ones stay their own). Other syllables stay.
  * Words with an unsynced syllable are left alone. The same rule as the
  * player's "Join syllables" settings (lib/join-syllables/join.ts), saved this time.
  * With `keepCompounds`, a split between two English words (some·thing,

@@ -566,7 +566,7 @@
     <p class="lv-option-hint">A word sung in less than this is shown whole, so auto-split lrc.red words light up cleanly. Empty or 0 is off. Try 300.</p>
     <label class="lv-option"><span>Also join if a syllable is under</span>
       <span class="lv-option-row"><input type="number" id="lv-opt-join-syllable" class="lv-select" min="0" max="${MAX_JOIN_MS}" step="10" placeholder="Off" /> ms</span></label>
-    <p class="lv-option-hint">For longer words split unevenly, like dis·gus·ting with two syllables flashing by. A word with any syllable shorter than this is shown whole. Empty or 0 is off. Try 120.</p>`;
+    <p class="lv-option-hint">Syllables shorter than this join a neighbour in their word, and longer ones stay (dis·gus·ting with two flashing syllables becomes disgus·ting). Empty or 0 is off. Try 120.</p>`;
   // Floats under the Options button, over the lyrics (its place is set when it opens).
   view.appendChild(panel);
   const autoSelect = panel.querySelector("#lv-opt-auto");

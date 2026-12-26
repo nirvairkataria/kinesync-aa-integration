@@ -16,9 +16,12 @@ last syllable's end:
 "Also join if a syllable is under (ms)", just below, is for longer words split
 unevenly, such as dis·gus·ting with "dis" and "gus" at 60 ms each and "ting"
 held for 440 ms. The word is too long for the first setting, but two of its
-syllables flash by. With this set, a word with any syllable shorter than it is
-whole again too. It is off until a number is entered. 120 is a good start.
-Either setting joins a word, and the button applies both.
+syllables flash by. With this set, only the syllables shorter than it join: a
+short syllable joins its shorter neighbour in the word (the next one on a tie),
+again until none is left that short. Short syllables so join each other first,
+and long sung ones stay their own: dis·gus·ting at 100 becomes disgus·ting,
+"ting" kept. It is off until a number is entered. 120 is a good start. A word
+under the first setting still goes whole, and the button applies both.
 
 "Ignore for this song" (under the setting, while a song plays) leaves a song
 whose syllables are timed well as it is. Ignored songs are listed there, each
