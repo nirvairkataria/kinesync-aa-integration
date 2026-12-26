@@ -22,7 +22,8 @@ The Desktop Bridge can show the lyrics of the song playing in desktop Spotify, t
   - **Translate automatically**: Off, Hindi and Urdu songs, or songs not in English. As on the phone, a matching song is translated once, two seconds after its lyrics arrive, and translations are turned on.
   - **Translate into**: the phone's translation language (the phone tells the bridge when it connects and when the setting changes), or a language picked here. Translate and Translate automatically both use it.
   - **Translations light up with their line**: in the Spicy style each translation brightens with its line in a quarter of a second, instead of staying dim. The AMLL style already lights it with its line.
-  - **Join syllables less than**: as in the app's Settings, syllables shorter than this join inside each word, so auto-split lrc.red words light up cleanly. Display only.
+  - **Join syllables less than**: as in the app's Settings, a word sung in less than this is shown whole, so auto-split lrc.red words light up cleanly. Display only.
+  - **Also join if a syllable is under**: as in the app's Settings, a word with a syllable shorter than this is shown whole too (dis·gus·ting with two syllables flashing by). Display only.
 
   The main window and the pop-out share these options.
 - **Pin on top** keeps the bridge window above other windows.

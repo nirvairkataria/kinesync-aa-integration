@@ -9,8 +9,16 @@ set, each word is judged as a whole, from its first syllable's start to its
 last syllable's end:
 
 1. A word sung in less than the threshold is whole again, one piece.
-2. A longer word keeps the syllables it was split into, short ones included.
-   Judging the whole word never leaves a cut in an odd place.
+2. A longer word keeps the syllables it was split into, short ones included,
+   unless the second setting below joins it. Judging the whole word never
+   leaves a cut in an odd place.
+
+"Also join if a syllable is under (ms)", just below, is for longer words split
+unevenly, such as dis·gus·ting with "dis" and "gus" at 60 ms each and "ting"
+held for 440 ms. The word is too long for the first setting, but two of its
+syllables flash by. With this set, a word with any syllable shorter than it is
+whole again too. It is off until a number is entered. 120 is a good start.
+Either setting joins a word, and the button applies both.
 
 "Ignore for this song" (under the setting, while a song plays) leaves a song
 whose syllables are timed well as it is. Ignored songs are listed there, each
@@ -28,10 +36,11 @@ syllables.
 
 ## In Sync Studio
 
-Sync Studio's Advanced panel has the same rule as "Join short syllables", for
-the selected lines or the whole song. There it changes the project, so the
-joined syllables are saved and exported, and Undo takes them back. It starts
-from the threshold set in Settings (300 when none is set). Words with an
+Sync Studio's Advanced panel has the same rules as "Join short syllables"
+("Words under" and "Or a syllable under"), for the selected lines or the whole
+song. There it changes the project, so the joined syllables are saved and
+exported, and Undo takes them back. It starts from the settings (300 for words
+when none is set, and the syllable rule off). Words with an
 unsynced syllable are left alone.
 
 "Keep English compound words split" (on by default) keeps a split that falls
@@ -51,6 +60,6 @@ joined. Other scripts are never treated as compounds.
 
 - `lib/join-syllables/join.ts` joins the pieces (`joinShortPieces` is shared
   with Sync Studio's `joinShortSyllablesIn` in `lib/sync-studio/advanced.ts`).
-- `lib/join-syllables/setting.ts` keeps the threshold.
+- `lib/join-syllables/setting.ts` keeps both thresholds.
 - `lib/display-lyrics.ts` and `lib/android-auto.ts` apply it.
 - `scripts/check-join-syllables.mjs` tests it, with translation lighting.

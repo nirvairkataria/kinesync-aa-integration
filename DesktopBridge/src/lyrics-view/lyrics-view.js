@@ -81,7 +81,7 @@
 
   const OPTIONS_KEY = "kinesync.lyricsView.options";
   const PHONE_LANGUAGE_KEY = "kinesync.lyricsView.phoneTranslationLanguage";
-  const DEFAULT_OPTIONS = { autoTranslate: "off", language: "phone", wholeLine: false, joinMs: 0 };
+  const DEFAULT_OPTIONS = { autoTranslate: "off", language: "phone", wholeLine: false, joinMs: 0, joinSyllableMs: 0 };
   const MAX_JOIN_MS = 2000;
   // Like the phone's "Translate automatically": wait for the lyrics to settle, then translate once per song.
   const AUTO_TRANSLATE_SETTLE_MS = 2000;
@@ -98,6 +98,7 @@
     if (options.language !== "phone" && !LANGUAGES.includes(options.language)) options.language = "phone";
     options.wholeLine = options.wholeLine === true;
     options.joinMs = clampJoin(options.joinMs);
+    options.joinSyllableMs = clampJoin(options.joinSyllableMs);
     return options;
   };
   let options = readOptions();
@@ -155,9 +156,9 @@
   const sendLyrics = () => {
     const packet = currentLyrics();
     const original = Array.isArray(packet?.lyrics) ? packet.lyrics : [];
-    // "Join syllables less than", as the phone shows it (display only). Line indices stay the same.
-    const lyrics = options.joinMs && typeof shared.joinShortSyllablesInLyrics === "function"
-      ? shared.joinShortSyllablesInLyrics(original, options.joinMs)
+    // The "Join syllables" settings, as the phone shows them (display only). Line indices stay the same.
+    const lyrics = (options.joinMs || options.joinSyllableMs) && typeof shared.joinShortSyllablesInLyrics === "function"
+      ? shared.joinShortSyllablesInLyrics(original, { wordMs: options.joinMs, syllableMs: options.joinSyllableMs })
       : original;
     const source = String(packet?.source || "");
     const metadata = packet?.metadata || {};
@@ -562,19 +563,24 @@
     <label class="lv-option lv-option-check"><input type="checkbox" id="lv-opt-whole-line" /><span>Translations light up with their line (Spicy)</span></label>
     <label class="lv-option"><span>Join syllables less than</span>
       <span class="lv-option-row"><input type="number" id="lv-opt-join" class="lv-select" min="0" max="${MAX_JOIN_MS}" step="10" placeholder="Off" /> ms</span></label>
-    <p class="lv-option-hint">A word sung in less than this is shown whole, so auto-split lrc.red words light up cleanly. Longer words keep their syllables. Empty or 0 is off. Try 300.</p>`;
+    <p class="lv-option-hint">A word sung in less than this is shown whole, so auto-split lrc.red words light up cleanly. Empty or 0 is off. Try 300.</p>
+    <label class="lv-option"><span>Also join if a syllable is under</span>
+      <span class="lv-option-row"><input type="number" id="lv-opt-join-syllable" class="lv-select" min="0" max="${MAX_JOIN_MS}" step="10" placeholder="Off" /> ms</span></label>
+    <p class="lv-option-hint">For longer words split unevenly, like dis·gus·ting with two syllables flashing by. A word with any syllable shorter than this is shown whole. Empty or 0 is off. Try 120.</p>`;
   // Floats under the Options button, over the lyrics (its place is set when it opens).
   view.appendChild(panel);
   const autoSelect = panel.querySelector("#lv-opt-auto");
   const languageSelect = panel.querySelector("#lv-opt-language");
   const wholeLineBox = panel.querySelector("#lv-opt-whole-line");
   const joinInput = panel.querySelector("#lv-opt-join");
+  const joinSyllableInput = panel.querySelector("#lv-opt-join-syllable");
   const renderOptions = () => {
     autoSelect.value = options.autoTranslate;
     panel.querySelector("#lv-opt-language-phone").textContent = `Same as the phone (${phoneLanguage || "not known yet, English"})`;
     languageSelect.value = options.language;
     wholeLineBox.checked = options.wholeLine;
     if (document.activeElement !== joinInput) joinInput.value = options.joinMs ? String(options.joinMs) : "";
+    if (document.activeElement !== joinSyllableInput) joinSyllableInput.value = options.joinSyllableMs ? String(options.joinSyllableMs) : "";
   };
   const changeOptions = (next) => {
     const before = options;
@@ -582,13 +588,14 @@
     saveOptions();
     renderOptions();
     if (before.wholeLine !== options.wholeLine) sendOptions();
-    if (before.joinMs !== options.joinMs) sendLyrics();
+    if (before.joinMs !== options.joinMs || before.joinSyllableMs !== options.joinSyllableMs) sendLyrics();
     if (before.autoTranslate !== options.autoTranslate || before.language !== options.language) scheduleAutoTranslate();
   };
   autoSelect.addEventListener("change", () => changeOptions({ autoTranslate: autoSelect.value }));
   languageSelect.addEventListener("change", () => changeOptions({ language: languageSelect.value }));
   wholeLineBox.addEventListener("change", () => changeOptions({ wholeLine: wholeLineBox.checked }));
   joinInput.addEventListener("change", () => changeOptions({ joinMs: clampJoin(joinInput.value) }));
+  joinSyllableInput.addEventListener("change", () => changeOptions({ joinSyllableMs: clampJoin(joinSyllableInput.value) }));
   const showPanel = (show) => {
     panel.hidden = !show;
     optionsButton.setAttribute("aria-expanded", String(show));

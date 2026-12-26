@@ -10,7 +10,7 @@ import {
   type StudioLine, type StudioProject, type StudioWord,
 } from '@/lib/sync-studio/engine';
 import { guessLineSyllables, type SyllableLanguage } from '@/lib/sync-studio/syllables';
-import { joinShortPieces } from '@/lib/join-syllables/join';
+import { joinRuleOn, joinShortPieces, type JoinRule } from '@/lib/join-syllables/join';
 import { isCompoundSplit } from '@/lib/sync-studio/compound-words';
 
 const round = (value: number) => Math.max(0, Math.round(value));
@@ -317,21 +317,21 @@ export function splitSyllablesIn(project: StudioProject, indices: number[] | nul
 
 /**
  * "Join short syllables": each word of these rows (or the whole song) sung in
- * less than `thresholdMs`, first start to last end, becomes one syllable,
- * running from the first part's start to the last part's end. Longer words
- * keep their syllables. Words with
- * an unsynced syllable are left alone. The same rule as the player's "Join
- * syllables less than" setting (lib/join-syllables/join.ts), saved this time.
+ * less than the rule's `wordMs`, first start to last end, or with a syllable
+ * shorter than its `syllableMs`, becomes one syllable, running from the first
+ * part's start to the last part's end. Other words keep their syllables.
+ * Words with an unsynced syllable are left alone. The same rule as the
+ * player's "Join syllables" settings (lib/join-syllables/join.ts), saved this time.
  * With `keepCompounds`, a split between two English words (some·thing,
  * flat·line, lib/sync-studio/compound-words.ts) stays: each side is joined on
  * its own (whole when that side is shorter than the threshold), never across it.
  */
-export function joinShortSyllablesIn(project: StudioProject, indices: number[] | null, thresholdMs: number,
+export function joinShortSyllablesIn(project: StudioProject, indices: number[] | null, rule: JoinRule,
   { keepCompounds = false }: { keepCompounds?: boolean } = {}) {
   const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
   let words = 0;
   let joins = 0;
-  if (!(thresholdMs > 0)) return { project, words, joins };
+  if (!joinRuleOn(rule)) return { project, words, joins };
   const length = (unit: StudioWord) => (unit.end ?? 0) - (unit.start ?? 0);
   const merge = (a: StudioWord, b: StudioWord): StudioWord => ({ text: a.text + b.text, start: Math.min(a.start!, b.start!), end: Math.max(a.end!, b.end!),
     ...(b.joinNext ? { joinNext: true } : {}) });
@@ -343,7 +343,7 @@ export function joinShortSyllablesIn(project: StudioProject, indices: number[] |
       const pieces = row.words.slice(group.from, group.to + 1);
       const timed = pieces.every((unit) => unit.start != null && unit.end != null);
       const joined = pieces.length > 1 && timed
-        ? compoundParts(pieces, keepCompounds).flatMap((part) => joinShortPieces(part, thresholdMs, length, merge))
+        ? compoundParts(pieces, keepCompounds).flatMap((part) => joinShortPieces(part, rule, length, merge))
         : pieces;
       if (joined.length !== pieces.length) { changed = true; words++; joins += pieces.length - joined.length; }
       units.push(...joined);

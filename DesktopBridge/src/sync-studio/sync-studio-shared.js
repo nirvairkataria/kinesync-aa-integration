@@ -54178,10 +54178,18 @@
   }
 
   // lib/join-syllables/join.ts
-  function joinShortPieces(pieces, thresholdMs, length, merge) {
+  var ruleParts = (rule) => typeof rule === "number" ? { wordMs: rule, syllableMs: 0 } : { wordMs: rule.wordMs ?? 0, syllableMs: rule.syllableMs ?? 0 };
+  function joinRuleOn(rule) {
+    const { wordMs, syllableMs } = ruleParts(rule);
+    return wordMs > 0 || syllableMs > 0;
+  }
+  function joinShortPieces(pieces, rule, length, merge) {
     if (pieces.length < 2) return pieces;
+    const { wordMs, syllableMs } = ruleParts(rule);
     const whole = pieces.reduce((joined, piece) => merge(joined, piece));
-    return length(whole) < thresholdMs ? [whole] : pieces;
+    if (wordMs > 0 && length(whole) < wordMs) return [whole];
+    if (syllableMs > 0 && pieces.some((piece) => length(piece) < syllableMs)) return [whole];
+    return pieces;
   }
 
   // lib/sync-studio/compound-words-data.ts
@@ -54457,11 +54465,11 @@
     }, project);
     return { project: out, words };
   }
-  function joinShortSyllablesIn(project, indices, thresholdMs, { keepCompounds = false } = {}) {
+  function joinShortSyllablesIn(project, indices, rule, { keepCompounds = false } = {}) {
     const targets = indices ? sorted(indices) : project.lines.map((_, i) => i);
     let words = 0;
     let joins = 0;
-    if (!(thresholdMs > 0)) return { project, words, joins };
+    if (!joinRuleOn(rule)) return { project, words, joins };
     const length = (unit) => (unit.end ?? 0) - (unit.start ?? 0);
     const merge = (a, b) => ({
       text: a.text + b.text,
@@ -54476,7 +54484,7 @@
       for (const group of wordGroups(row)) {
         const pieces = row.words.slice(group.from, group.to + 1);
         const timed = pieces.every((unit) => unit.start != null && unit.end != null);
-        const joined = pieces.length > 1 && timed ? compoundParts(pieces, keepCompounds).flatMap((part) => joinShortPieces(part, thresholdMs, length, merge)) : pieces;
+        const joined = pieces.length > 1 && timed ? compoundParts(pieces, keepCompounds).flatMap((part) => joinShortPieces(part, rule, length, merge)) : pieces;
         if (joined.length !== pieces.length) {
           changed = true;
           words++;

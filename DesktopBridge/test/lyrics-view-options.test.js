@@ -55,7 +55,7 @@ test("the view's shared code joins syllables and picks songs to translate, as th
 
 test("the Options menu drives the view and the Spicy frame", () => {
   const view = read("src/lyrics-view/lyrics-view.js");
-  assert.match(view, /shared\.joinShortSyllablesInLyrics\(original, options\.joinMs\)/, "joined syllables reach the renderer");
+  assert.match(view, /shared\.joinShortSyllablesInLyrics\(original, \{ wordMs: options\.joinMs, syllableMs: options\.joinSyllableMs \}\)/, "joined syllables reach the renderer");
   assert.match(view, /translationWholeLine: options\.wholeLine/);
   assert.match(view, /translationLanguage: translationLanguage\(\)/, "translations are asked in the chosen language");
   assert.doesNotMatch(view, /translationLanguage: "English"/, "no fixed English any more");
@@ -70,7 +70,8 @@ test("the Options menu drives the view and the Spicy frame", () => {
 
 test("desktop Sync Studio joins short syllables and can keep compound words", () => {
   const panel = read("src/sync-studio/advanced-panel.js");
-  assert.match(panel, /A\.joinShortSyllablesIn\(p, sc, ms, options\)/);
+  assert.match(panel, /A\.joinShortSyllablesIn\(p, sc, rule, options\)/);
+  assert.match(panel, /data-field="joinSyllableMs"/, "the syllable rule has its field");
   assert.match(panel, /check\("keepCompounds"/);
   // As sync-studio.test.js loads it: the page's own globals.
   new Function(read("src/sync-studio/sync-studio-shared.js"))();
@@ -79,4 +80,7 @@ test("desktop Sync Studio joins short syllables and can keep compound words", ()
   const project = { version: 1, title: "t", artist: "a", updatedAt: 0, lines: [{ id: "a", background: false, start: 0, end: 600, words: [u("some", 0, 90, true), u("th", 90, 130, true), u("ing", 130, 300), u("flat", 400, 500, true), u("line", 500, 600)] }] };
   assert.deepEqual(A.joinShortSyllablesIn(project, null, 350, { keepCompounds: true }).project.lines[0].words.map((w) => w.text), ["some", "thing", "flat", "line"]);
   assert.deepEqual(A.joinShortSyllablesIn(project, null, 350).project.lines[0].words.map((w) => w.text), ["something", "flatline"]);
+  // "Or a syllable under": the 50 ms "line" joins flat·line; "something" has no syllable that short.
+  const uneven = { ...project, lines: [{ ...project.lines[0], words: [u("some", 0, 100, true), u("thing", 100, 300), u("flat", 400, 550, true), u("line", 550, 600)] }] };
+  assert.deepEqual(A.joinShortSyllablesIn(uneven, null, { syllableMs: 60 }).project.lines[0].words.map((w) => w.text), ["some", "thing", "flatline"]);
 });

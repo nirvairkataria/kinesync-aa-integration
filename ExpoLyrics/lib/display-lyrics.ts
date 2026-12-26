@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import { joinShortSyllablesInLyrics } from '@/lib/join-syllables/join';
 import { joinIgnoreKey, useJoinIgnoredSongs } from '@/lib/join-syllables/ignored';
-import { useJoinSyllablesMs } from '@/lib/join-syllables/setting';
+import { useJoinSyllableMinMs, useJoinSyllablesMs } from '@/lib/join-syllables/setting';
 import { holdLinesUntilNext } from '@/lib/line-hold/hold-lines';
 import { useHoldLrcRedLines } from '@/lib/line-hold/setting';
 import { useScriptDisplay } from '@/lib/script-display/use-script-display';
@@ -16,14 +16,17 @@ import type { LyricLine } from '@/types/bridge';
  */
 export function useDisplayLyrics(lyrics: LyricLine[], source: string, track?: { title?: string; artist?: string } | null): LyricLine[] {
   const scriptLyrics = useScriptDisplay(lyrics, track);
-  const threshold = useJoinSyllablesMs();
+  const wordThreshold = useJoinSyllablesMs();
+  const syllableThreshold = useJoinSyllableMinMs();
   // Songs set to "Ignore for this song" keep their syllables as they are.
   const ignoredSongs = useJoinIgnoredSongs();
   const songKey = joinIgnoreKey(track);
-  const joinMs = songKey && ignoredSongs.some((song) => song.key === songKey) ? 0 : threshold;
+  const ignored = Boolean(songKey) && ignoredSongs.some((song) => song.key === songKey);
+  const wordMs = ignored ? 0 : wordThreshold;
+  const syllableMs = ignored ? 0 : syllableThreshold;
   const hold = useHoldLrcRedLines();
   return useMemo(() => {
-    const joined = joinShortSyllablesInLyrics(scriptLyrics, joinMs);
+    const joined = joinShortSyllablesInLyrics(scriptLyrics, { wordMs, syllableMs });
     return hold ? holdLinesUntilNext(joined, source) : joined;
-  }, [hold, joinMs, scriptLyrics, source]);
+  }, [hold, wordMs, syllableMs, scriptLyrics, source]);
 }

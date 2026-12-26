@@ -32,6 +32,21 @@ assert.equal(J.joinShortSyllables(beautiful, 30), beautiful, 'nothing below the 
 assert.deepEqual(texts(J.joinShortSyllables([s('a', 0, 140, true), s('b', 140, 280, true), s('c', 280, 420, false)], 450)), ['abc'], 'three short syllables in a 420 ms word at 450: one piece');
 assert.deepEqual(texts(J.joinShortSyllables([s('long', 0, 400, true), s('x', 400, 450, true), s('y', 450, 500, false)], 150)), ['long', 'x', 'y'], 'no partial joins inside a long word');
 
+// "Also join if a syllable is under": a long word split unevenly goes whole too.
+// dis·gus·ting, 560 ms in all, with "dis" and "gus" flashing by.
+const disgusting = [s('dis', 0, 60, true), s('gus', 60, 120, true), s('ting ', 120, 560, false), s('day', 560, 900, false)];
+assert.equal(J.joinShortSyllables(disgusting, 300), disgusting, 'the word rule alone leaves a long word split');
+assert.deepEqual(texts(J.joinShortSyllables(disgusting, { syllableMs: 100 })), ['disgusting ', 'day'], 'a syllable under the second threshold: the whole word, never a partial join');
+const whole = J.joinShortSyllables(disgusting, { syllableMs: 100 })[0];
+assert.deepEqual([whole.startTime, whole.endTime, whole.isPartOfWord], [0, 560, false], 'from its first start to its last end');
+assert.equal(J.joinShortSyllables(disgusting, { syllableMs: 60 }), disgusting, 'a syllable exactly at the threshold keeps the split');
+assert.deepEqual(texts(J.joinShortSyllables(disgusting, { wordMs: 300, syllableMs: 100 })), ['disgusting ', 'day'], 'either rule joins a word');
+assert.equal(J.joinShortSyllables(disgusting, { wordMs: 0, syllableMs: 0 }), disgusting, 'both off: the same syllables');
+const even = [s('beau', 0, 200, true), s('ti', 200, 400, true), s('ful', 400, 650, false)];
+assert.equal(J.joinShortSyllables(even, { syllableMs: 150 }), even, 'an evenly split word keeps its syllables');
+assert.equal(J.joinRuleOn({ syllableMs: 120 }), true);
+assert.equal(J.joinRuleOn({}), false);
+
 const words = [s('hi ', 0, 20), s('yo', 20, 40), s('beau', 40, 60), s('ti', 60, 80)];
 assert.equal(J.joinShortSyllables(words, 500), words, 'spaces and unflagged Latin letters meeting are word ends, as the player reads them');
 assert.deepEqual(texts(J.joinShortSyllables([s('न', 0, 40), s('मस्', 40, 150), s('ते', 150, 400)], 500)), ['नमस्ते'], 'unflagged Devanagari pieces are one word');
@@ -51,10 +66,11 @@ assert.equal(beautiful.length, 4, 'the store\'s lyrics are not changed');
 assert.equal(J.joinShortSyllablesInLyrics(lyrics, 0), lyrics);
 
 const display = fs.readFileSync(path.join(root, 'lib/display-lyrics.ts'), 'utf8');
-assert.match(display, /joinShortSyllablesInLyrics\(scriptLyrics, joinMs\)/, 'every renderer shows the joined syllables');
+assert.match(display, /joinShortSyllablesInLyrics\(scriptLyrics, \{ wordMs, syllableMs \}\)/, 'every renderer shows the joined syllables');
 const auto = fs.readFileSync(path.join(root, 'lib/android-auto.ts'), 'utf8');
-assert.match(auto, /joinShortSyllablesInLyrics\(scripted, isJoinIgnored\(stored\.currentTrack\) \? 0 : joinSyllablesMs\(\)\)/, 'the car shows them too');
+assert.match(auto, /joinShortSyllablesInLyrics\(scripted, isJoinIgnored\(stored\.currentTrack\) \? 0 : joinRuleNow\(\)\)/, 'the car shows them too');
 assert.match(auto, /onJoinSyllablesMsChange\(\(\) => publishLyrics\(\)\)/);
+assert.match(auto, /onJoinSyllableMinMsChange\(\(\) => publishLyrics\(\)\)/, 'the car follows the syllable setting too');
 assert.match(auto, /onTranslationWholeLineChange\(\(\) => publishLyrics\(\)\)/);
 assert.match(auto, /translationWholeLineEnabled\(\)\);/, 'the car lights translations the same way');
 
@@ -97,9 +113,11 @@ assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_l
   const picked = A.joinShortSyllablesIn(project, [1], 401);
   assert.equal(picked.project.lines[0], project.lines[0], 'only the picked lines');
   assert.deepEqual(picked.project.lines[1].words.map((w) => w.text), ['ooh']);
+  const uneven = A.joinShortSyllablesIn(project, null, { syllableMs: 1000 });
+  assert.ok(uneven.joins > 0, 'Sync Studio takes the syllable rule too');
   const none = A.joinShortSyllablesIn(project, null, 10);
   assert.equal(none.project, project, 'nothing short enough: the same project');
-  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, ms, /, 'the Advanced panel offers it');
+  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, rule, /, 'the Advanced panel offers it');
 }
 
 // "Keep English compound words split": a split between two English words stays; each side joins on its own.
@@ -120,7 +138,7 @@ assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_l
   assert.deepEqual(kept, ['some', 'thing', 'flat', 'line', 'beau', 'ti', 'ful'], 'compound halves stay apart (each judged on its own), the long word keeps its syllables');
   const all = A.joinShortSyllablesIn(project, null, 350).project.lines[0].words.map((w) => w.text);
   assert.deepEqual(all, ['something', 'flatline', 'beau', 'ti', 'ful'], 'without the box, compounds are judged like any word');
-  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, ms, \{ keepCompounds \}\)/);
+  assert.match(fs.readFileSync(path.join(root, 'components/sync-studio/advanced-panel.tsx'), 'utf8'), /joinShortSyllablesIn\(p, scope, rule, \{ keepCompounds \}\)/);
 }
 
 // The car keeps the phone's packet settings (whole-line translations) and only adds its own.
@@ -150,8 +168,8 @@ assert.match(rust, /line\.voice\(index\)\.filter\(\|_\| !settings\.translation_l
   assert.equal(I.isJoinIgnored({ title: 'Kesariya', artist: 'Arijit Singh' }), false, 'joined again');
   assert.deepEqual(I.parseIgnoredSongs(storage.get('kinesync_join_syllables_ignored_v1')), []);
   assert.deepEqual(I.parseIgnoredSongs('not json'), []);
-  assert.match(fs.readFileSync(path.join(root, 'lib/display-lyrics.ts'), 'utf8'), /ignoredSongs\.some\(\(song\) => song\.key === songKey\) \? 0 : threshold/, 'the phone skips ignored songs');
-  assert.match(fs.readFileSync(path.join(root, 'lib/android-auto.ts'), 'utf8'), /isJoinIgnored\(stored\.currentTrack\) \? 0 : joinSyllablesMs\(\)/, 'so does the car');
+  assert.match(fs.readFileSync(path.join(root, 'lib/display-lyrics.ts'), 'utf8'), /const wordMs = ignored \? 0 : wordThreshold;\n  const syllableMs = ignored \? 0 : syllableThreshold;/, 'the phone skips ignored songs');
+  assert.match(fs.readFileSync(path.join(root, 'lib/android-auto.ts'), 'utf8'), /isJoinIgnored\(stored\.currentTrack\) \? 0 : joinRuleNow\(\)/, 'so does the car');
 }
 
 const car = fs.readFileSync(path.join(root, 'modules/kinesync-android-auto/android/src/main/java/dev/kineticron/kinesync/androidauto/CarRustLyrics.kt'), 'utf8');

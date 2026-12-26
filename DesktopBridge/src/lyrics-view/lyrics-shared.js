@@ -232,6 +232,11 @@
 
   // lib/join-syllables/join.ts
   var length = (syllable) => syllable.endTime - syllable.startTime;
+  var ruleParts = (rule) => typeof rule === "number" ? { wordMs: rule, syllableMs: 0 } : { wordMs: rule.wordMs ?? 0, syllableMs: rule.syllableMs ?? 0 };
+  function joinRuleOn(rule) {
+    const { wordMs, syllableMs } = ruleParts(rule);
+    return wordMs > 0 || syllableMs > 0;
+  }
   function continuesWord(syllable, next) {
     const text = String(syllable.text ?? "");
     const nextText = String(next.text ?? "");
@@ -253,20 +258,23 @@
     else delete joined.graphemes;
     return joined;
   }
-  function joinShortPieces(pieces, thresholdMs, length2, merge2) {
+  function joinShortPieces(pieces, rule, length2, merge2) {
     if (pieces.length < 2) return pieces;
+    const { wordMs, syllableMs } = ruleParts(rule);
     const whole = pieces.reduce((joined, piece) => merge2(joined, piece));
-    return length2(whole) < thresholdMs ? [whole] : pieces;
+    if (wordMs > 0 && length2(whole) < wordMs) return [whole];
+    if (syllableMs > 0 && pieces.some((piece) => length2(piece) < syllableMs)) return [whole];
+    return pieces;
   }
-  var joinWord = (pieces, thresholdMs) => joinShortPieces(pieces, thresholdMs, length, merge);
-  function joinShortSyllables(syllables, thresholdMs) {
-    if (!(thresholdMs > 0) || !syllables || syllables.length < 2) return syllables;
+  var joinWord = (pieces, rule) => joinShortPieces(pieces, rule, length, merge);
+  function joinShortSyllables(syllables, rule) {
+    if (!joinRuleOn(rule) || !syllables || syllables.length < 2) return syllables;
     const out = [];
     let word = [];
     let changed = false;
     const flush = () => {
       if (!word.length) return;
-      const joined = word.length > 1 ? joinWord(word, thresholdMs) : word;
+      const joined = word.length > 1 ? joinWord(word, rule) : word;
       if (joined.length !== word.length) changed = true;
       out.push(...joined);
       word = [];
@@ -278,15 +286,15 @@
     });
     return changed ? out : syllables;
   }
-  function joinShortSyllablesInLyrics(lyrics, thresholdMs) {
-    if (!(thresholdMs > 0) || !lyrics.length) return lyrics;
+  function joinShortSyllablesInLyrics(lyrics, rule) {
+    if (!joinRuleOn(rule) || !lyrics.length) return lyrics;
     let changed = false;
     const out = lyrics.map((line) => {
-      const syllables = joinShortSyllables(line.syllables, thresholdMs);
-      const background = line.backgroundSyllables && joinShortSyllables(line.backgroundSyllables, thresholdMs);
+      const syllables = joinShortSyllables(line.syllables, rule);
+      const background = line.backgroundSyllables && joinShortSyllables(line.backgroundSyllables, rule);
       let blocksChanged = false;
       const blocks = line.spicyBackgrounds?.map((block) => {
-        const joined = joinShortSyllables(block.syllables, thresholdMs);
+        const joined = joinShortSyllables(block.syllables, rule);
         if (joined === block.syllables) return block;
         blocksChanged = true;
         return { ...block, syllables: joined };

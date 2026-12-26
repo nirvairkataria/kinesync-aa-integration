@@ -46,7 +46,7 @@ import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { TranslationLanguagePicker } from '@/components/lyrics/translation-language-picker';
 import { joinIgnoreKey, setJoinIgnored, useJoinIgnoredSongs } from '@/lib/join-syllables/ignored';
-import { clampJoinThreshold, setJoinSyllablesMs, useJoinSyllablesMs } from '@/lib/join-syllables/setting';
+import { clampJoinThreshold, setJoinSyllableMinMs, setJoinSyllablesMs, useJoinSyllableMinMs, useJoinSyllablesMs } from '@/lib/join-syllables/setting';
 import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 
 const settingsEntrance = FadeInDown.duration(320).reduceMotion(ReduceMotion.System);
@@ -149,27 +149,47 @@ function FieldRow({
   );
 }
 
-/** This fork: "Join syllables less than" (lib/join-syllables), applied with its button so typing does not redraw the lyrics. */
+/** This fork: the "Join syllables" settings (lib/join-syllables), applied with their button so typing does not redraw the lyrics. */
 function JoinSyllablesSetting() {
-  const saved = useJoinSyllablesMs();
-  const [text, setText] = useState('');
-  useEffect(() => { setText(saved ? String(saved) : ''); }, [saved]);
-  const typed = clampJoinThreshold(text);
+  const savedWord = useJoinSyllablesMs();
+  const savedSyllable = useJoinSyllableMinMs();
+  const [wordText, setWordText] = useState('');
+  const [syllableText, setSyllableText] = useState('');
+  useEffect(() => { setWordText(savedWord ? String(savedWord) : ''); }, [savedWord]);
+  useEffect(() => { setSyllableText(savedSyllable ? String(savedSyllable) : ''); }, [savedSyllable]);
+  const word = clampJoinThreshold(wordText);
+  const syllable = clampJoinThreshold(syllableText);
+  const unchanged = word === savedWord && syllable === savedSyllable;
+  const label = (wordMs: number, syllableMs: number, verb: string) =>
+    wordMs && syllableMs ? `${verb} words under ${wordMs} ms or with a syllable under ${syllableMs} ms`
+      : wordMs ? `${verb} words under ${wordMs} ms`
+        : `${verb} words with a syllable under ${syllableMs} ms`;
   return (
     <View>
-      <FieldRow label="Join syllables less than (ms)" value={text} onChangeText={setText} placeholder="Off" keyboardType="numeric" />
+      <FieldRow label="Join syllables less than (ms)" value={wordText} onChangeText={setWordText} placeholder="Off" keyboardType="numeric" />
       <Text style={styles.onboardingHint}>
-        Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. A word sung in less than this is shown whole, from its first start to its last end. Longer words keep their syllables. Try 300. Empty or 0 is off.
+        Auto-split words (common on lrc.red) can have syllables too short to light up cleanly. A word sung in less than this is shown whole, from its first start to its last end. Try 300. Empty or 0 is off.
+      </Text>
+      <FieldRow label="Also join if a syllable is under (ms)" value={syllableText} onChangeText={setSyllableText} placeholder="Off" keyboardType="numeric" />
+      <Text style={styles.onboardingHint}>
+        For longer words split unevenly, like dis·gus·ting with two syllables flashing by and a long last one. A word with any syllable shorter than this is shown whole. Try 120. Empty or 0 is off.
       </Text>
       <Pressable
         style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
         accessibilityRole="button"
         accessibilityLabel="Apply syllable joining"
-        disabled={typed === saved}
-        onPress={() => { setJoinSyllablesMs(typed); setText(typed ? String(typed) : ''); }}>
+        disabled={unchanged}
+        onPress={() => {
+          setJoinSyllablesMs(word);
+          setJoinSyllableMinMs(syllable);
+          setWordText(word ? String(word) : '');
+          setSyllableText(syllable ? String(syllable) : '');
+        }}>
         <Ionicons name="git-merge-outline" size={17} color="#FFFFFF" />
         <Text style={styles.secondaryButtonText}>
-          {typed === saved ? (saved ? `Joining syllables under ${saved} ms` : 'Syllables are not joined') : typed ? `Join syllables under ${typed} ms` : 'Stop joining syllables'}
+          {unchanged
+            ? (savedWord || savedSyllable ? label(savedWord, savedSyllable, 'Joining') : 'Syllables are not joined')
+            : word || syllable ? label(word, syllable, 'Join') : 'Stop joining syllables'}
         </Text>
       </Pressable>
       <JoinIgnoredSongs />
