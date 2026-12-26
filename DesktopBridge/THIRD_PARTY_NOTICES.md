@@ -1,6 +1,6 @@
 # Third-party notices
 
-These notices cover the lyrics view in `src/lyrics-view/`.
+These notices cover the lyrics view in `src/lyrics-view/` and `src/sync-studio/sync-studio-shared.js`, Sync Studio's code from the KineSync app.
 
 ## Lyric renderers from the KineSync app
 
@@ -18,3 +18,7 @@ The Desktop Bridge is licensed under GPL-3.0-only. Section 13 of the GNU GPL v3 
 ## Kawarp artwork background
 
 `src/lyrics-view/kawarp.js` adapts the tint, Kawase blur, simplex domain warp and output shaders from [`better-lyrics/kawarp`](https://github.com/better-lyrics/kawarp), commit `bb914faf44a394c8b05896b31b21edbb369b5596`, through the KineSync app's port. Copyright (c) 2026 Better Lyrics, MIT licensed. The complete notice is in [THIRD_PARTY_LICENSES/Kawarp-LICENSE](THIRD_PARTY_LICENSES/Kawarp-LICENSE).
+
+## Sync Studio code from the KineSync app
+
+`src/sync-studio/sync-studio-shared.js` is built by `ExpoLyrics/scripts/build-desktop-sync-studio.mjs` from the app's Sync Studio code. It bundles [`hyphen`](https://github.com/ytiurin/hyphen) 1.14.1 (ISC license) with TeX hyphenation patterns from [hyph-utf8](https://www.ctan.org/pkg/hyph-utf8), [`syllable`](https://github.com/words/syllable) 5.0.1 (MIT license), and common English words from the SCOWL word lists (Copyright 2000-2016 by Kevin Atkinson) through [`wordlist-english`](https://github.com/jacobsalmela/wordlist-english) 1.2.1 (MIT license). The SCOWL notice is in [THIRD_PARTY_LICENSES/SCOWL-Copyright](THIRD_PARTY_LICENSES/SCOWL-Copyright), and the details are in [ExpoLyrics/THIRD_PARTY_NOTICES.md](../ExpoLyrics/THIRD_PARTY_NOTICES.md).
