@@ -15,7 +15,8 @@ instrumental breaks, then swell and
 shrink away before the next line.
 
 On the whole screen the cover, title and artist sit in the top row, left of
-the buttons, and the lyrics use the rest. In split screen they are left out,
+the buttons, with the cover about the size of the buttons. The lyrics use the
+rest, starting just under the buttons. In split screen they are left out,
 because the media card beside it shows them. The buttons are previous,
 play/pause, next and translate. Translate works as the phone's translate
 button: it fetches a translation, or shows and hides one already there. It

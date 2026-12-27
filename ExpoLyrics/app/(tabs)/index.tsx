@@ -1431,8 +1431,20 @@ export default function HomeScreen() {
       fallbackContent: showLyricsRenderer ? undefined : listeningEmptyState,
     })
     : renderPortraitLyrics(
-      <LyricsPinchZoom enabled={!tour.active && !showEmptyState && !showCarPlaceholder}>{landscapeLyricsContent}</LyricsPinchZoom>,
+      // The car placeholder is its own layer in portrait (carPlaceholderLayer).
+      <LyricsPinchZoom enabled={!tour.active && !showEmptyState && !showCarPlaceholder}>{showCarPlaceholder && !listeningEmptyState ? null : landscapeLyricsContent}</LyricsPinchZoom>,
     );
+  // This fork: in portrait the car placeholder is a plain layer over the lyrics
+  // slot, outside its mask, pinch zoom and animated wrapper, so it is drawn
+  // whatever those are doing (inside them it was left blank since v1.3.2).
+  const carPlaceholderLayer = showCarPlaceholder && !listeningEmptyState && !isLandscape && !fullscreenAlbumMode ? (
+    <View pointerEvents="box-none" style={[styles.carPlaceholderLayer, {
+      top: lyricTop,
+      bottom: Math.max(controlsDockHeight + 12, 210),
+    }]}>
+      <CarLyricsPlaceholder onShow={showLyricsOnPhone} />
+    </View>
+  ) : null;
 
   const fullscreenChromeOpacityStyle = useAnimatedStyle(() => ({
     opacity: interpolate(
@@ -1845,6 +1857,7 @@ export default function HomeScreen() {
           </MaskedView>
         </Reanimated.View>
       )}
+      {carPlaceholderLayer}
 
       {!fullscreenAlbumMode && (
         <Reanimated.View style={[styles.fillTouchBlocker, fillTouchStyle]}>
@@ -2063,6 +2076,12 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   lyricsWrap: {
+    zIndex: 4,
+  },
+  carPlaceholderLayer: {
+    position: "absolute",
+    left: 0,
+    right: 0,
     zIndex: 4,
   },
   fullscreenAlbumContent: {

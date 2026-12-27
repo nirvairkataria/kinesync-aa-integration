@@ -156,11 +156,17 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     // Android Auto keeps a row clear at the top for its button (the area starts
     // below it), so the song goes in that row, left of the button, and the
     // lyrics get the whole area.
+    // In that row the cover is about the size of Android Auto's round buttons and
+    // centred on them, and the lyrics start just under the buttons rather than
+    // under the whole row, for as many lines as possible.
     val band = area.top.toFloat()
     val inBand = band >= tiny * 2.6f
-    var listTop = area.top + margin * (if (inBand) 0.35f else 0.6f)
+    val raised = inBand && !compact
+    val buttonsBottom = band * 0.82f
+    var listTop = if (raised) buttonsBottom + margin * 0.2f else area.top + margin * (if (inBand) 0.35f else 0.6f)
+    val clipTop = if (raised) buttonsBottom else area.top.toFloat()
     if (playback.hasTrack && !compact) {
-      val cover = if (inBand) min(tiny * 3.2f, band * 0.74f) else tiny * 3.2f
+      val cover = if (inBand) min(tiny * 3.2f, band * 0.58f) else tiny * 3.2f
       val headTiny = if (inBand) min(tiny, cover / 2.5f) else tiny
       val headerTop = if (inBand) (band - cover) / 2f else area.top + margin * 0.6f
       // In the row, stop short of the buttons on the right (four, each about a row's height wide).
@@ -305,7 +311,7 @@ class CanvasLyricsRenderer(private val context: Context) : CarLyricsRenderer {
     if (marked >= 0) moving = true
 
     canvas.save()
-    canvas.clipRect(area.left.toFloat(), max(listTop - big * 0.2f, area.top.toFloat()), area.right.toFloat(), listBottom)
+    canvas.clipRect(area.left.toFloat(), max(listTop - big * 0.2f, clipTop), area.right.toFloat(), listBottom)
     // Short: a line leaving at the top is gone by the time it is half out of view.
     val fadeTop = big * 0.6f
     val fadeBottom = big * 2f
