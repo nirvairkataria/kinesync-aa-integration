@@ -226,6 +226,7 @@ async function checkStatusBarSetting() {
     '@/lib/floating-lyrics': { floatingLyricsSupported: () => false, openFloatingLyricsPermission() {}, setFloatingLyricsEnabled() {},
       useFloatingLyrics: select => select({ enabled: false }) },
     '@/lib/join-syllables/ignored': { joinIgnoreKey: () => '', setJoinIgnored() {}, useJoinIgnoredSongs: () => [] },
+    '@/lib/android-auto': { useAndroidAutoStore: () => ({ carConnected: false, carShowing: false, phoneCard: false }) },
     '@/lib/join-syllables/setting': { clampJoinThreshold: value => value, setJoinSyllablesMs() {}, useJoinSyllablesMs: () => 0 },
   };
   const load = createLoader(mocks);

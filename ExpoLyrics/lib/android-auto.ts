@@ -52,8 +52,11 @@ export const ANDROID_AUTO_KEEP_ALIVE_TASK = 'KineSyncAndroidAutoKeepAlive';
 /**
  * `carShowing`: the car display shows KineSync's lyrics, not another app
  * (Waze, say) in front of them. The phone shows its own lyrics while it does not.
+ * `phoneCard`: the phone's "Lyrics are on the car screen" card is mounted
+ * (components/lyrics/car-lyrics-placeholder.tsx), for the Android Auto status
+ * in Settings, Advanced.
  */
-export const useAndroidAutoStore = create<{ carConnected: boolean; carShowing: boolean }>(() => ({ carConnected: false, carShowing: false }));
+export const useAndroidAutoStore = create<{ carConnected: boolean; carShowing: boolean; phoneCard: boolean }>(() => ({ carConnected: false, carShowing: false, phoneCard: false }));
 
 
 export function isAndroidAutoConnected() {

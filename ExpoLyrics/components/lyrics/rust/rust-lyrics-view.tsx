@@ -454,7 +454,10 @@ export const RustLyricsView = memo(function RustLyricsView({ active, deferPlayba
     onPanResponderRelease: () => gesture.release(),
     onPanResponderTerminate: () => gesture.terminate(),
     onPanResponderTerminationRequest: () => false,
-    onShouldBlockNativeResponder: () => true,
+    // This fork: on Android, blocking native responders cancels every gesture
+    // handler above the lyrics, the pinch to zoom (LyricsPinchZoom) included,
+    // so two fingers never zoomed. Blocking stays on iOS, as upstream.
+    onShouldBlockNativeResponder: () => Platform.OS !== 'android',
   }), [gesture]);
   const endGesture = useMemo(() => () => {
     const current = identity.current;

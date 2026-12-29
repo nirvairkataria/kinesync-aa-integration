@@ -300,7 +300,8 @@ function createWiring(style = 'spicy', platform = 'ios', hitTest = () => Promise
       assert.equal(JSON.parse(ready.find(node => node.type === 'NativeView').props.trackJson).generation, generation);
       pan = findPan(ready);
       assert.ok(pan, 'the ready surface accepts gestures');
-      assert.equal(pan.props.onShouldBlockNativeResponder(), true);
+      // This fork: Android lets the pinch to zoom above the lyrics run (rust-lyrics-view.tsx).
+      assert.equal(pan.props.onShouldBlockNativeResponder(), imports['react-native'].Platform.OS !== 'android');
     },
     follow: epoch => status({ state: 'follow', generation, ownershipEpoch: epoch, message: 'follow' }),
   };

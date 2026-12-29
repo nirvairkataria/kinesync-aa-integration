@@ -1,6 +1,8 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { memo } from 'react';
+import { memo, useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { useAndroidAutoStore } from '@/lib/android-auto';
 
 /**
  * Shown instead of the phone's lyrics while Android Auto shows them on the car
@@ -12,6 +14,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
  * (app/(tabs)/index.tsx, carPlaceholderLayer) and must draw at once.
  */
 export const CarLyricsPlaceholder = memo(function CarLyricsPlaceholder({ onShow }: { onShow: () => void }) {
+  useEffect(() => {
+    useAndroidAutoStore.setState({ phoneCard: true });
+    return () => useAndroidAutoStore.setState({ phoneCard: false });
+  }, []);
   return (
     <View pointerEvents="box-none" style={styles.container}>
       <View style={styles.card}>

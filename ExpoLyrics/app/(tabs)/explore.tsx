@@ -46,6 +46,7 @@ import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { TranslationLanguagePicker } from '@/components/lyrics/translation-language-picker';
 import { joinIgnoreKey, setJoinIgnored, useJoinIgnoredSongs } from '@/lib/join-syllables/ignored';
+import { useAndroidAutoStore } from '@/lib/android-auto';
 import { clampJoinThreshold, setJoinSyllableMinMs, setJoinSyllablesMs, useJoinSyllableMinMs, useJoinSyllablesMs } from '@/lib/join-syllables/setting';
 import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
 
@@ -194,6 +195,20 @@ function JoinSyllablesSetting() {
       </Pressable>
       <JoinIgnoredSongs />
     </View>
+  );
+}
+
+/**
+ * This fork: what the phone knows about Android Auto, to tell why the phone
+ * does or does not show "Lyrics are on the car screen" (lib/android-auto.ts).
+ */
+function AndroidAutoStatus() {
+  const { carConnected, carShowing, phoneCard } = useAndroidAutoStore();
+  const yes = (value: boolean) => (value ? 'yes' : 'no');
+  return (
+    <Text style={styles.onboardingHint} selectable>
+      Android Auto status: car connected {yes(carConnected)}, car showing KineSync {yes(carShowing)}, phone card shown {yes(phoneCard)}.
+    </Text>
   );
 }
 
@@ -926,6 +941,7 @@ export default function BridgeSettingsScreen() {
               {/* This fork: "Join syllables less than" works in every mode, the API settings below only on the phone. */}
               <SettingSection title="Advanced" collapsible>
                 <JoinSyllablesSetting />
+                {Platform.OS === 'android' ? <AndroidAutoStatus /> : null}
                 {playbackMode === 'mobile' ? <>
                 {spotifySignedIn && !followSpotifyApp && <Pressable style={styles.secondaryButton} onPress={requestOpenSpotifyBrowser}>
                   <Ionicons name="musical-notes-outline" size={18} color="#FFFFFF" />

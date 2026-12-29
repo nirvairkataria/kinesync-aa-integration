@@ -98,7 +98,7 @@ const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
   assert.match(android, /if \(!ownsGesture\(epoch, commandGeneration\) \|\| !v\.isFinite\(\) \|\| !dragging\) return/);
   assert.match(android, /clearGesture\(\)\s*releasePending = true\s*o\.fling\(v, RustBridge\.nowMs\(\), releaseGeneration\)/);
   const view = fs.readFileSync(path.join(__dirname, '../components/lyrics/rust/rust-lyrics-view.tsx'), 'utf8');
-  assert.match(view, /onShouldBlockNativeResponder: \(\) => true/);
+  assert.match(view, /onShouldBlockNativeResponder: \(\) => Platform\.OS !== 'android'/, 'this fork: Android leaves the pinch to zoom able to run');
   assert.match(view, /if \(Platform\.OS === 'android' && nativeGestureReady\) return endGesture/);
   assert.match(view, /current\.generation !== gestureGeneration && current\.epoch === revision\.epoch && current\.surfaceEpoch === surfaceEpoch/);
   assert.match(view, /nativeEvent\.state === 'follow'/, 'JS mirrors native follow recapture');
