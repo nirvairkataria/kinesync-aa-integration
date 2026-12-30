@@ -46,6 +46,7 @@ import { MotionPressable as Pressable } from '@/components/ui/motion-pressable';
 import { Design } from '@/constants/design';
 import { TranslationLanguagePicker } from '@/components/lyrics/translation-language-picker';
 import { joinIgnoreKey, setJoinIgnored, useJoinIgnoredSongs } from '@/lib/join-syllables/ignored';
+import { clampSongTiming, setSongTiming, songTimingKey, useSongTimings } from '@/lib/song-timing';
 import { useAndroidAutoStore } from '@/lib/android-auto';
 import { clampJoinThreshold, setJoinSyllableMinMs, setJoinSyllablesMs, useJoinSyllableMinMs, useJoinSyllablesMs } from '@/lib/join-syllables/setting';
 import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated';
@@ -240,6 +241,78 @@ function JoinIgnoredSongs() {
               <Text style={styles.joinIgnoredName} numberOfLines={1}>{song.artist ? `${song.title} · ${song.artist}` : song.title}</Text>
               <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel={`Join syllables in ${song.title} again`}
                 onPress={() => setJoinIgnored(song, false)}>
+                <Ionicons name="close-circle-outline" size={20} color={Design.muted} />
+              </Pressable>
+            </View>
+          ))}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * This fork: the playing song's own lyrics timing, used instead of Playback
+ * Compensation while it plays (lib/song-timing.ts), and the songs that have one.
+ */
+function SongTimingSetting() {
+  const track = usePlaybackStore(s => s.currentTrack);
+  const globalMs = usePlaybackStore(s => s.playbackCompensationMs);
+  const timings = useSongTimings();
+  const key = songTimingKey(track);
+  const own = key ? timings.find(song => song.key === key) : undefined;
+  const [text, setText] = useState(own ? String(own.ms) : '');
+  // Follow the playing song: its own timing, or empty when it has none.
+  useEffect(() => { setText(own ? String(own.ms) : ''); }, [key, own?.ms]); // eslint-disable-line react-hooks/exhaustive-deps
+  const typed = text.trim() === '' || text.trim() === '-' ? null : Number(text);
+  const valid = typed !== null && Number.isFinite(typed);
+  const next = valid ? clampSongTiming(typed) : null;
+  const ms = (value: number) => `${value > 0 ? '+' : ''}${value} ms`;
+  return (
+    <View style={styles.joinIgnored}>
+      {key ? (
+        <>
+          <FieldRow label={`This song only (“${track?.title}”)`} value={text} onChangeText={setText}
+            keyboardType="numeric" placeholder={`Uses Playback Compensation (${globalMs} ms)`} />
+          <Text style={styles.onboardingHint}>
+            For a song whose lyrics are timed early or late. Used instead of Playback Compensation whenever this song plays, on the phone and the car. Same numbers: positive moves the lyrics earlier.
+          </Text>
+          <Pressable
+            style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Apply this song's timing"
+            disabled={!valid || next === own?.ms}
+            onPress={() => { if (next !== null) { setSongTiming(track, next); setText(String(next)); } }}>
+            <Ionicons name="musical-note-outline" size={17} color="#FFFFFF" />
+            <Text style={styles.secondaryButtonText} numberOfLines={2}>
+              {own && next === own.ms ? `“${track?.title}” uses ${ms(own.ms)}`
+                : valid && next !== null ? `Use ${ms(next)} for this song` : 'Type a timing for this song'}
+            </Text>
+          </Pressable>
+          {own ? (
+            <Pressable
+              style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Use Playback Compensation for this song again"
+              onPress={() => { setSongTiming(track, null); setText(''); }}>
+              <Ionicons name="refresh-outline" size={17} color="#FFFFFF" />
+              <Text style={styles.secondaryButtonText}>Use Playback Compensation for this song again</Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : (
+        <Text style={styles.onboardingHint}>Play a song to give it its own timing.</Text>
+      )}
+      {timings.length ? (
+        <>
+          <Text style={styles.onboardingHint}>Songs with their own timing:</Text>
+          {timings.map(song => (
+            <View key={song.key} style={styles.joinIgnoredRow}>
+              <Text style={styles.joinIgnoredName} numberOfLines={1}>
+                {song.artist ? `${song.title} · ${song.artist}` : song.title} ({ms(song.ms)})
+              </Text>
+              <Pressable hitSlop={10} accessibilityRole="button" accessibilityLabel={`Use Playback Compensation for ${song.title} again`}
+                onPress={() => setSongTiming(song, null)}>
                 <Ionicons name="close-circle-outline" size={20} color={Design.muted} />
               </Pressable>
             </View>
@@ -1016,6 +1089,7 @@ export default function BridgeSettingsScreen() {
                   <Ionicons name="speedometer" size={17} color="#FFFFFF" />
                   <Text style={styles.secondaryButtonText}>Apply timing</Text>
                 </Pressable>
+                <SongTimingSetting />
               </SettingSection>
             </Animated.View>
 

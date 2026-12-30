@@ -171,6 +171,7 @@ async function checkLyricsStylePersistence() {
       '@/lib/lyrics-arrival-trace': {}, '@/lib/translation-settings': {}, '@/lib/lyrics-enrich': {},
       '@/lib/network': {}, '@/lib/bridge-settings': {}, '@/lib/artwork': {},
       '@/lib/spotify-detector/timing-diagnostics': {}, '@/lib/playback-source': {},
+      '@/lib/song-timing': { songTimingFor: () => null, onSongTimingChange: () => () => {}, loadSongTimings: async () => {} },
     }, { performance, console, __DEV__: development });
     return { store: usePlaybackStore, reads, writes };
   }

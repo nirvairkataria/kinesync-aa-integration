@@ -126,6 +126,11 @@ next merge:
   once (`setPlaybackCompensationMs` in `ExpoLyrics/store/playback-store.ts`),
   because the phone's own Spotify sources send a new position only on play,
   pause or seek.
+- A song can have its own lyrics timing (Settings, Playback timing, This song
+  only), used instead of Playback Compensation whenever it plays, on the phone
+  and the car. Songs are kept by artist and title (`ExpoLyrics/lib/song-timing.ts`),
+  and setting or removing one moves the lyrics at once
+  (`refreshAppliedCompensation` in `ExpoLyrics/store/playback-store.ts`).
 - A few upstream checks were adapted to this fork's features (share screen,
   Android Auto, vault sync, the Chinese translation filter). Each change says
   why in a comment.

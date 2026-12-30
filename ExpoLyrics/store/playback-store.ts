@@ -7,6 +7,7 @@ import { enrichLyrics } from '@/lib/lyrics-enrich';
 import { extractHost, isPrivateIpv4 } from '@/lib/network';
 import { getBridgeSettings } from '@/lib/bridge-settings';
 import { resolvePacketArtworkUrl } from '@/lib/artwork';
+import { loadSongTimings, onSongTimingChange, songTimingFor } from '@/lib/song-timing';
 import {
   shouldAcceptPlaybackPacket,
   type PlaybackMode,
@@ -152,6 +153,8 @@ type PlaybackState = {
   simulatedLatencyMs?: number;
   packetDropRate?: number;
   playbackCompensationMs: number;
+  /** The timing the lyrics use now: the playing song's own (lib/song-timing.ts), else playbackCompensationMs. */
+  appliedCompensationMs: number;
   showSpotifyStatusBar: boolean;
   showRustDebugOverlay?: boolean;
   setShowRustDebugOverlay?: (value: boolean) => void;
@@ -184,6 +187,8 @@ type PlaybackState = {
   setSimulatedLatencyMs?: (ms: number) => void;
   setPacketDropRate?: (rate: number) => void;
   setPlaybackCompensationMs: (ms: number) => void;
+  /** The playing song's own timing changed (or went back to Playback Compensation): move the lyrics now. */
+  refreshAppliedCompensation: () => void;
   setAutoHidePlaybackControls: (value: boolean) => void;
   setLyricsStyle: (mode: LyricsStyle) => void;
 };
@@ -257,6 +262,7 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
   lyricsStatusMessage: '',
   errorMessage: '',
   playbackCompensationMs: 0,
+  appliedCompensationMs: 0,
   showSpotifyStatusBar: false,
   showTranslatedText: true,
   translationLanguage: 'English',
@@ -305,9 +311,11 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
       ? Math.min(prev.clockSkewBaselineMs, observedDelta)
       : observedDelta;
     const latency = Math.min(1_500, Math.max(0, observedDelta - baseline));
+    // A song with its own timing (lib/song-timing.ts) uses it instead of Playback Compensation.
+    const compensation = songTimingFor({ title: packet.title, artist: packet.artist }) ?? prev.playbackCompensationMs;
     const correctedPosition = Math.max(
       0,
-      packet.positionMs + (packet.isPlaying ? latency : 0) + prev.playbackCompensationMs,
+      packet.positionMs + (packet.isPlaying ? latency : 0) + compensation,
     );
     const previousArtwork = prev.currentTrack?.artworkUrl;
 
@@ -336,7 +344,7 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
     const sameSourceAnchor = !trackChanged && prev.isPlaying && sourceKey !== null &&
       proof?.key === sourceKey && proof.anchorPositionMs === prev.anchorPositionMs &&
       proof.anchorMonotonicMs === prev.anchorMonotonicMs &&
-      proof.compensationMs === prev.playbackCompensationMs;
+      proof.compensationMs === compensation;
     const seekDetected =
       !trackChanged && !sameSourceAnchor && Math.abs(projected - correctedPosition) >= SEEK_RESET_THRESHOLD_MS;
     const playStateChanged = prev.isPlaying !== packet.isPlaying;
@@ -398,8 +406,9 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
         key: sourceKey,
         anchorPositionMs: preserveAnchor ? prev.anchorPositionMs : correctedPosition,
         anchorMonotonicMs: preserveAnchor ? prev.anchorMonotonicMs : nowMono,
-        compensationMs: prev.playbackCompensationMs,
+        compensationMs: compensation,
       },
+      appliedCompensationMs: compensation,
     });
     if (packet.isPlaying) {
       schedulePlaybackClockTick();
@@ -454,13 +463,20 @@ export const usePlaybackStore = create<PlaybackState>((set, get) => ({
     playbackCompensationChanged = true;
     void AsyncStorage.setItem(PLAYBACK_COMPENSATION_KEY, String(next)).catch(() => {});
     if (next === prev.playbackCompensationMs) return;
+    set({ playbackCompensationMs: next });
+    get().refreshAppliedCompensation();
+  },
+  refreshAppliedCompensation: () => {
+    const prev = get();
+    const applied = (prev.currentTrack ? songTimingFor(prev.currentTrack) : null) ?? prev.playbackCompensationMs;
+    if (applied === prev.appliedCompensationMs) return;
     // Move the lyrics now: the phone's own Spotify sources send a new position
     // only on play, pause or seek, so waiting for the next packet could take a whole song.
-    const delta = next - prev.playbackCompensationMs;
+    const delta = applied - prev.appliedCompensationMs;
     set(prev.currentTrack
-      ? { playbackCompensationMs: next, anchorPositionMs: Math.max(0, prev.anchorPositionMs + delta),
+      ? { appliedCompensationMs: applied, anchorPositionMs: Math.max(0, prev.anchorPositionMs + delta),
           playbackPosition: Math.max(0, prev.playbackPosition + delta) }
-      : { playbackCompensationMs: next });
+      : { appliedCompensationMs: applied });
   },
   setShowSpotifyStatusBar: (value) => {
     spotifyStatusBarSettingChanged = true;
@@ -541,7 +557,12 @@ void AsyncStorage.getItem(PLAYBACK_COMPENSATION_KEY).then(value => {
   const saved = Number(value);
   if (value === null || playbackCompensationChanged || !Number.isFinite(saved)) return;
   usePlaybackStore.setState({ playbackCompensationMs: Math.max(-2000, Math.min(4000, Math.floor(saved))) });
+  usePlaybackStore.getState().refreshAppliedCompensation();
 }).catch(() => {});
+
+// A song's own timing set, changed or removed, or the saved list loaded: the playing song follows it at once.
+onSongTimingChange(() => usePlaybackStore.getState().refreshAppliedCompensation());
+void loadSongTimings();
 
 void AsyncStorage.getItem('kinesync_spotify_status_bar').then(value => {
   if (value === null || spotifyStatusBarSettingChanged) return;

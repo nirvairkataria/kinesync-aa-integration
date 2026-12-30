@@ -76,6 +76,7 @@
     {"args":["scripts/check-artwork-lookup.mjs"]},
     {"args":["scripts/check-vault-files.mjs"]},
     {"args":["scripts/check-android-auto.mjs"]},
+    {"args":["scripts/check-song-timing.cjs"]},
     {"args":["scripts/check-spotify-app.mjs"]},
     {"args":["scripts/check-landscape-wide.mjs"]},
     {"args":["scripts/check-modal-touch.mjs"]}
