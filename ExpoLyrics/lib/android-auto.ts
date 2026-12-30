@@ -1,5 +1,5 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
-import { AppRegistry, AppState, Platform } from 'react-native';
+import { AppRegistry, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import {
@@ -86,28 +86,18 @@ if (native) {
     }));
 }
 
-// With a car connected, JS timers keep firing while the phone's screen is off
+// With a car connected, JS timers keep firing whatever the phone is doing
 // (see lib/android-auto-timers.ts).
 if (native && typeof native.startTimer === 'function') {
-  // Native backups only while the phone screen is off (React Native's own timers
-  // work while it is on); when it turns off, the timers still waiting get theirs.
-  let screenOff = native.isScreenOff?.() ?? true;
-  // KineSync in the background with the screen on (another app in front, or the
-  // phone's Android Auto screen) can stop React Native's timers too: the app
-  // draws no frames. Its timers (auto-translate's wait, lyric fetches) get
-  // native backups then as well.
-  let background = AppState.currentState !== 'active';
+  // React Native's timers stop while the phone's screen is off, and with
+  // KineSync in the background. Since v1.3.2's Loom renderer they can also stop
+  // with KineSync in front and the screen on, while the phone draws nothing that
+  // moves (its lyrics replaced by the "Lyrics are on the car screen" card), so
+  // translations asked from the car never went out. So with a car connected
+  // every timer gets a native backup at once; whichever fires first runs it, once.
   const timers = installBackupTimers(globalThis as unknown as Parameters<typeof installBackupTimers>[0], native,
-    isAndroidAutoConnected, () => screenOff || background, now);
-  AppState.addEventListener('change', (state) => {
-    background = state !== 'active';
-    if (background) timers.screenTurnedOff();
-  });
+    isAndroidAutoConnected, () => true, now);
   native.addListener('onBackgroundTimer', ({ id }) => timers.fire(id));
-  native.addListener('onScreenChange', ({ off }) => {
-    screenOff = Boolean(off);
-    if (screenOff) timers.screenTurnedOff();
-  });
 }
 
 export type AndroidAutoTransportHandler = {
