@@ -139,9 +139,17 @@
   var VOCABLES = new Set("oh ohh ooh oo woah whoa ah aah aa ha hey ho yeah yeh ya yo uh huh mm mmm hmm na la da".split(" "));
   var ENGLISH_LINE_WORDS = /* @__PURE__ */ new Set([...KEEP.devanagari, ..."he she me to the is are do so in a his her him them us went go goes going gone got get said say says tell told show showed shown see saw seen there here know knew want need feel felt make made take took come came never ever will would could should gonna wanna been have has had not from up down out into over about than then now way day home house life world back right away still only really every some more again too me myself yourself let let's gotta keep give gave call called think thought".split(" ")]);
   var CONTEXT = [
-    "Read each whole line, and the lines around it, before deciding any word: the meaning of the sentence decides which language a word is in and how it is spelled.",
+    "song.lyrics is the whole song, every line in order, for context only (convert only the items in lines). Read it first, then each item: its text is the line as a sentence and its words are what you rewrite.",
+    "Read each whole line, and the lines around it in song.lyrics, before deciding any word: the meaning of the sentence decides which language a word is in and how it is spelled.",
     'A romanized spelling can stand for different words (gande can be \u0917\u0902\u0926\u0947 "dirty" or \u0917\u093E\u0902\u0921\u0947, he can be the English "he" or the Hindi \u0939\u0948, me can be "me" or \u092E\u0947\u0902, to can be "to" or \u0924\u094B): pick the one the sentence means.',
     "Take your time and be accurate: a wrong word is worse than a slow answer."
+  ].join(" ");
+  var SOUND_ALIKE = [
+    "English words that sound alike are written the same way in Devanagari, so pick the one the English sentence means, reading the words before and after:",
+    '\u090F\u0902\u0921 is "and" far more often than "end" ("and then", "you and me", "and I", "and we"), and is "end" only when it means an ending ("the end", "in the end", "till the end");',
+    `\u0926\u0948\u0928 or \u0926\u0947\u0928 is "then" or "than" ("and then", "more than"); \u092F\u0942 is "you"; \u092F\u094B\u0930 is "your" or "you're"; \u091F\u0942 is "to", "too" or "two"; \u0928\u094B is "no" or "know"; \u0926\u0947\u092F\u0930 is "there" or "their";`,
+    '\u0930\u093E\u0907\u091F is "right" or "write"; \u092C\u093E\u092F is "by", "bye" or "buy"; \u0906\u0908 is "I" or "eye"; \u092B\u0949\u0930 is "for" or "four"; \u0935\u093F\u0932 is "will"; \u0935\u0928 is "one" or "won".',
+    'Check the finished line reads as natural English where it is English (never "end then" for "and then").'
   ].join(" ");
   var PROPER_NOUNS = "Proper nouns (names of people, places, brands, songs and the like, such as Ranjha, Heer, Mumbai, Punjab, Gucci) are always written in Latin letters and start with a capital letter, in any script the line is in.";
   var PUNJABI = [
@@ -155,6 +163,7 @@
       "Some words are English words written in Devanagari script (for example \u092C\u0947\u092C\u0940 = baby, \u0932\u0935 = love, \u0906\u0908 = I, \u092B\u093C\u094B\u0928 = phone, \u092A\u093E\u0930\u094D\u091F\u0940 = party).",
       "Words with the vowel sign \u0949 or the letter \u0911 are almost always English words (\u0915\u0949\u0932 = call, \u092C\u0949\u0921\u0940 = body, \u0936\u0949\u091F = shot, \u0911\u0928 = on, \u0921\u0949\u0915\u094D\u091F\u0930 = doctor): convert every one of them.",
       "Rewrite only those English words in normal English spelling with Latin letters.",
+      SOUND_ALIKE,
       PROPER_NOUNS,
       "Leave every Hindi or Urdu word exactly as it is, in Devanagari, even if it sounds like an English word.",
       PUNJABI,
@@ -178,6 +187,7 @@
       "Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.",
       "Write every word in Latin letters.",
       "English words written in Devanagari get their normal English spelling (\u092C\u0947\u092C\u0940 = baby, \u0932\u0935 = love).",
+      SOUND_ALIKE,
       "Hindi, Urdu or Punjabi words get the romanization Indian listeners commonly use, without diacritics (\u0926\u093F\u0932 = dil, \u0939\u0948 = hai, \u092A\u094D\u092F\u093E\u0930 = pyaar, \u092E\u0948\u0902 = main, \u0915\u094D\u092F\u093E = kya).",
       PROPER_NOUNS,
       CONTEXT,

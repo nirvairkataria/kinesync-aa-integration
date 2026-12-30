@@ -58,9 +58,15 @@ do, so, in, he) are treated as the Hindi words they are in a Hinglish line
 (में, तो, थे, इस, दो, सो, इन, है). An English sentence in a Hinglish song
 ("I went to his house and he showed me") keeps those words English: a line in
 Latin letters with at least 3 words, no common romanized Hindi word, and at
-least half its words common English words never has them changed. Gemini reads
-each whole line, and the lines around it, before deciding a word, since one
-spelling can stand for different words (gande can be गंदे or गांडे). It uses
+least half its words common English words never has them changed. Every
+request carries the whole song in order, for context, and each line as a
+sentence as well as its words. Gemini reads each whole line, and the lines
+around it, before deciding a word, since one spelling can stand for different
+words (gande can be गंदे or गांडे). English words that sound alike are written
+the same way in Devanagari, so it is told how to choose: एंड is "and" far more
+often than "end" ("and then", not "end then"), and likewise then or than, your
+or you're, to, too or two, no or know, right or write. Answers made before the
+song was sent as context are dropped once, so songs are converted again. It uses
 the stronger model first, with time to think, because accuracy matters more
 than speed here. Gemini is told that words with ॉ or ऑ (कॉल, बॉडी, ऑन) are almost always English.
 Writing Hinglish in Devanagari, it uses chandrabindu for nasalized vowels

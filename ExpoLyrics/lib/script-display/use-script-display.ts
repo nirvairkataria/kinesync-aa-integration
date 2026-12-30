@@ -21,7 +21,8 @@ import type { LyricLine } from '@/types/bridge';
  * comes, and where it is not safe (lib/hindi-script.ts), the original shows.
  */
 // v3: lines saved as done while unconverted under earlier checks are asked again.
-const CACHE_KEY = 'kinesync_script_display_v3';
+// v4: answers made with the whole song as context (older ones could read एंड as "end" in "and then").
+const CACHE_KEY = 'kinesync_script_display_v4';
 const CACHE_LIMIT = 4000;
 
 /** words joined by spaces, per target -> the words to show (the same words when the line stays). */
@@ -41,7 +42,7 @@ const keyOf = (target: ScriptTarget, words: string[]) => `${TARGET_VERSION[targe
 
 function loadCache() {
   // Earlier answers may include lines saved as done while unconverted: start over.
-  if (!cacheLoaded) void AsyncStorage.multiRemove(['kinesync_script_display_v1', 'kinesync_script_display_v2']).catch(() => {});
+  if (!cacheLoaded) void AsyncStorage.multiRemove(['kinesync_script_display_v1', 'kinesync_script_display_v2', 'kinesync_script_display_v3']).catch(() => {});
   cacheLoaded ??= AsyncStorage.getItem(CACHE_KEY).then((stored) => {
     if (!stored) return;
     for (const [key, words] of JSON.parse(stored) as [string, string[]][]) if (!cache.has(key)) cache.set(key, words);
@@ -124,7 +125,10 @@ export async function convertScript(lyrics: LyricLine[], mode: BilingualMode, tr
   keys.forEach((entry) => pending.add(entry));
   setScriptDisplayStatus(`Converting ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} with Gemini…`);
   try {
-    const context = { title: track?.title, artist: track?.artist };
+    // The whole song, in order, as context for every line asked about.
+    const songLines = lyrics.flatMap((line) => lineVoices(line).map((voice) => syllableWords(voice).map((token) => token.text).join(' ')))
+      .filter((text) => text.trim());
+    const context = { title: track?.title, artist: track?.artist, lyrics: songLines };
     const answers = await convertWords(lines, target, key, context);
     const accepted = lines.map((words, i) => acceptLine(words, answers[i], target));
     // Lines that came back missing or still unconverted are asked once more,

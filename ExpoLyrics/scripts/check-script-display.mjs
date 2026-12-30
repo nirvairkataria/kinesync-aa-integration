@@ -144,4 +144,27 @@ assert.equal(H.needsRetry(['ऑन', 'है'], 'english'), true, 'so is an ऑ 
 assert.equal(H.needsRetry(['दिल', 'call', 'कर'], 'english'), false);
 assert.deepEqual(H.acceptLine(['मुझे', 'कॉल', 'कर'], ['मुझे', 'call', 'कर'], 'english'), ['मुझे', 'call', 'कर']);
 
+// Each request carries the whole song as context, each line as a sentence, and the sound-alike rules (एंड: "and" or "end").
+{
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    const payload = JSON.parse(body.contents[0].parts[0].text);
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: payload.lines.map((line) => ({ i: line.i, words: line.words })) }) }] } }] }) };
+  };
+  try {
+    await H.convertWords([['एंड', 'दैन', 'तू']], 'english', 'key', { title: 't', artist: 'a', lyrics: ['पहली लाइन', 'एंड दैन तू', 'आखिरी लाइन'] });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const payload = JSON.parse(sent[0].contents[0].parts[0].text);
+  assert.deepEqual(payload.song.lyrics, ['पहली लाइन', 'एंड दैन तू', 'आखिरी लाइन'], 'the whole song goes with the request');
+  assert.deepEqual(payload.lines[0], { i: 0, text: 'एंड दैन तू', words: ['एंड', 'दैन', 'तू'] }, 'each line as a sentence and as words');
+  const prompt = sent[0].systemInstruction.parts[0].text;
+  assert.match(prompt, /song\.lyrics is the whole song/);
+  assert.match(prompt, /एंड is "and" far more often than "end"/, 'sound-alike English words are explained');
+}
+
 console.log('Bilingual display checks passed: words across syllables, timing kept, ad-libs, mixed and romanized checks, Hinglish to Devanagari in Mixed, per-word checks and retries.');

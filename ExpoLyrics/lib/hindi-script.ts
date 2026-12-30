@@ -205,9 +205,18 @@ export function needsRetry(words: string[] | null, target: ScriptTarget) {
 
 /** What every target is told about reading a line (the whole line decides each word). */
 const CONTEXT = [
-  'Read each whole line, and the lines around it, before deciding any word: the meaning of the sentence decides which language a word is in and how it is spelled.',
+  'song.lyrics is the whole song, every line in order, for context only (convert only the items in lines). Read it first, then each item: its text is the line as a sentence and its words are what you rewrite.',
+  'Read each whole line, and the lines around it in song.lyrics, before deciding any word: the meaning of the sentence decides which language a word is in and how it is spelled.',
   'A romanized spelling can stand for different words (gande can be गंदे "dirty" or गांडे, he can be the English "he" or the Hindi है, me can be "me" or में, to can be "to" or तो): pick the one the sentence means.',
   'Take your time and be accurate: a wrong word is worse than a slow answer.',
+].join(' ');
+/** English words that sound alike, which Devanagari writes the same way. */
+const SOUND_ALIKE = [
+  'English words that sound alike are written the same way in Devanagari, so pick the one the English sentence means, reading the words before and after:',
+  'एंड is "and" far more often than "end" ("and then", "you and me", "and I", "and we"), and is "end" only when it means an ending ("the end", "in the end", "till the end");',
+  'दैन or देन is "then" or "than" ("and then", "more than"); यू is "you"; योर is "your" or "you\'re"; टू is "to", "too" or "two"; नो is "no" or "know"; देयर is "there" or "their";',
+  'राइट is "right" or "write"; बाय is "by", "bye" or "buy"; आई is "I" or "eye"; फॉर is "for" or "four"; विल is "will"; वन is "one" or "won".',
+  'Check the finished line reads as natural English where it is English (never "end then" for "and then").',
 ].join(' ');
 const PROPER_NOUNS = 'Proper nouns (names of people, places, brands, songs and the like, such as Ranjha, Heer, Mumbai, Punjab, Gucci) are always written in Latin letters and start with a capital letter, in any script the line is in.';
 const PUNJABI = [
@@ -222,6 +231,7 @@ const PROMPTS: Record<ScriptTarget, string> = {
     'Some words are English words written in Devanagari script (for example बेबी = baby, लव = love, आई = I, फ़ोन = phone, पार्टी = party).',
     'Words with the vowel sign ॉ or the letter ऑ are almost always English words (कॉल = call, बॉडी = body, शॉट = shot, ऑन = on, डॉक्टर = doctor): convert every one of them.',
     'Rewrite only those English words in normal English spelling with Latin letters.',
+    SOUND_ALIKE,
     PROPER_NOUNS,
     'Leave every Hindi or Urdu word exactly as it is, in Devanagari, even if it sounds like an English word.',
     PUNJABI,
@@ -245,6 +255,7 @@ const PROMPTS: Record<ScriptTarget, string> = {
     'Each item is one line of a Hindi, Punjabi or Hinglish song, given as a list of words.',
     'Write every word in Latin letters.',
     'English words written in Devanagari get their normal English spelling (बेबी = baby, लव = love).',
+    SOUND_ALIKE,
     'Hindi, Urdu or Punjabi words get the romanization Indian listeners commonly use, without diacritics (दिल = dil, है = hai, प्यार = pyaar, मैं = main, क्या = kya).',
     PROPER_NOUNS,
     CONTEXT,
@@ -260,8 +271,10 @@ const SCHEMA = {
 };
 /** The same Gemini models the translations use, the stronger one first: accuracy matters more than speed here. */
 const MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
-/** Thinking time for each request: reading whole sentences (gande, he) needs some. */
-const THINKING_BUDGET = 2048;
+/** Thinking time for each request: reading whole sentences and the song around them (gande, he, एंड) needs some. */
+const THINKING_BUDGET = 4096;
+/** The most song lines sent as context with each request. */
+const SONG_CONTEXT_LINES = 240;
 const BATCH = 40;
 /** Lines asked again, a few at a time, so none gets skipped. */
 const CAREFUL_BATCH = 8;
@@ -272,14 +285,17 @@ const CAREFUL_BATCH = 8;
  * came back unconverted: smaller batches.
  */
 export async function convertWords(lines: string[][], target: ScriptTarget, apiKey: string,
-  context: { title?: string; artist?: string } = {}, { careful = false }: { careful?: boolean } = {}): Promise<(string[] | undefined)[]> {
+  context: { title?: string; artist?: string; lyrics?: string[] } = {}, { careful = false }: { careful?: boolean } = {}): Promise<(string[] | undefined)[]> {
   if (!apiKey) throw new Error('Add a Gemini API key in Settings first (the one used for translations).');
   const out: (string[] | undefined)[] = [];
   const size = careful ? CAREFUL_BATCH : BATCH;
   for (let start = 0; start < lines.length; start += size) {
     const batch = lines.slice(start, start + size);
-    const payload = { song: { title: context.title || null, artist: context.artist || null },
-      lines: batch.map((words, i) => ({ i, words })) };
+    // The whole song goes with every batch: a line's meaning (and so "and" or "end")
+    // can depend on the lines around it, which may be in no batch at all.
+    const payload = { song: { title: context.title || null, artist: context.artist || null,
+      lyrics: (context.lyrics ?? []).slice(0, SONG_CONTEXT_LINES) },
+      lines: batch.map((words, i) => ({ i, text: words.join(' '), words })) };
     const result = await requestGemini(apiKey, payload, target, MODELS);
     const byIndex = new Map(result.map((line) => [line.i, line.words]));
     batch.forEach((_, i) => out.push(byIndex.get(i)));
