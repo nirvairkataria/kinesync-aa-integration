@@ -33,6 +33,7 @@
 - [Desktop Bridge](../DesktopBridge/README.md)
 - [Android development build](development-build.md)
 - [Changes kept to this fork](fork-only.md)
+- [Handoff for the next coding agent](agent-handoff.md)
 
 <details>
 <summary><strong>Explore the implementation</strong> · Rendering, timing, storage, and native integration</summary>

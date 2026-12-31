@@ -76,6 +76,12 @@ app. Leave it out of pull requests to Kineticron/KineSync:
 and font loader made `internal` for it, and the Rust engine's `compact` setting in `native/lyrics-renderer/src/typography.rs` and `scene.rs`, with `tall_range_scroll` for lines taller than the car screen and its test in `appearance_tests.rs`), and the unit-test task in
 `.github/workflows/android-development-build.yml`.
 
+## Agent handoff
+
+`docs/agent-handoff.md`, `GEMINI.md`, `.agent/rules/fork-handoff.md` and the
+first line of `AGENTS.md` tell coding agents how this fork works. Leave them
+out of pull requests.
+
 ## Local Android build
 
 `scripts/build-android-dev.ps1`, `scripts/build-android-dev.cmd` and

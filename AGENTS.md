@@ -1,3 +1,5 @@
+On this fork (nirvairkataria/kinesync-aa-integration), read docs/agent-handoff.md first. It takes precedence over this guide where they conflict.
+
 KineSync agent guide
 
 ## Development precedence
